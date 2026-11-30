@@ -20,6 +20,7 @@ import type {
   ShowProposed,
   ShowSettled,
   WorkshopChange,
+  WorkshopRaise,
 } from "@keywork/engine";
 import type { ChangesUpdate } from "./changes.ts";
 import type { SessionSettlement, SessionState } from "./host.ts";
@@ -69,6 +70,7 @@ export interface ServerEvents extends NotificationEvents {
   "routine.needs": RoutineNeedsYou;
   "routine.checked": RoutineChecked;
   "workshop.changed": WorkshopChange;
+  "workshop.raising": WorkshopRaise;
   "models.changed": ModelsChanged;
   "mesh.listener": MeshListenerChange;
   "mesh.pairing": MeshPairingChange;
@@ -108,6 +110,7 @@ export const serverEventTypes = [
   "routine.needs",
   "routine.checked",
   "workshop.changed",
+  "workshop.raising",
   "models.changed",
   "mesh.listener",
   "mesh.pairing",

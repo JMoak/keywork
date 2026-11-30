@@ -134,6 +134,12 @@ export class AskQueue {
     this.allowed.delete(sessionId);
   }
 
+  allowOnce(sessionId: string, tool: string, args: unknown): () => void {
+    const allowance = callKey(tool, args);
+    this.allow(sessionId, allowance);
+    return () => void this.spendAllowance(sessionId, allowance);
+  }
+
   ask(
     sessionId: string,
     call: ToolCallPart,

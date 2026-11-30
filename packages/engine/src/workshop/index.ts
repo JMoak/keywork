@@ -31,8 +31,10 @@ export {
 export {
   type EgressPlan,
   type EgressRule,
+  type EverydayHost,
   generalWebMethods,
-  renderSbxEgress,
+  planSbxEgress,
+  type ReachAnswers,
 } from "./egress.ts";
 export {
   bareHostLimitation,
@@ -41,6 +43,7 @@ export {
   hostMemoryShared,
   hostSubstrate,
 } from "./host.ts";
+export type { AskedBy, AskedCall, ReachAnswer, ReachAsk, ReachState } from "./reach.ts";
 export {
   type CliRunner,
   type Invocation,
@@ -50,20 +53,44 @@ export {
   spawnRunner,
 } from "./runner.ts";
 export {
+  everydayIn,
   qualifiedSbxVersion,
   qualifiedTemplate,
+  refusingReset,
+  restsWhenIdle,
   SbxCommandFailed,
   type SbxSubstrateOptions,
   sbxMissing,
   sbxSubstrate,
+  uninitializedPolicy,
   workshopKitDir,
 } from "./sbx.ts";
+export { type ProgramSearch, sbxProgram } from "./sbx-program.ts";
+export {
+  defaultShareLimits,
+  insidePathOf,
+  type ShareLimits,
+  sharedAlready,
+  shareOf,
+  sharesOf,
+  type WorkspaceShare,
+} from "./share.ts";
 export { parseWorkshopSpec, type WorkshopRequest, type WorkshopSpec } from "./spec.ts";
 export {
+  type ChangedFile,
   type Command,
+  type EgressConflict,
   type Exit,
+  type FileEntry,
+  type FileListing,
   type FileSystemPort,
   type MeasuredResources,
+  type RaiseStage,
+  type ReachApplied,
+  type RefusalCode,
+  type RefusalFacts,
+  type RefusedConnection,
+  refusalCodes,
   type Snapshot,
   type SubstrateAvailability,
   type SubstrateKind,
@@ -85,16 +112,27 @@ export {
   terminalInputSchema,
 } from "./terminal.ts";
 export { workshopTools } from "./tools.ts";
+export { type TurnLease, TurnRegistry, turnBeatMs } from "./turns.ts";
 export {
+  fileContentLimit,
   isRefused,
+  type RaiseStep,
+  type ReachDone,
+  type Refusal,
   type RefusalKind,
   type Refused,
+  type SeatPlace,
+  type ShareFailure,
   type SubstrateReport,
   type SubstrateSupport,
   substratePreference,
   type WorkshopChange,
+  type WorkshopFiles,
   type WorkshopHealthReport,
+  type WorkshopRaise,
+  type WorkshopReachAsk,
   type WorkshopRemoval,
+  type WorkshopSeat,
   type WorkshopState,
   Workshops,
   type WorkshopsOptions,

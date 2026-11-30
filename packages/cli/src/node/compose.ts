@@ -48,6 +48,7 @@ import {
   readTool,
   retryRevocations,
   type SelfIdentity,
+  sbxProgram,
   sbxSubstrate,
   selfIdentityOf,
   spawnRunner,
@@ -56,7 +57,9 @@ import {
   tailnetPeers,
   takeCensus,
   toolScope,
+  type Workshop,
   type WorkshopChange,
+  type WorkshopRaise,
   Workshops,
   writeTool,
 } from "@keywork/engine";
@@ -149,15 +152,21 @@ export function fileClaimDesk(
 export function nodeWorkshops(
   stateDir: string,
   announce?: (change: WorkshopChange) => void,
+  raising?: (raise: WorkshopRaise) => void,
 ): Workshops {
-  return new Workshops({
+  let workshops: Workshops | undefined;
+  const noticed = (workshop: Workshop, words: string): void =>
+    void workshops?.noted(workshop.id, words);
+  workshops = new Workshops({
     stateDir,
     substrates: {
       host: hostSubstrate({ stateDir }),
-      sbx: sbxSubstrate({ run: spawnRunner("sbx"), stateDir }),
+      sbx: sbxSubstrate({ run: spawnRunner(sbxProgram()), stateDir, noticed }),
     },
     ...(announce !== undefined && { announce }),
+    ...(raising !== undefined && { raising }),
   });
+  return workshops;
 }
 
 export interface MeshConsoleOptions {

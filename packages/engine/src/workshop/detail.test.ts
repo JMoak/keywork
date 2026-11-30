@@ -55,6 +55,7 @@ describe("a workshop's detail", () => {
 
     expect(detail).toMatchObject({
       id: view.id,
+      health: "up",
       egress: {
         policy: "deny-all",
         enforced: true,
@@ -71,7 +72,7 @@ describe("a workshop's detail", () => {
           unmeasured: [],
         },
       },
-      refusals: { entries: [], unreported: unreportedConnections.sbx },
+      refusals: { entries: [], connections: [], unreported: unreportedConnections.sbx },
       terminal: { allowed: true, log: [] },
     });
   });

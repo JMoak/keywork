@@ -38,8 +38,12 @@ describe("raising a creature on a substrate", () => {
   });
 
   it("keeps the creature made when its workshop will not start, so its first tool call can try again", async () => {
+    let rested = false;
     const refusingStart = fakeSbx({
-      refuse: (args) => (args[0] === "start" ? "the microVM would not boot" : undefined),
+      refuse: (args) => {
+        rested ||= args[0] === "stop";
+        return rested && args[0] === "exec" ? "the microVM would not boot" : undefined;
+      },
     });
     const { creatures, workshops } = await fixture(refusingStart);
 

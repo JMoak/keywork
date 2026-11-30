@@ -85,16 +85,18 @@ describe("a creature's tool call in a workshop", () => {
 
     const seen = await bash.execute({ command: "env" });
 
-    expect(seen).toMatch(/^ANTHROPIC_API_KEY=sbx-cs-[0-9a-f]{8}$/m);
+    const placeholder = /^ANTHROPIC_API_KEY=(sbx-cs-stead-[0-9a-f]{18})$/m.exec(seen)?.[1];
     for (const value of realValues) expect(seen).not.toContain(value);
     expect(sbx.secrets).toEqual([
       {
         sandbox: workshop.handle,
         hosts: ["api.anthropic.com"],
         env: "ANTHROPIC_API_KEY",
+        placeholder,
         value: realAnthropicKey,
       },
     ]);
+    expect(placeholder).toBeDefined();
   });
 
   it("hands an sbx workshop's credential over on stdin only, never in an argument or env", async () => {

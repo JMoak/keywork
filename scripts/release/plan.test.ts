@@ -6,11 +6,7 @@ import {
   type ReleaseTag,
   verifyPreviousPublication,
 } from "./plan.ts";
-import {
-  confirmPublishedVersion,
-  publishedVersion,
-  verifyPublishedVersion,
-} from "./publish-npm.ts";
+import { publishedVersion, verifyPublishedVersion } from "./publish-npm.ts";
 
 const baseline: ReleaseTag = { name: "v0.2.2", sha: "baseline", reachable: true };
 
@@ -171,77 +167,5 @@ describe("npm release recovery", () => {
     await expect(
       publishedVersion("0.2.2", vi.fn().mockRejectedValue(new Error("offline"))),
     ).rejects.toThrow("offline");
-  });
-
-  it("confirms a publication after bounded indexing retries", async () => {
-    const lookup = vi
-      .fn()
-      .mockResolvedValueOnce(undefined)
-      .mockResolvedValue({ name: "keywork-cli", version: "0.2.2", gitHead: "tested-head" });
-    const wait = vi.fn().mockResolvedValue(undefined);
-    await confirmPublishedVersion("0.2.2", "tested-head", lookup, wait);
-    expect(lookup).toHaveBeenCalledTimes(3);
-    expect(wait).toHaveBeenCalledWith(1000);
-
-    lookup.mockReset().mockResolvedValue(undefined);
-    await expect(confirmPublishedVersion("0.2.2", "tested-head", lookup, wait)).rejects.toThrow(
-      "not indexed",
-    );
-    expect(lookup).toHaveBeenCalledTimes(33);
-  });
-
-  it.each([160_000])("accepts a version indexed after %i ms", async (processingTime) => {
-    let elapsed = 0;
-    const manifest = { name: "keywork-cli", version: "0.2.2", gitHead: "tested-head" };
-    const lookup = vi
-      .fn()
-      .mockImplementation(async () => (elapsed >= processingTime ? manifest : undefined));
-    const wait = vi.fn().mockImplementation(async (milliseconds: number) => {
-      elapsed += milliseconds;
-    });
-    await confirmPublishedVersion("0.2.2", "tested-head", lookup, wait);
-    expect(elapsed).toBeGreaterThanOrEqual(processingTime);
-    expect(elapsed).toBeLessThan(processingTime + 10_000);
-  });
-
-  it("waits for latest to catch up and reports an older channel after bounded retries", async () => {
-    const manifest = { name: "keywork-cli", version: "0.2.2", gitHead: "tested-head" };
-    const older = { name: "keywork-cli", version: "0.2.1" };
-    const lookup = vi
-      .fn()
-      .mockResolvedValueOnce(manifest)
-      .mockResolvedValueOnce(older)
-      .mockResolvedValue(manifest);
-    const wait = vi.fn().mockResolvedValue(undefined);
-    await confirmPublishedVersion("0.2.2", "tested-head", lookup, wait);
-    expect(lookup).toHaveBeenCalledTimes(4);
-    expect(wait).toHaveBeenCalledTimes(1);
-
-    lookup
-      .mockReset()
-      .mockImplementation(async (version: string) => (version === "latest" ? older : manifest));
-    wait.mockClear();
-    await expect(confirmPublishedVersion("0.2.2", "tested-head", lookup, wait)).rejects.toThrow(
-      "restore latest to 0.2.2 or newer",
-    );
-    expect(lookup).toHaveBeenCalledTimes(66);
-    expect(wait).toHaveBeenCalledTimes(32);
-    expect(wait.mock.calls.reduce((total, [milliseconds]) => total + milliseconds, 0)).toBe(
-      295_000,
-    );
-  });
-
-  it("accepts a newer latest without moving it backward", async () => {
-    const lookup = vi
-      .fn()
-      .mockImplementation(async (version: string) =>
-        version === "latest"
-          ? { name: "keywork-cli", version: "0.3.0" }
-          : { name: "keywork-cli", version: "0.2.2", gitHead: "tested-head" },
-      );
-    const wait = vi.fn().mockResolvedValue(undefined);
-    await confirmPublishedVersion("0.2.2", "tested-head", lookup, wait);
-    expect(lookup.mock.calls).toEqual([["0.2.2"], ["latest"]]);
-    expect(wait).not.toHaveBeenCalled();
   });
 });

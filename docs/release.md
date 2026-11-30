@@ -42,9 +42,10 @@ change paired with its revert cancels out. Squash-merge titles therefore matter.
 
 Every main push runs the same Linux and Windows checks as a PR through reusable
 `ci.yml`, once. A release then builds and smoke-tests all five native targets and the
-npm package, checks every checksum, creates its tag and GitHub draft, publishes and
-verifies npm, and makes the GitHub release public. The install rail is timed against
-that public release. Tags created by the workflow need no second workflow run.
+npm package, checks every checksum, creates its tag and GitHub draft, publishes to
+npm, and makes the GitHub release public. The install rail is timed against
+that public release; the timing is a report and does not fail the run. Tags created by
+the workflow need no second workflow run.
 
 The planned version is assigned at build time to the binary and npm package, including
 `--version` and server metadata. Source manifests retain their development versions;
@@ -118,15 +119,15 @@ after registry processing. If publication fails, rerun the original workflow or 
 failed jobs. A tag already attached to that tested source resumes the same version;
 a tag attached to different source fails without being moved. npm versions are accepted
 as already published only when their `gitHead` matches that source. Registry errors fail
-the run, and registry indexing checks have a bounded retry window. With npm publishing
-enabled, GitHub publication also waits for npm `latest` to reach at least the planned
-version; an older channel fails with a repair instruction, and a newer channel is retained.
+the run. A publish that npm accepts counts as published: the run does not wait for npm to
+list the new version, which can take several minutes. A version older than npm `latest`
+is refused before publishing.
 Published GitHub
 assets are never overwritten; an incomplete draft can be rebuilt. A later main release
 waits for the preceding tag's GitHub and npm publications to finish. Published npm
 versions are immutable; subsequent releases need a new version.
 
-A release ends at its public install smoke check. This repository notifies no consumer and
+A release ends when the GitHub release is public. This repository notifies no consumer and
 holds no credential for another repository. Keywork App reads the public release on its own
 schedule, verifies it, and adopts a compatible engine itself; its
 `docs/engine-updates.md` describes that. To adopt sooner than the schedule, run the

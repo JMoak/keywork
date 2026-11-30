@@ -37,7 +37,18 @@ export interface AnswerOrigin {
   note?: string;
 }
 
-export type PromptOrigin = ExternalOrigin | CreatureOrigin | KeeperOrigin | AnswerOrigin;
+export interface ReachOrigin {
+  kind: "reach";
+  host: string;
+  sends: boolean;
+}
+
+export type PromptOrigin =
+  | ExternalOrigin
+  | CreatureOrigin
+  | KeeperOrigin
+  | AnswerOrigin
+  | ReachOrigin;
 
 export interface ModelFallback {
   class: ModelClass;

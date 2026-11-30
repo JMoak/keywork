@@ -153,7 +153,11 @@ function fakePort(
 
 function handlers(
   port?: CreaturesPort,
-  extra: { workshops?: WorkshopsPort; routines?: RoutineService } = {},
+  extra: {
+    workshops?: WorkshopsPort;
+    routines?: RoutineService;
+    creatureMoved?: (slug: string) => Promise<void>;
+  } = {},
 ) {
   const log = new EventLog();
   const base = memorySessionHost({ log, provider: new MockProvider([]) });
@@ -534,6 +538,53 @@ describe("creating a creature on a substrate", () => {
       body: { refused: "conflict", error: "a creature named pip already exists" },
     });
     expect(workshops.created).toEqual([]);
+  });
+
+  it("move a creature into another kind of workshop, refusing a bad body, a kind it already works in and a busy creature, and re-seat it only once it moved", async () => {
+    const thread = {
+      id: "s2",
+      kind: "thread" as const,
+      title: "tidy the barn",
+      state: "working" as const,
+      children: 0,
+      lastActivityAt: pip.created,
+    };
+    const working = { ...pipDetail, threads: [thread] };
+    const moves: string[] = [];
+    const reseated: string[] = [];
+    const port: CreaturesPort = {
+      ...fakePort(),
+      read: async (slug) =>
+        slug === "busy" ? { ...working, slug } : slug === "pip" ? pipDetail : undefined,
+      moveWorkshop: async (slug, workshop) => {
+        moves.push(`${slug} -> ${workshop}`);
+        return { ...pip, workshop };
+      },
+    };
+    const workshops = {
+      ...workshopsPort(raised),
+      specOf: async () => undefined,
+    } as unknown as WorkshopsPort;
+    const h = handlers(port, {
+      workshops,
+      creatureMoved: async (slug: string) => {
+        reseated.push(slug);
+      },
+    });
+    const move = (slug: string, body: unknown) =>
+      call(h.moveCreatureWorkshop, "PUT", `/creatures/${slug}/workshop`, { slug }, body);
+
+    const malformed = await move("pip", { substrate: "wsl" });
+    const held = await move("pip", { substrate: "host" });
+    const busy = await move("busy", { substrate: "sbx" });
+    const moved = await move("pip", { substrate: "sbx", keepOld: false });
+
+    expect(malformed.status).toBe(400);
+    expect(held).toMatchObject({ status: 409, body: { code: "workshop-held" } });
+    expect(busy).toMatchObject({ status: 409, body: { code: "busy" } });
+    expect(moved).toEqual({ status: 200, body: { ...pip, workshop: raised.id } });
+    expect(moves).toEqual([`pip -> ${raised.id}`]);
+    expect(reseated).toEqual(["pip"]);
   });
 
   it("refuse a substrate with no workshops served, an unknown kind, or both a workshop and a substrate", async () => {

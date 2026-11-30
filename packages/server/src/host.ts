@@ -399,6 +399,7 @@ export interface SessionHost {
   themes?: ThemesPort;
   lifecycle?: SessionLifecyclePort;
   creatures?: CreaturesPort;
+  creatureMoved?(slug: string): Promise<void>;
   creatureProjects?: CreatureProjectsPort;
   creatureProjectWork?: CreatureProjectWorkPort;
   creatureMcp?: CreatureMcpPort;

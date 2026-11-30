@@ -161,8 +161,10 @@ export function askedIn(store: SessionStore): string {
   const turns = turnsAlong(path);
   const last = turns.at(-1);
   if (last === undefined) return "";
-  const [carried] = turnProgressAlong(path).get(last.prompt.id)?.carries ?? [];
-  const asked = turns.find(({ prompt }) => prompt.id === carried)?.prompt ?? last.prompt;
+  const progress = turnProgressAlong(path).get(last.prompt.id);
+  const [carried] = progress?.carries ?? [];
+  const earlier = carried ?? progress?.request;
+  const asked = turns.find(({ prompt }) => prompt.id === earlier)?.prompt ?? last.prompt;
   return messageText(asked.message);
 }
 

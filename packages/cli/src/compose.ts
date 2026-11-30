@@ -75,6 +75,7 @@ import {
   type ToolGuard,
   type ToolScope,
   toolScope,
+  type WorkshopSeat,
   type WorkspaceSandbox,
   withReadRoots,
   workspaceSandbox,
@@ -82,6 +83,9 @@ import {
   yardToolNames,
   yardTools,
 } from "@keywork/engine";
+
+export type WorkshopTurns = Omit<WorkshopSeat, "tools">;
+
 import type { McpServerConfig, ModelCapabilitiesConfig, PromptsConfig } from "@keywork/shared";
 import {
   mostSpecificMatch,
@@ -290,6 +294,7 @@ export interface CreatureSeat {
   identity?: string | undefined;
   injection?: (() => string | Promise<string>) | undefined;
   workshopTools?: readonly Tool[] | undefined;
+  workshopTurns?: WorkshopTurns | undefined;
   schedule?: ScheduleTarget | undefined;
   message?: MessageTarget | undefined;
   readable?: readonly string[] | undefined;

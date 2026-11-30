@@ -40,6 +40,7 @@ export interface TurnFacts {
 export interface TurnProgress {
   readonly prompt: string;
   readonly carries?: readonly string[];
+  readonly request?: string;
   readonly wrote?: true;
   readonly checkpoint?: string;
 }

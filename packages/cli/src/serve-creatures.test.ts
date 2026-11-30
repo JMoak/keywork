@@ -198,7 +198,7 @@ describe("a message delivered to a creature", () => {
     const seat = await creatureSeats({
       registry: registry as unknown as Parameters<typeof creatureSeats>[0]["registry"],
       workshops: {
-        tools: async () => [],
+        seat: async () => ({ refused: "missing", error: "none" }),
         detail: async () => ({ refused: "missing", error: "none" }),
       },
       grants: () => [],

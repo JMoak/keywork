@@ -20,7 +20,14 @@ export {
   modelRepairDelaysMs,
   SilentServerError,
 } from "./models.ts";
-export { choreQuestionId, modelQuestionId, offersModel, questionsOf } from "./questions.ts";
+export {
+  choreQuestionId,
+  modelQuestionId,
+  offersModel,
+  questionsOf,
+  reachQuestionId,
+  workshopQuestionId,
+} from "./questions.ts";
 export {
   gatesValidChecks,
   heldPromise,
@@ -42,6 +49,8 @@ export {
   type PromiseState,
   promiseKinds,
   type QuestionAbout,
+  type ReachQuestionFacts,
   type RepairEpisode,
   type RepairOutcome,
+  type WorkshopTrouble,
 } from "./types.ts";

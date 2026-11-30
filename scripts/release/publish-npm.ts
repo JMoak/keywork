@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { setTimeout as delay } from "node:timers/promises";
-import { gt, gte, valid } from "semver";
+import { gt, valid } from "semver";
 
 export function verifyPublishedVersion(manifest: unknown, version: string, sha: string): void {
   if (
@@ -31,28 +30,9 @@ export async function publishedVersion(
   return response.json();
 }
 
-export async function confirmPublishedVersion(
-  version: string,
-  sha: string,
-  lookup: (version: string) => Promise<unknown | undefined> = publishedVersion,
-  wait: (milliseconds: number) => Promise<void> = delay,
-): Promise<void> {
-  const registryChecks = 33;
-  let pending = `npm has not indexed keywork-cli@${version}; rerun this release to verify it`;
-  for (let attempt = 0; attempt < registryChecks; attempt++) {
-    const manifest = await lookup(version);
-    if (manifest !== undefined) {
-      verifyPublishedVersion(manifest, version, sha);
-      const latest = await lookup("latest");
-      const latestVersion = latest === undefined ? undefined : registryVersion(latest);
-      if (latestVersion && gte(latestVersion, version)) return;
-      pending = `npm latest is ${latestVersion ?? "unset"}; restore latest to ${version} or newer in npm, then rerun this release`;
-    }
-    if (attempt + 1 < registryChecks) await wait(Math.min(1000 * 2 ** attempt, 10_000));
-  }
-  throw new Error(pending);
-}
-
+// A publish that npm accepts is the proof of publication. npm can take minutes to list a new
+// version, and the next release's plan refuses to start until this one is listed, so nothing
+// waits for it here.
 async function publish(version: string, sha: string): Promise<void> {
   const source = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   if (source !== sha) throw new Error(`Checked-out source ${source} does not match ${sha}`);
@@ -69,7 +49,6 @@ async function publish(version: string, sha: string): Promise<void> {
   const existing = await publishedVersion(version);
   if (existing !== undefined) {
     verifyPublishedVersion(existing, version, sha);
-    await confirmPublishedVersion(version, sha);
     console.log(`keywork-cli@${version} is already published from ${sha}`);
     return;
   }
@@ -86,7 +65,6 @@ async function publish(version: string, sha: string): Promise<void> {
       stdio: "inherit",
     },
   );
-  await confirmPublishedVersion(version, sha);
 }
 
 function registryVersion(latest: unknown): string {

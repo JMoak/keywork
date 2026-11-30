@@ -4,7 +4,12 @@ import type { ModelReference } from "../inference/types.ts";
 import type { ModelClass } from "../models/policy/types.ts";
 import type { StoppedChore } from "./chores.ts";
 import type { ModelEpisode, ModelFinding } from "./models.ts";
-import type { PromiseChoice, PromiseQuestion } from "./types.ts";
+import type {
+  PromiseChoice,
+  PromiseQuestion,
+  ReachQuestionFacts,
+  WorkshopTrouble,
+} from "./types.ts";
 
 export interface QuestionFacts {
   creature: string;
@@ -12,11 +17,80 @@ export interface QuestionFacts {
   stopped: readonly StoppedChore[];
   silentTalk: readonly ModelEpisode[];
   choreModel: ModelReference | undefined;
+  troubled?: WorkshopTrouble | undefined;
+  reach?: readonly ReachQuestionFacts[] | undefined;
   findingOf(reference: ModelReference): ModelFinding | undefined;
   usable(classes: readonly ModelClass[], instead: ModelReference | undefined): ModelReference[];
 }
 
 export function questionsOf(facts: QuestionFacts): PromiseQuestion[] {
+  const workshop = facts.troubled === undefined ? [] : [workshopQuestion(facts.troubled, facts)];
+  const reach = (facts.reach ?? []).map((ask) => reachQuestion(ask, facts));
+  return [...workshop, ...reach, ...causeQuestionsOf(facts)];
+}
+
+export function workshopQuestionId(workshop: string): string {
+  return `workshop-${workshop}`;
+}
+
+function workshopQuestion(trouble: WorkshopTrouble, facts: QuestionFacts): PromiseQuestion {
+  return {
+    id: workshopQuestionId(trouble.workshop),
+    creature: facts.creature,
+    promise: "workshop-healthy",
+    sentence: `${facts.name}'s workshop does not answer, even after it was stopped and woken once. Wake it again, or make it again from its own disk?`,
+    address: null,
+    lastFailure: trouble.failure,
+    since: trouble.since,
+    choices: [
+      { id: "retry", label: "Wake it again" },
+      { id: "remake", label: "Make it again from its disk" },
+    ],
+    about: {
+      chores: [],
+      conversation: false,
+      model: null,
+      workshop: trouble.workshop,
+      host: null,
+      sends: null,
+    },
+  };
+}
+
+export function reachQuestionId(
+  ask: Pick<ReachQuestionFacts, "workshop" | "host" | "sends">,
+): string {
+  return `reach-${ask.workshop}-${ask.sends ? "send" : "read"}-${ask.host}`;
+}
+
+function reachQuestion(ask: ReachQuestionFacts, facts: QuestionFacts): PromiseQuestion {
+  const sentence = ask.sends
+    ? `${facts.name} tried to send something to ${ask.host}, where it may only read. Sending there can publish or change things, with any key in its folders. Let it send there too?`
+    : `${facts.name} tried to reach ${ask.host}, which its workshop does not reach. Let it read from ${ask.host} from now on?`;
+  return {
+    id: reachQuestionId(ask),
+    creature: facts.creature,
+    promise: "gates-valid",
+    sentence,
+    address: ask.host,
+    lastFailure: ask.reason,
+    since: ask.since,
+    choices: [
+      { id: "allow", label: ask.sends ? "Let it send there too" : "Let it read from there" },
+      { id: "refuse", label: "Keep it refused" },
+    ],
+    about: {
+      chores: [],
+      conversation: false,
+      model: null,
+      workshop: ask.workshop,
+      host: ask.host,
+      sends: ask.sends,
+    },
+  };
+}
+
+function causeQuestionsOf(facts: QuestionFacts): PromiseQuestion[] {
   const silentChoreModel =
     facts.choreModel !== undefined && facts.findingOf(facts.choreModel)?.answered === false
       ? facts.choreModel
@@ -118,6 +192,9 @@ function questionOf(id: string, group: Group, facts: QuestionFacts): PromiseQues
       chores: group.chores.map((chore) => chore.routineId),
       conversation: group.conversation,
       model: group.model ?? null,
+      workshop: null,
+      host: null,
+      sends: null,
     },
   };
 }

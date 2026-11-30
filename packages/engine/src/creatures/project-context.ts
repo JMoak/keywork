@@ -78,7 +78,10 @@ export type CreatureProjectRefusal =
   | "unbound-project"
   | "missing-session"
   | "request-conflict"
-  | "unavailable";
+  | "unavailable"
+  | "share-root"
+  | "share-home"
+  | "share-state";
 
 const refusalMessages: Record<CreatureProjectRefusal, string> = {
   "bad-input": "the creature, project, or session reference is invalid",
@@ -88,11 +91,18 @@ const refusalMessages: Record<CreatureProjectRefusal, string> = {
   "missing-session": "the selected session does not exist in this project",
   "request-conflict": "this request ID is already used for different creature work",
   unavailable: "the project context is temporarily unavailable",
+  "share-root": "the project is a whole drive, which is never shared into a sealed workshop",
+  "share-home":
+    "the project is the keeper's home folder, which is never shared into a sealed workshop",
+  "share-state": "the project holds the engine's own state, which no sealed workshop may reach",
 };
 
 export class CreatureProjectError extends Error {
-  constructor(readonly code: CreatureProjectRefusal) {
-    super(refusalMessages[code]);
+  constructor(
+    readonly code: CreatureProjectRefusal,
+    words?: string,
+  ) {
+    super(words ?? refusalMessages[code]);
     this.name = "CreatureProjectError";
   }
 }

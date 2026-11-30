@@ -34,6 +34,15 @@
           "verdict": "string"
         },
         "userText": "string"
+      },
+      {
+        "entryId": "string",
+        "origin": {
+          "host": "string",
+          "kind": "string",
+          "sends": "boolean"
+        },
+        "userText": "string"
       }
     ],
     "turn.delta": [
@@ -825,10 +834,13 @@
           "about": {
             "chores": ["string"],
             "conversation": "boolean",
+            "host": "null",
             "model": {
               "model": "string",
               "provider": "string"
-            }
+            },
+            "sends": "null",
+            "workshop": "null"
           },
           "address": "string",
           "choices": [
@@ -850,6 +862,52 @@
           "creature": "string",
           "id": "string",
           "lastFailure": "null",
+          "promise": "string",
+          "sentence": "string",
+          "since": "string"
+        },
+        {
+          "about": {
+            "chores": [],
+            "conversation": "boolean",
+            "host": "null",
+            "model": "null",
+            "sends": "null",
+            "workshop": "string"
+          },
+          "address": "null",
+          "choices": [
+            {
+              "id": "string",
+              "label": "string"
+            }
+          ],
+          "creature": "string",
+          "id": "string",
+          "lastFailure": "string",
+          "promise": "string",
+          "sentence": "string",
+          "since": "string"
+        },
+        {
+          "about": {
+            "chores": [],
+            "conversation": "boolean",
+            "host": "string",
+            "model": "null",
+            "sends": "boolean",
+            "workshop": "string"
+          },
+          "address": "string",
+          "choices": [
+            {
+              "id": "string",
+              "label": "string"
+            }
+          ],
+          "creature": "string",
+          "id": "string",
+          "lastFailure": "string",
           "promise": "string",
           "sentence": "string",
           "since": "string"
@@ -1019,6 +1077,32 @@
         "workdir": "string"
       }
     },
+    "workshop.raising": [
+      {
+        "at": "string",
+        "creature": "string",
+        "stage": "string",
+        "substrate": "string"
+      },
+      {
+        "at": "string",
+        "creature": "string",
+        "folder": "string",
+        "stage": "string",
+        "substrate": "string"
+      },
+      {
+        "at": "string",
+        "code": "string",
+        "creature": "string",
+        "error": "string",
+        "installed": "string",
+        "qualified": "string",
+        "refused": "string",
+        "stage": "string",
+        "substrate": "string"
+      }
+    ],
     "models.changed": {
       "node": "string",
       "reason": "string"

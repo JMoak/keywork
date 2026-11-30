@@ -148,7 +148,9 @@ jobs:
           bun scripts/release/publish-npm.ts
       - name: publish the completed GitHub release
         run: bun scripts/release/github-release.ts complete
+      # The release is already public here, so this reports and never fails the run.
       - name: time the install rail against the published release
+        continue-on-error: true
         env:
           KEYWORK_VERSION: ${{ needs.plan.outputs.tag }}
           KEYWORK_INSTALL_DIR: ${{ runner.temp }}/keywork-bin

@@ -178,7 +178,11 @@ export async function servedNode(options: ServedNodeOptions): Promise<ServedNode
   return {
     state,
     routines: routinesStateOf(workspaceState),
-    workshops: nodeWorkshops(state, (change) => log.record("", "workshop.changed", change)),
+    workshops: nodeWorkshops(
+      state,
+      (change) => log.record("", "workshop.changed", change),
+      (raise) => log.record("", "workshop.raising", raise),
+    ),
     models: configured.models,
     ask: configured.ask,
     reach: configured.reach,

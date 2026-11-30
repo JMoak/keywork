@@ -15,7 +15,8 @@ const refusals = {
   "400": "Invalid creature, project, request, or qualified session reference.",
   "403": "The project is not currently authorized for creature work.",
   "404": "The creature or selected project session is missing.",
-  "409": "The project is unbound or the request ID was used for different work.",
+  "409":
+    "The project is unbound, the request ID was used for different work, or the creature's workshop is sealed and the project's folder may never be shared into it (`code` `share-root`, `share-home` or `share-state`, with the reason in `error`).",
   "503": "This host cannot serve the creature project context.",
 } as const;
 
@@ -156,6 +157,9 @@ const statusOf: Record<CreatureProjectRefusal, number> = {
   "missing-session": 404,
   "request-conflict": 409,
   unavailable: 503,
+  "share-root": 409,
+  "share-home": 409,
+  "share-state": 409,
 };
 
 async function projectResponse(

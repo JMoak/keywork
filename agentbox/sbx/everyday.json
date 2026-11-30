@@ -1,0 +1,16 @@
+{
+  "about": "Hosts every sealed workshop may read from (GET, HEAD, OPTIONS, and the POST a git fetch makes), the same on every machine. Nothing may be sent to them.",
+  "hosts": [
+    { "host": "registry.npmjs.org", "for": "npm packages" },
+    { "host": "pypi.org", "for": "the Python package index" },
+    { "host": "files.pythonhosted.org", "for": "Python package downloads" },
+    { "host": "index.crates.io", "for": "the Rust crate index" },
+    { "host": "static.crates.io", "for": "Rust crate downloads" },
+    { "host": "proxy.golang.org", "for": "Go modules" },
+    { "host": "sum.golang.org", "for": "Go module checksums" },
+    { "host": "github.com", "for": "cloning and fetching code" },
+    { "host": "archive.ubuntu.com", "for": "Ubuntu packages" },
+    { "host": "security.ubuntu.com", "for": "Ubuntu security updates" },
+    { "host": "ports.ubuntu.com", "for": "Ubuntu packages for Arm" }
+  ]
+}

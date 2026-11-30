@@ -13,12 +13,19 @@ import {
 
 export type WorkshopReadiness = () => Promise<string | undefined>;
 
+export type WorkshopPlace = Workshop | (() => Promise<Workshop>);
+
 export function workshopTools(
   substrate: WorkshopSubstrate,
-  workshop: Workshop,
+  place: WorkshopPlace,
   ready: WorkshopReadiness = async () => undefined,
 ): Tool[] {
-  const files = substrate.files(workshop);
+  const current = typeof place === "function" ? place : async () => place;
+  const files: FileSystemPort = {
+    read: async (path) => substrate.files(await current()).read(path),
+    write: async (path, content) => substrate.files(await current()).write(path, content),
+    list: async (path) => substrate.files(await current()).list(path),
+  };
   return [
     defineTool({
       name: "read",
@@ -76,7 +83,7 @@ export function workshopTools(
       run: ({ command, timeoutMs }) =>
         whenReady(ready, async () =>
           renderedExit(
-            await substrate.exec(workshop, {
+            await substrate.exec(await current(), {
               run: command,
               ...(timeoutMs !== undefined && { timeoutMs }),
             }),

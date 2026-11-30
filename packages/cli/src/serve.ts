@@ -33,8 +33,10 @@ import {
   creatureWorksites,
   cutTurnAlong,
   decideForKeeper,
+  defaultShareLimits,
   deliveriesFileIn,
   type EffortLevel,
+  type FileChange,
   fileHeldSource,
   fileSettingsSource,
   flushMemoryNow,
@@ -43,7 +45,6 @@ import {
   handoffsFileIn,
   heldNoticesFileIn,
   honoursFileIn,
-  hostWorkshop,
   type InferenceBinding,
   isEffortLevel,
   isPromptEntry,
@@ -82,6 +83,7 @@ import {
   ProviderAnswerBook,
   postureResolver,
   type QueuedPrompt,
+  type ReachOrigin,
   type ReviewVerdict,
   readAgentContext,
   readMeasured,
@@ -124,11 +126,14 @@ import {
   tapKeeperVerdicts,
   temperamentFactsOf,
   temperamentSeatOf,
+  turnProgressAlong,
+  turnsAlong,
   type Usage,
   type VerdictMark,
   visitorDeliveriesFileIn,
   visitorLedgerFileIn,
   type WakeScheduler,
+  type Workshops,
   type WorkspaceSessionRef,
   waitingThroughTheStop,
   workAcross,
@@ -268,7 +273,7 @@ import {
 } from "./serve-models.ts";
 import { type MeteredTurn, type NodeInventorySeams, servedNode } from "./serve-node.ts";
 import { creatureNames, followNotifications } from "./serve-notifications.ts";
-import { servedPromises, type TurnFacts, workOf } from "./serve-promises.ts";
+import { type ReachLetThrough, servedPromises, type TurnFacts, workOf } from "./serve-promises.ts";
 import { type NeighbourSession, restorePreviewOf, sessionPathsFromTurn } from "./serve-restore.ts";
 import {
   creatureDirectoryOver,
@@ -300,6 +305,7 @@ import {
   visitingSeat,
   workingCreatureOf,
 } from "./serve-visiting.ts";
+import { projectSharing, projectThreadSeats } from "./serve-workshop-seats.ts";
 import { followWorksites, type WorksiteSessionFacts, worksiteHistory } from "./serve-worksites.ts";
 import { composeServedWorkspace, type ServedWorkspace } from "./serve-workspace.ts";
 import {
@@ -536,6 +542,7 @@ export function fileSessionHost(options: HostOptions & { log: EventLog }): Sessi
 export type ServedHostOptions = HostOptions & {
   log: EventLog;
   settings?: ServedSettings | undefined;
+  workshops?: Workshops | undefined;
 };
 
 export async function servedHost(options: ServedHostOptions): Promise<SessionHost> {
@@ -579,7 +586,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     held: fileHeldSource(heldNoticesFileIn(workspaceStateOf(place))),
   });
   const away = () => notifications.away();
-  const workshops = node.workshops.forWorkspace(options.cwd);
+  const workshops = (options.workshops ?? node.workshops).forWorkspace(options.cwd);
   const registry = creatureRegistryAt(
     place,
     async () => (await sessions.composed()).composition.extensions.bots,
@@ -630,6 +637,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     headersFor: options.inventory?.headersFor,
     inherit: () => inherited?.(),
     check: modelCheck,
+    letThrough: (through, lines) => sessions.reachLetThrough(through, lines),
     notice,
   });
   const modelOptions = {
@@ -659,8 +667,14 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     stillWorking: carriedIn,
   });
   const visits = visitorThreads(visitorLedger);
+  const projectSeat = projectThreadSeats({
+    cwd: options.cwd,
+    userRoot: place.userRoot,
+    workshops,
+    notice,
+  });
   const sessions = new LiveSessions(options, gate, {
-    seatFor: async (store) => projectThreadSeat(store) ?? localSeat(store),
+    seatFor: async (store) => (await projectSeat(store)) ?? localSeat(store),
     initialProvider: creatureInitialProvider(modelOptions),
     talkingChoice: creatureTalkingChoice(modelOptions),
     reach: creatureModelReach(modelOptions),
@@ -719,6 +733,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
   });
   const unhosted = shown.hostedBy((id) => sessions.liveThreadOf(id));
   const { composition, arcs, bots } = await sessions.composed();
+  await sessions.freezeCutTurns();
   const campaigns = await servedCampaigns({
     root: join(
       keyworkHome(place.userRoot),
@@ -876,6 +891,12 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     projectDeliveries: {
       visited: (project, delivered) => storehouse.visited(project, delivered),
     },
+    shareProject: projectSharing({
+      registry,
+      workshops,
+      limits: defaultShareLimits(node.state),
+      notice,
+    }),
   });
   void creatureSlugs()
     .then(followProjects)
@@ -1005,6 +1026,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     ...projectPorts,
     memory: servedMemory({ memory: composition.memory, arcs, bots }),
     creatures: withTalking(checkedCreatures, talking),
+    creatureMoved: (slug) => sessions.reseatCreature(slug),
     promises: promises.port,
     handoffs,
     worksites,
@@ -1282,16 +1304,6 @@ interface SessionSeams {
   away?(): KeeperAway | undefined;
 }
 
-function projectThreadSeat(store: SessionStore): CreatureSeat | undefined {
-  const tag = projectThreadTag(store.entries());
-  if (tag === undefined) return undefined;
-  return {
-    workshop: hostWorkshop,
-    injection: () =>
-      `This is a project thread for creature "${tag.creature.slug}". Work in the project's authorized tool scope.`,
-  };
-}
-
 class LiveSessions {
   readonly sessionDir: string;
   private readonly live = new Map<string, LiveSession>();
@@ -1350,6 +1362,43 @@ class LiveSessions {
 
   changesOf(id: string): ChangesSummary | undefined {
     return this.changes.lastAnnounced(id) ?? this.frozenChanges.get(id);
+  }
+
+  async reachLetThrough(
+    through: ReachLetThrough,
+    lines: () => Promise<readonly string[]>,
+  ): Promise<boolean> {
+    const live = await this.open(through.session).catch(() => undefined);
+    if (live === undefined) return false;
+    const { call } = through;
+    const withdraw =
+      call === undefined
+        ? () => undefined
+        : this.gate.asks.allowOnce(through.session, call.tool, call.arguments);
+    if (live.busy()) {
+      void live.whenSettled().finally(withdraw);
+      return false;
+    }
+    const told = await lines();
+    if (told.length > 0) {
+      const origin: ReachOrigin = { kind: "reach", host: through.host, sends: through.sends };
+      await live.followOn(told.join("\n"), origin, through.request);
+    }
+    void live.whenSettled().finally(withdraw);
+    return told.length > 0;
+  }
+
+  async freezeCutTurns(): Promise<void> {
+    const { checkpoints } = (await this.composed()).composition;
+    const { stores } = await scanSessions(this.sessionDir);
+    for (const store of stores) {
+      if (this.live.has(store.header.id) || this.opening.has(store.header.id)) continue;
+      await frozenCutTurn(store, checkpoints).catch((cause: unknown) =>
+        this.options.notice?.(
+          `keywork serve: the turn session ${store.header.id.slice(0, 8)} was stopped in was not measured · ${toError(cause).message}`,
+        ),
+      );
+    }
   }
 
   async previewRestore(
@@ -1490,6 +1539,11 @@ class LiveSessions {
 
   liveOnly(id: string): LiveSession | undefined {
     return this.live.get(id);
+  }
+
+  async reseatCreature(slug: string): Promise<void> {
+    const bound = [...this.live.values()].filter((live) => live.boundTo() === slug);
+    for (const live of bound) await live.adoptSeat();
   }
 
   creatureSessionOf(id: string): CreatureSessionFacts | undefined {
@@ -1885,6 +1939,7 @@ class LiveSession {
   private turnDelivery: { prompt: string; delivery: string | null } | undefined;
   private turnOutcome: ThreadOutcome = "completed";
   private turnFailure: string | undefined;
+  private followedRequest: string | undefined;
   private closing = false;
   private readonly spend: SpendLedger;
   private readonly submissions = new Map<PromptOrigin, PromptSubmission>();
@@ -1927,6 +1982,23 @@ class LiveSession {
     this.settled = this.settled.then(() => turn);
     this.announce();
     return outcome;
+  }
+
+  async followOn(text: string, origin: ReachOrigin, request: string | undefined): Promise<void> {
+    await this.prepareProvider();
+    await this.report(text, origin, "frame");
+    this.staged = undefined;
+    this.followedRequest = request;
+    const turn = this.agent.send(text, { origin }).then(
+      () => undefined,
+      () => undefined,
+    );
+    this.settled = this.settled.then(() => turn);
+    this.announce();
+  }
+
+  whenSettled(): Promise<void> {
+    return this.settled;
   }
 
   async carryOn(ask: KeptAsk, answer: CarriedAnswer): Promise<{ ended: Promise<void> }> {
@@ -2345,13 +2417,20 @@ class LiveSession {
 
   async adoptBinding(): Promise<void> {
     const bot = this.store.botBinding();
-    if (bot !== this.bound.bot) {
-      if (!(await this.idle())) throw new SessionBusyError();
-      await this.runtime.reseat();
-      const provider = await this.providerSeededBy(this.runtime.botNamed(bot));
-      await this.swap(this.runtime.forge(provider, this.agent.history()));
-    }
+    if (bot !== this.bound.bot) await this.adoptSeat();
+    else this.announce();
+  }
+
+  async adoptSeat(): Promise<void> {
+    if (!(await this.idle())) throw new SessionBusyError();
+    await this.runtime.reseat();
+    const provider = await this.providerSeededBy(this.runtime.botNamed(this.store.botBinding()));
+    await this.swap(this.runtime.forge(provider, this.agent.history()));
     this.announce();
+  }
+
+  boundTo(): string | undefined {
+    return this.store.botBinding();
   }
 
   private title(): string {
@@ -2391,13 +2470,30 @@ class LiveSession {
     this.turnPrompt = written.findLast(isPromptEntry);
     if (this.turnPrompt?.submissionId === submission?.id) submission?.accept();
     if (this.turnPrompt !== undefined) await this.openProgress(this.turnPrompt.id, origin);
+    const progress = this.progress;
+    await this.runtime
+      .seat()
+      ?.workshopTurns?.begin(progress?.request ?? progress?.carries?.[0] ?? progress?.prompt)
+      .catch((cause: unknown) => {
+        this.turnOutcome = "failed";
+        throw cause;
+      });
     return this.turnPrompt?.id;
   }
 
   private async openProgress(prompt: string, origin: PromptOrigin | undefined): Promise<void> {
-    const carries =
-      origin?.kind === "answer" ? carriedTurnsOf(this.store.activePath(), origin.callId) : [];
-    this.progress = { prompt, ...(carries.length > 0 && { carries }) };
+    const path = this.store.activePath();
+    const carries = origin?.kind === "answer" ? carriedTurnsOf(path, origin.callId) : [];
+    const followed = origin?.kind === "reach" ? this.followedRequest : undefined;
+    this.followedRequest = undefined;
+    const request = turnsAlong(path).some(({ prompt: each }) => each.id === followed)
+      ? followed
+      : undefined;
+    this.progress = {
+      prompt,
+      ...(carries.length > 0 && { carries }),
+      ...(request !== undefined && { request }),
+    };
     await this.keepProgress();
   }
 
@@ -2446,9 +2542,10 @@ class LiveSession {
       facts === undefined
         ? undefined
         : await workAcross(this.store.activePath(), checkpoints, facts, turn.wrote());
+    const inside = await this.filesChangedInWorkshop();
     const delivery = this.runtime.completed({
       lastReply: textOf(reply),
-      files: work?.files ?? [],
+      files: [...(work?.files ?? []), ...inside],
       changesSeen: work?.checkpoint !== undefined && this.runtime.seat()?.worksOnACopy !== true,
       wrote: work?.wrote ?? turn.wrote(),
     });
@@ -2456,7 +2553,19 @@ class LiveSession {
     return delivery === undefined ? {} : { delivery };
   }
 
+  private async filesChangedInWorkshop(): Promise<readonly FileChange[]> {
+    const turns = this.runtime.seat()?.workshopTurns;
+    if (turns === undefined) return [];
+    return turns.changed().catch((cause: unknown) => {
+      this.runtime.notice(
+        `session ${this.id.slice(0, 8)} could not read what its turn changed inside its workshop · ${toError(cause).message}`,
+      );
+      return [];
+    });
+  }
+
   private async afterTurn(): Promise<void> {
+    await this.runtime.seat()?.workshopTurns?.end();
     await this.persistTurn(this.agent.history());
     await this.closeTurn();
     const settlement = await settleSessionTurn(
@@ -2949,8 +3058,21 @@ async function settleStoppedSession(
   }
   const cut = cutTurnAlong(store.activePath());
   if (cut === undefined) return;
-  const facts = await turnFactsAt(store, cut.prompt.id, cut.prompt.checkpoint, checkpoints);
+  await frozenCutTurn(store, checkpoints);
+}
+
+async function frozenCutTurn(
+  store: SessionStore,
+  checkpoints: Checkpoints | undefined,
+): Promise<boolean> {
+  const path = store.activePath();
+  const cut = cutTurnAlong(path);
+  if (cut === undefined) return false;
+  const checkpoint =
+    cut.prompt.checkpoint ?? turnProgressAlong(path).get(cut.prompt.id)?.checkpoint;
+  const facts = await turnFactsAt(store, cut.prompt.id, checkpoint, checkpoints);
   await freezeTurnFacts(store, facts, { outcome: "shutdown" });
+  return true;
 }
 
 function stoppedOutput(carried: boolean, started: boolean): string {

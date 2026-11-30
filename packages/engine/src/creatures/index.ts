@@ -251,7 +251,12 @@ export {
   temperamentSentence,
   withoutPanes,
 } from "./prompt.ts";
-export { type CreatureWorkshops, raiseCreature } from "./raise.ts";
+export {
+  type CreatureWorkshops,
+  type MovingWorkshops,
+  moveCreature,
+  raiseCreature,
+} from "./raise.ts";
 export {
   botDefinitionText,
   type Creature,

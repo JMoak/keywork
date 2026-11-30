@@ -3,7 +3,7 @@
   "info": {
     "title": "keywork",
     "version": "0.0.0-fixture",
-    "x-keywork-contract": "1.41",
+    "x-keywork-contract": "1.42",
     "description": "The keywork workspace server: the in-process event bus over HTTP and SSE. Bound to 127.0.0.1 with a per-launch bearer token.",
     "workspace": {
       "anchor": "C:/work/anchor",
@@ -454,7 +454,7 @@
     "/sessions/{id}": {
       "get": {
         "operationId": "readSession",
-        "summary": "One session with its messages. `asOf` is the latest /events id the messages already reflect, so a client that opened the stream first can drop buffered envelopes with `id <= asOf`. `summaries` marks the messages that are not prompts but folded history, each `{ index, entryId, kind }` with `index` into `messages` and `kind` either `compaction` or `branch_summary`, so a client draws a summary as a summary rather than as something the person typed. `flushes` marks the memory flushes the same way, each `{ index, entryId, facts }`: `messages[index]` is the prompt keywork sent to ask what was worth keeping (not a turn, never counted among the prompts `POST /sessions/{id}/restore` numbers), `messages[index + 1]` the model's reply, and `facts` the lines the reply kept, empty when nothing was worth keeping. `edits` says where the context edits of `POST /sessions/{id}/forget` sit, each `{ index, entryId, role, kind, text }`: `entryId` and `role` name the edited message, `kind` is `forgotten` (the message left `messages`, and `index` is where it sat, before the message that now follows it) or `rewritten` (it is `messages[index]`, carrying its replacement), and `text` is its own text before the edit (empty for a tool result). `reports` lists the one-line summaries a creature's finished threads sent to this conversation (`keywork.creature.report` entries: never prompts, never in the model context), each `{ index, entryId, at, text, origin, kind? }` with `index` the position in `messages` the entry was written before and `origin` the `{ kind: creature, creature, thread }` the live `extension.notice` carried, so a transcript draws the line after a reload exactly as it drew it live (since contract 1.10); `kind: frame` says `messages[index]` is the prompt an inject with `frame` wrote right after it, which a transcript draws as the creature line and never as a keeper prompt (since contract 1.11). A frame whose `origin` is `{ kind: \"answer\", callId, tool, verdict, reason?, note? }` is the keeper's answer to a question carried through a stop, in any session, drawn from those fields (`you allowed it once`) and never as the words it carries (since contract 1.41). `outcomes` says how each turn ended, each `{ index, entryId, outcome, error?, delivery? }` with `messages[index]` the turn's prompt: `completed`, `interrupted` (stopped by an abort or a steer), `failed` (with `error`, the message the turn failed on), or `shutdown` (the engine stopped while the turn ran: a server that shut down mid-turn records it, and a turn the engine died in reads as one, its prompt with no reply and no `turn_facts`, or, since contract 1.41, a turn with a `turn_progress` entry and no `turn_facts`). Whatever the turn had said and done stays in `messages` after its prompt: since contract 1.41 each message, tool call and tool result is written as it happens, so a turn the engine died in keeps everything up to the moment it stopped. A turn still running, a turn whose prompt was compacted away, and a turn settled before outcomes were kept carry no mark (since contract 1.32). A completed turn carries `delivery` exactly when its live `turn.completed` did, with the same value: the id of the delivery it made, or `null` when it made none, so a transcript read again marks which turns delivered. The turn's own record keeps it, so a delivery that has since folded out of `GET /creature-deliveries` still counts; a turn completed before contract 1.41 carries none. `live` is true when the session is open in this server process, or is a child its parent's `delegate` call is running.",
+        "summary": "One session with its messages. `asOf` is the latest /events id the messages already reflect, so a client that opened the stream first can drop buffered envelopes with `id <= asOf`. `summaries` marks the messages that are not prompts but folded history, each `{ index, entryId, kind }` with `index` into `messages` and `kind` either `compaction` or `branch_summary`, so a client draws a summary as a summary rather than as something the person typed. `flushes` marks the memory flushes the same way, each `{ index, entryId, facts }`: `messages[index]` is the prompt keywork sent to ask what was worth keeping (not a turn, never counted among the prompts `POST /sessions/{id}/restore` numbers), `messages[index + 1]` the model's reply, and `facts` the lines the reply kept, empty when nothing was worth keeping. `edits` says where the context edits of `POST /sessions/{id}/forget` sit, each `{ index, entryId, role, kind, text }`: `entryId` and `role` name the edited message, `kind` is `forgotten` (the message left `messages`, and `index` is where it sat, before the message that now follows it) or `rewritten` (it is `messages[index]`, carrying its replacement), and `text` is its own text before the edit (empty for a tool result). `reports` lists the one-line summaries a creature's finished threads sent to this conversation (`keywork.creature.report` entries: never prompts, never in the model context), each `{ index, entryId, at, text, origin, kind? }` with `index` the position in `messages` the entry was written before and `origin` the `{ kind: creature, creature, thread }` the live `extension.notice` carried, so a transcript draws the line after a reload exactly as it drew it live (since contract 1.10); `kind: frame` says `messages[index]` is the prompt an inject with `frame` wrote right after it, which a transcript draws as the creature line and never as a keeper prompt (since contract 1.11). A frame whose `origin` is `{ kind: \"answer\", callId, tool, verdict, reason?, note? }` is the keeper's answer to a question carried through a stop, in any session, drawn from those fields (`you allowed it once`) and never as the words it carries (since contract 1.41). A frame whose `origin` is `{ kind: \"reach\", host, sends }` is the keeper letting a sealed creature's workshop reach `host` (send there when `sends`), drawn from those fields (`you let it read from <host>`) and never as the words it carries (since contract 1.42). `outcomes` says how each turn ended, each `{ index, entryId, outcome, error?, delivery? }` with `messages[index]` the turn's prompt: `completed`, `interrupted` (stopped by an abort or a steer), `failed` (with `error`, the message the turn failed on), or `shutdown` (the engine stopped while the turn ran: a server that shut down mid-turn records it, and a turn the engine died in reads as one, its prompt with no reply and no `turn_facts`, or, since contract 1.41, a turn with a `turn_progress` entry and no `turn_facts`). Whatever the turn had said and done stays in `messages` after its prompt: since contract 1.41 each message, tool call and tool result is written as it happens, so a turn the engine died in keeps everything up to the moment it stopped. A turn still running, a turn whose prompt was compacted away, and a turn settled before outcomes were kept carry no mark (since contract 1.32). A completed turn carries `delivery` exactly when its live `turn.completed` did, with the same value: the id of the delivery it made, or `null` when it made none, so a transcript read again marks which turns delivered. The turn's own record keeps it, so a delivery that has since folded out of `GET /creature-deliveries` still counts; a turn completed before contract 1.41 carries none. `live` is true when the session is open in this server process, or is a child its parent's `delegate` call is running.",
         "parameters": [
           {
             "name": "id",
@@ -3620,7 +3620,7 @@
     "/creatures": {
       "get": {
         "operationId": "listCreatures",
-        "summary": "Every creature in this workspace: a bot (`GET /bots`) whose directory also holds a `creature.json`. Each row carries the bot's `slug` and `sigil`, the keeper's `name` for it, when it was `created`, its body (`skin`, `seed`) for the habitat, its `workshop` (`host` for the bare node, else a workshop id), its model policy `models` (`strong`, `loop`, `decide`, `vision`, each `inherit` or `{ provider, model }`), the id of its `conversation` once one exists (`null` before the first `GET /creatures/{slug}` opens it) how many live `threads` it has, `paused`, when the keeper paused it (`POST /creatures/{slug}/pause`) or `null` while it runs, its `temperament`, its favourite: `calm`, `brisk`, `eager`, `playful`, `decisive` or `tentative`, the moods of the window tools without `urgent` (since contract 1.40; a creature made before then has one read from its seed, the same every time, and keeps it once anything about it changes), its `range`, the three temperaments it can be, the favourite among them, in that order (two drawn from its seed besides the favourite, kept the same way), and its `manner`, the one it is in now, which its panes move with when it names no mood and which the stead walks it in: the favourite, or another of its range it took on with `arrange`'s `temperament` and keeps until it has been without a turn for half an hour, when it settles back (since contract 1.41; `creature.changed` with `change: \"updated\"` fires when it takes one on and when it settles). A bot without a `creature.json` is not listed; a creature with the host workshop and `inherit` everywhere behaves exactly as that bot would.",
+        "summary": "Every creature in this workspace: a bot (`GET /bots`) whose directory also holds a `creature.json`. Each row carries the bot's `slug` and `sigil`, the keeper's `name` for it, when it was `created`, its body (`skin`, `seed`) for the habitat, its `workshop` (`host` for the bare node, else a workshop id) and that workshop's `substrate` (`sbx`, `compose` or `host`, or `null` when the workshop it names is gone; only this list carries it), its model policy `models` (`strong`, `loop`, `decide`, `vision`, each `inherit` or `{ provider, model }`), the id of its `conversation` once one exists (`null` before the first `GET /creatures/{slug}` opens it) how many live `threads` it has, `paused`, when the keeper paused it (`POST /creatures/{slug}/pause`) or `null` while it runs, its `temperament`, its favourite: `calm`, `brisk`, `eager`, `playful`, `decisive` or `tentative`, the moods of the window tools without `urgent` (since contract 1.40; a creature made before then has one read from its seed, the same every time, and keeps it once anything about it changes), its `range`, the three temperaments it can be, the favourite among them, in that order (two drawn from its seed besides the favourite, kept the same way), and its `manner`, the one it is in now, which its panes move with when it names no mood and which the stead walks it in: the favourite, or another of its range it took on with `arrange`'s `temperament` and keeps until it has been without a turn for half an hour, when it settles back (since contract 1.41; `creature.changed` with `change: \"updated\"` fires when it takes one on and when it settles). A bot without a `creature.json` is not listed; a creature with the host workshop and `inherit` everywhere behaves exactly as that bot would.",
         "responses": {
           "200": {
             "description": "The creatures."
@@ -3785,6 +3785,66 @@
           },
           "503": {
             "description": "This host serves no creatures, serves no workshops while a substrate was named, or does not support that substrate (`error` says why)."
+          }
+        }
+      }
+    },
+    "/creatures/{slug}/workshop": {
+      "put": {
+        "operationId": "moveCreatureWorkshop",
+        "summary": "Move a creature into a workshop of another kind, such as from the bare node into a sealed `sbx` one: `{ substrate, keepOld? }`. It is refused, with the same `code`s as a raise, for every reason `POST /workshops` refuses, with 409 `workshop-held` when the creature already works in that kind, and with 409 `busy` while one of its threads is working or a question of its waits. The new workshop carries the old one's egress rules, brokers, disks, CPUs and memory; it is raised and started as `POST /creatures` raises one, `creature.json` then names it, and the old workshop is removed, keeping its disk unless `keepOld` is `false` (a creature on the bare node has none to remove). The creature keeps its name, memory, threads, ledger and conversation, and the workspace is not touched: a sealed workshop starts empty, since nothing of the workspace is copied in. `workshop.changed` fires for the new workshop's `created` and `started` and the old one's `removed`, and `creature.changed` with `change: \"updated\"`. Answers the creature's summary.",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["substrate"],
+                "properties": {
+                  "substrate": {
+                    "enum": ["sbx", "compose", "host"]
+                  },
+                  "keepOld": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The creature's summary, naming its new workshop."
+          },
+          "400": {
+            "description": "The body is not `{ substrate, keepOld? }`."
+          },
+          "404": {
+            "description": "No creature has that slug."
+          },
+          "409": {
+            "description": "It already works in that kind, it is busy, or the host's sbx policy conflicts."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "502": {
+            "description": "The substrate's own command failed; `error` says what it said."
+          },
+          "503": {
+            "description": "This host serves no workshops, or does not support that substrate (`code` says why)."
           }
         }
       }
@@ -4379,7 +4439,7 @@
             "description": "The creature or selected project session is missing."
           },
           "409": {
-            "description": "The project is unbound or the request ID was used for different work."
+            "description": "The project is unbound, the request ID was used for different work, or the creature's workshop is sealed and the project's folder may never be shared into it (`code` `share-root`, `share-home` or `share-state`, with the reason in `error`)."
           },
           "500": {
             "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
@@ -4426,7 +4486,7 @@
             "description": "The creature or selected project session is missing."
           },
           "409": {
-            "description": "The project is unbound or the request ID was used for different work."
+            "description": "The project is unbound, the request ID was used for different work, or the creature's workshop is sealed and the project's folder may never be shared into it (`code` `share-root`, `share-home` or `share-state`, with the reason in `error`)."
           },
           "500": {
             "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
@@ -4471,7 +4531,7 @@
             "description": "The creature or selected project session is missing."
           },
           "409": {
-            "description": "The project is unbound or the request ID was used for different work."
+            "description": "The project is unbound, the request ID was used for different work, or the creature's workshop is sealed and the project's folder may never be shared into it (`code` `share-root`, `share-home` or `share-state`, with the reason in `error`)."
           },
           "500": {
             "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
@@ -4557,7 +4617,7 @@
             "description": "The creature or selected project session is missing."
           },
           "409": {
-            "description": "The project is unbound or the request ID was used for different work."
+            "description": "The project is unbound, the request ID was used for different work, or the creature's workshop is sealed and the project's folder may never be shared into it (`code` `share-root`, `share-home` or `share-state`, with the reason in `error`)."
           },
           "500": {
             "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
@@ -4643,7 +4703,7 @@
             "description": "The creature or selected project session is missing."
           },
           "409": {
-            "description": "The project is unbound or the request ID was used for different work."
+            "description": "The project is unbound, the request ID was used for different work, or the creature's workshop is sealed and the project's folder may never be shared into it (`code` `share-root`, `share-home` or `share-state`, with the reason in `error`)."
           },
           "500": {
             "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
@@ -4682,7 +4742,7 @@
             "description": "The creature or selected project session is missing."
           },
           "409": {
-            "description": "The project is unbound or the request ID was used for different work."
+            "description": "The project is unbound, the request ID was used for different work, or the creature's workshop is sealed and the project's folder may never be shared into it (`code` `share-root`, `share-home` or `share-state`, with the reason in `error`)."
           },
           "500": {
             "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
@@ -4768,7 +4828,7 @@
             "description": "The creature or selected project session is missing."
           },
           "409": {
-            "description": "The project is unbound or the request ID was used for different work."
+            "description": "The project is unbound, the request ID was used for different work, or the creature's workshop is sealed and the project's folder may never be shared into it (`code` `share-root`, `share-home` or `share-state`, with the reason in `error`)."
           },
           "500": {
             "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
@@ -5178,7 +5238,7 @@
     "/creatures/{slug}/promises": {
       "get": {
         "operationId": "readCreaturePromises",
-        "summary": "What the creature keeps, with the evidence: `{ creature, promises, questions }`. `promises` is always four, in this order, each `{ kind, state, checks, evidence, repairs }`: `chores-ran`, `models-reachable`, `workshop-healthy` and `gates-valid`. `state` is `kept`, `repairing`, `broken` or `unknown` (nothing to judge yet). `checks` says in one plain paragraph exactly what the engine checks for that promise today. `evidence` is one row per thing checked, `{ subject, checkedAt, found, ok }` (`ok` null when there is nothing to judge). `repairs` is each repair episode still worth knowing, `{ subject, startedAt, tries, bound, nextAt, endedAt, outcome }` with `outcome` `repairing`, `repaired` or `failed`: a chore that fails is run again on its own with backoff, at most five times in a row; a model server that stops answering while the creature talks with you is asked again three times over about three and a half minutes. A repair that works is recorded here and tells nobody. One that fails ends in a question in `questions`, `{ id, creature, promise, sentence, address, lastFailure, since, choices, about }`: one per cause, so a chore stopped because its model server is silent shares the question about that model. `sentence` asks it in a keeper's words and names the creature, with no model, address or engine word; the detail is in fields of its own: the silent model in `about.model`, `address` the address its server was asked at (null when the cause is not a silent model), and `lastFailure` what failed the last time in the engine's words (null for a silent model). `choices` lists what would fix it, each `{ id, label }`: `retry`, `model` (with `models`, the `{ provider, model }` references that would answer for the work waiting: for each model server connected on the stead, the models it reports when asked now, whether or not its connection lists any, and none from a server that does not answer; for a market provider, the models it lists) and `off` (when only chores wait). `about` says what waits: `{ chores, conversation, model }`. Reading this asks each local model server the creature uses whether it answers, at most once every 20 s; it spends no tokens. `creature.promises` carries the same body whenever it changes. Since contract 1.41.",
+        "summary": "What the creature keeps, with the evidence: `{ creature, promises, questions }`. `promises` is always four, in this order, each `{ kind, state, checks, evidence, repairs }`: `chores-ran`, `models-reachable`, `workshop-healthy` and `gates-valid`. `state` is `kept`, `repairing`, `broken` or `unknown` (nothing to judge yet). `checks` says in one plain paragraph exactly what the engine checks for that promise today. `evidence` is one row per thing checked, `{ subject, checkedAt, found, ok }` (`ok` null when there is nothing to judge). `repairs` is each repair episode still worth knowing, `{ subject, startedAt, tries, bound, nextAt, endedAt, outcome }` with `outcome` `repairing`, `repaired` or `failed`: a chore that fails is run again on its own with backoff, at most five times in a row; a model server that stops answering while the creature talks with you is asked again three times over about three and a half minutes. A repair that works is recorded here and tells nobody. One that fails ends in a question in `questions`, `{ id, creature, promise, sentence, address, lastFailure, since, choices, about }`: one per cause, so a chore stopped because its model server is silent shares the question about that model. `sentence` asks it in a keeper's words and names the creature, with no model, address or engine word; the detail is in fields of its own: the silent model in `about.model`, `address` the address its server was asked at (null when the cause is not a silent model), and `lastFailure` what failed the last time in the engine's words (null for a silent model). `choices` lists what would fix it, each `{ id, label }`: `retry`, `model` (with `models`, the `{ provider, model }` references that would answer for the work waiting: for each model server connected on the stead, the models it reports when asked now, whether or not its connection lists any, and none from a server that does not answer; for a market provider, the models it lists) and `off` (when only chores wait). `about` says what waits: `{ chores, conversation, model, workshop, host, sends }`. A sealed workshop that comes up not answering is stopped and woken once; if it still does not answer, nothing tries it again on its own and one question waits here, `promise: \"workshop-healthy\"` with `about.workshop` its id and `lastFailure` what sbx said, offering `retry` (stop it and wake it once more) and `remake` (make it again from a saved copy of its own disk, keeping its files and its shared folders); `workshop.changed` with `change: \"unanswered\"` fires when it is asked (since contract 1.42). When a sealed workshop is refused a host it may not reach, or refused sending to a host it may only read from, one question waits here for that creature and host, asked once and never again once answered: `promise: \"gates-valid\"`, `id` `reach-<workshop>-read-<host>` or `reach-<workshop>-send-<host>`, `address` the host, `lastFailure` what sbx said, `about.workshop`, `about.host` and `about.sends` (false for reading, true for sending; both null on every other question), offering `allow` (let it read from there, or send there too, from now on) and `refuse` (keep it refused; it is never asked about again until the keeper takes the answer back with `DELETE /workshops/{id}/reach/{host}`); `workshop.changed` with `change: \"reach\"` fires when it is asked and when it is answered (since contract 1.42). Reading this asks each local model server the creature uses whether it answers, at most once every 20 s; it spends no tokens. `creature.promises` carries the same body whenever it changes. Since contract 1.41.",
         "parameters": [
           {
             "name": "slug",
@@ -5208,7 +5268,7 @@
     "/creatures/{slug}/questions/{id}": {
       "post": {
         "operationId": "answerCreatureQuestion",
-        "summary": "The keeper answers a question a failed repair asked. The body is `{ choice }`, one of the question's `choices`, and for `model` also `model: { provider, model }`, one of the models it offers. `retry` asks a silent model server again first (and answers 409 with the error `Still no answer.` when it still does not answer, leaving the question), then runs each chore it waits for once at once: a chore that fails that one try stops again and asks again, never a silent loop. `model` sets the creature's model for the work waiting (talking with you, its chores, or both), exactly as `PATCH /creatures/{slug}` would, then runs the chores once. `off` turns the chores off in their files; they run again only when the keeper turns them on. Answers `{ question, done, promises }`: `done` says in plain words what was done. `creature.promises` follows. Since contract 1.41.",
+        "summary": "The keeper answers a question a failed repair asked. The body is `{ choice }`, one of the question's `choices`, and for `model` also `model: { provider, model }`, one of the models it offers. `retry` asks a silent model server again first (and answers 409 with the error `Still no answer.` when it still does not answer, leaving the question), then runs each chore it waits for once at once: a chore that fails that one try stops again and asks again, never a silent loop. `model` sets the creature's model for the work waiting (talking with you, its chores, or both), exactly as `PATCH /creatures/{slug}` would, then runs the chores once. `off` turns the chores off in their files; they run again only when the keeper turns them on. `allow` lets a sealed workshop read from the host it was refused (or send there too, for a refused send) at once, written as the engine's own rules of that workshop so they hold across a wake and a re-make, and the creature's next tool result says so; `refuse` records that it stays refused (since contract 1.42). Answers `{ question, done, promises }`: `done` says in plain words what was done. `creature.promises` follows. Since contract 1.41.",
         "parameters": [
           {
             "name": "slug",
@@ -5237,7 +5297,7 @@
                 "properties": {
                   "choice": {
                     "type": "string",
-                    "enum": ["retry", "model", "off"]
+                    "enum": ["retry", "model", "off", "remake", "allow", "refuse"]
                   },
                   "model": {
                     "type": "object",
@@ -6489,7 +6549,7 @@
       },
       "post": {
         "operationId": "createWorkshop",
-        "summary": "Raise a workshop for a creature. `substrate` picks `sbx` or `host`; `egress` lists the only hosts the creature may reach (bare DNS names; `methods` defaults to GET, HEAD and OPTIONS, `any` opens every method, and `port` opens plain TCP such as SSH), everything else stays denied; `brokers` grants model-provider credentials the node holds; `disks` are sized now because an `sbx` disk cannot grow later; `setup` runs once inside after the first start. A `host` workshop works in the workspace this node serves the request from: its `workdir` and jail are the workspace path, and its home under the node's state dir keeps only the workshop's own state; a sealed one never mounts the workspace. An `sbx` workshop is refused before anything is created when an inherited host-wide allow rule would cover a host the creature wants, and is removed again if its egress cannot be applied. `workshop.changed` fires with `change: \"created\"`.",
+        "summary": "Raise a workshop for a creature. `substrate` picks `sbx` or `host`; `egress` lists the only hosts the creature may reach (bare DNS names; `methods` defaults to GET, HEAD and OPTIONS, `any` opens every method, and `port` opens plain TCP such as SSH), everything else stays denied; `brokers` grants model-provider credentials the node holds; `disks` are sized now because an `sbx` disk cannot grow later; `setup` runs once inside after the first start. A `host` workshop works in the workspace this node serves the request from: its `workdir` and jail are the workspace path, and its home under the node's state dir keeps only the workshop's own state; a sealed one shares the workspace into the microVM in place when it may be shared, and nothing else of this machine (see `GET /workshops/{id}`). An `sbx` workshop is refused before anything is created when an inherited host-wide allow rule would cover a host the creature wants, and is removed again if its egress cannot be applied. An `sbx` raise answers only once the microVM is built and sealed: about 20 seconds when its template is already on this machine, longer the first time, while about 540 MB of template downloads; `workshop.raising` says which (`stage` `downloading` or `building`, then `sealing`, or `refused`). Every refusal carries a `code` beside `error`: those of `GET /workshops/substrates`, and `egress-conflict` (with `conflicts`, each `{ host, rule }`), `workshop-held` (with `workshop`), `broker-missing` (with `broker`) and `unhealthy` (with `health`). `workshop.changed` fires with `change: \"created\"`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -6624,7 +6684,7 @@
     "/workshops/substrates": {
       "get": {
         "operationId": "listWorkshopSubstrates",
-        "summary": "What this node can raise a workshop on: `{ substrates, preferred }`, one row per kind (`sbx`, `compose`, `host`) `{ kind, supported, version, reason, limitations }`. `supported` is asked of the substrate itself (the `sbx` CLI is run for its version and must be the qualified one); an unsupported row's `reason` says why in words the keeper can act on, such as the sbx CLI not being installed. `limitations` names what every workshop of that kind lacks, so a bare host is never offered as sealed. `preferred` is the first supported kind in the order sbx, compose, host, or `null` when none is.",
+        "summary": "What this node can raise a workshop on: `{ substrates, preferred }`, one row per kind (`sbx`, `compose`, `host`) `{ kind, supported, version, reason, code, limitations }`; an unsupported row's `code` is `sbx-missing`, `sbx-unqualified` (with `installed` and `qualified`), `sbx-downgrade` (with `installed`, `highest` and `qualified`), `sbx-policy-unset`, `sbx-failed` (with `command`) or `no-substrate`, and `null` on a supported row. `supported` is asked of the substrate itself (the `sbx` CLI is run for its version, which must be the qualified one, and for this machine's network policy, which must have been chosen); an unsupported row's `reason` says why in words the keeper can act on, such as the sbx CLI not being installed or `sbx policy init deny-all` never having been run. `limitations` names what every workshop of that kind lacks, so a bare host is never offered as sealed. `preferred` is the first supported kind in the order sbx, compose, host, or `null` when none is.",
         "responses": {
           "200": {
             "description": "`{ substrates, preferred }`."
@@ -6641,7 +6701,7 @@
     "/workshops/{id}": {
       "get": {
         "operationId": "readWorkshop",
-        "summary": "One workshop as `GET /workshops` lists it, plus what the workshop pane shows: `workspace` (how it reaches the keeper's workspace: `access` `direct` for a bare host, which works in the workspace itself with the workspace path as its jail, `working-copy` for a sealed substrate, which never mounts it and works on a copy, or `none` for a bare host raised outside a workspace; `path`, the workspace or `null`; and `returns`, how its work comes back, in words), `egress` (`policy` `deny-all` and `enforced` for a microVM, `none` for a bare host; the creature's own `rules`; the `brokerHosts` its brokered credentials reach), `resources` (the `cpus` and `memory` recorded at creation, the `disks` sized then or `null` for a bare host, and `measured` disk and memory in bytes, each `null` with the reason in `unmeasured` when it cannot be read, such as a stopped microVM), `refusals` (`entries`, the newest fifty things the node refused for this workshop, each `{ at, operation, refused, error }`, and `unreported`, which refusals the node cannot see: an sbx network log has no documented reader yet) and `terminal` (`allowed` and `reason` for typed commands under the keeper's grants, and `log`, the newest fifty typed commands as tool calls `{ at, tool: \"bash\", origin: \"keeper\", input, outcome }`).",
+        "summary": "One workshop as `GET /workshops` lists it, plus what the workshop pane shows: `health`, as `GET /workshops/{id}/health` reads it, `workspace` (how it reaches the keeper's workspace: `access` `direct` for a bare host, which works in the workspace itself with the workspace path as its jail, `shared` for a sealed workshop raised in a workspace that may be shared, which is then shared into the microVM read-write in place at the same path in Unix form (`C:\\work\\app` is `/c/work/app` inside) with its `.git`, `.keywork` and `.stead` read-only on top, `working-copy` for a sealed workshop whose workspace is not shared, which copies nothing of it in and works on the microVM's own disk, or `none` for a bare host raised outside a workspace; `path`, the workspace it was raised from or `null`; `unshared`, `null` or `{ code, words }` when the workspace may not be shared (`share-root` a whole drive, `share-home` the keeper's home folder, `share-state` a folder that holds or sits inside the engine's or Stead's own state); `shares`, every folder of this machine shared into a sealed workshop, each `{ path, inside, readOnly }` (the folder, where it is inside, and which of `.git`, `.keywork` and `.stead` stay read-only), the workspace it was raised in first and then each project it was given a thread in, empty for a bare host (since contract 1.42); and `returns`, how its work comes back, in words), `egress` (`policy` `deny-all` and `enforced` for a microVM, `none` for a bare host; the creature's own `rules`; the `brokerHosts` its brokered credentials reach; since contract 1.42 `everyday`, the hosts every sealed workshop may read from and never send to, each `{ host, for }` (empty for a bare host); `allowed`, the hosts the keeper let it reach, each `{ host, sends, at, rules }` (`sends` true when he let it send there too, `rules` the ids of the sbx rules that carry his answer); `refused`, the hosts he kept refused, each `{ host, sends, at }`; and `asking`, the hosts a question waits about, each `{ host, sends, since }`), `resources` (the `cpus` and `memory` recorded at creation, the `disks` sized then or `null` for a bare host, and `measured` disk and memory in bytes with `at`, when they were measured, each `null` with the reason in `unmeasured` when it is not known: a sealed workshop is measured inside its microVM only when the engine is there anyway, at each wake and every ten seconds while a turn keeps it awake, never for a read, so reading it never wakes it or keeps it awake; its disk is the last measurement of the workshop's own disk, counted the same across a re-make, and its memory is `null` while it rests or is stopped, since nothing in it runs (`at` since contract 1.42; before, reading an awake microVM ran two commands inside it)), `refusals` (`entries`, the newest fifty things the node refused for this workshop, each `{ at, operation, refused, error }`; `connections`, what the workshop's egress policy refused, read from `sbx policy log`, one row per host and port `{ host, reason, count, firstAt, lastAt }`, empty for a bare host, which refuses nothing; and `unreported`, which refusals the node cannot see, in words) and `terminal` (`allowed` and `reason` for typed commands under the keeper's grants, and `log`, the newest fifty typed commands as tool calls `{ at, tool: \"bash\", origin: \"keeper\", input, outcome }`).",
         "parameters": [
           {
             "name": "id",
@@ -6705,7 +6765,7 @@
     "/workshops/{id}/start": {
       "post": {
         "operationId": "startWorkshop",
-        "summary": "Start a workshop and health-check it. An `sbx` workshop that comes up `running (not responding)` is stopped and started, then the `sbx` daemon is restarted, before the start is called failed. The first start also runs the spec's `setup`. `workshop.changed` fires with `change: \"started\"`.",
+        "summary": "Start a workshop and health-check it. An `sbx` workshop that comes up `running (not responding)` is stopped and woken once before the start is called failed; the `sbx` daemon is never restarted, since that would stop every sandbox on the machine. Every wake closes the SSH agent sbx forwards into it and removes any rule an sbx approval added (each logged in `refusals.entries` with `operation: \"seal\"`). A started `sbx` workshop rests by itself about 30 seconds after its last command and wakes for the next one; it stays `running` throughout. The first start also runs the spec's `setup`. `workshop.changed` fires with `change: \"started\"`.",
         "parameters": [
           {
             "name": "id",
@@ -6774,7 +6834,7 @@
     "/workshops/{id}/health": {
       "get": {
         "operationId": "workshopHealth",
-        "summary": "`{ id, substrate, health, limitations }` where `health` is `up`, `starting`, `unresponsive` or `down`, read from the substrate itself (`sbx ls` for a microVM). `limitations` repeats what the workshop lacks, such as a bare host running commands unconfined.",
+        "summary": "`{ id, substrate, health, limitations }` where `health` is `up`, `resting`, `starting`, `unresponsive` or `down`, read from the substrate itself (`sbx ls` for a microVM). `resting` is a running `sbx` workshop whose microVM `sbx` stopped while it had nothing to do; its disk is kept and the next command wakes it in about a second. A workshop the keeper stopped reads `down`; one made and not yet started reads `starting` while a raise or a move starts it, and `down` otherwise, so `resting` is only ever a running workshop (since contract 1.42). Nothing runs inside the microVM for this read. `limitations` repeats what the workshop lacks, such as a bare host running commands unconfined.",
         "parameters": [
           {
             "name": "id",
@@ -6807,7 +6867,7 @@
     "/workshops/{id}/exec": {
       "post": {
         "operationId": "execInWorkshop",
-        "summary": "A typed terminal into one workshop: run `command` with the workshop's own shell from its workdir (or `cwd` inside it), through the same substrate exec the creature's `bash` tool uses, so it carries the same jail, the same broker sentinels and never a real credential, and answer `{ workshop, code, stdout, stderr, timedOut }`. A microVM workshop takes typed commands unless a keeper rule says otherwise; a bare host workshop runs them on this node itself, so it refuses with 403 until the keeper grants the rule `{ action: \"workshop.exec\", resource: \"<workshop id>\" | \"<creature>\" | \"*\", effect: \"allow\" }` in the workspace or user permissions; the last matching rule decides and an `ask` refuses, since a typed terminal cannot ask. Every command, run or refused, is logged as a keeper tool call in the workshop's terminal log; refusals also land in its refusal log. Output is answered, never stored.",
+        "summary": "A typed terminal into one workshop: run `command` with the workshop's own shell from its workdir (or `cwd` inside it), through the same substrate exec the creature's `bash` tool uses, so it carries the same jail, the same broker sentinels and never a real credential, and answer `{ workshop, code, stdout, stderr, timedOut }`; a command that outlives `timeoutMs` is stopped inside the workshop too and answers `timedOut`. A resting microVM is woken for it. A microVM workshop takes typed commands unless a keeper rule says otherwise; a bare host workshop runs them on this node itself, so it refuses with 403 until the keeper grants the rule `{ action: \"workshop.exec\", resource: \"<workshop id>\" | \"<creature>\" | \"*\", effect: \"allow\" }` in the workspace or user permissions; the last matching rule decides and an `ask` refuses, since a typed terminal cannot ask. Every command, run or refused, is logged as a keeper tool call in the workshop's terminal log; refusals also land in its refusal log. Output is answered, never stored.",
         "parameters": [
           {
             "name": "id",
@@ -6874,10 +6934,90 @@
         }
       }
     },
+    "/workshops/{id}/files": {
+      "get": {
+        "operationId": "readWorkshopFiles",
+        "summary": "What is in a workshop, for the workshop pane's files: `?path=` names a directory or a file, absolute or relative to the workshop's `workdir` (the default). A directory answers `{ workshop, kind: \"directory\", path, entries }`, each entry `{ name, kind: \"file\" | \"directory\" | \"other\", sizeBytes }` sorted by name; a file answers `{ workshop, kind: \"file\", path, sizeBytes, content }`, `content` being its text, or `null` past 256 KiB. A sealed workshop is read inside its microVM (a resting one is woken for it); a bare host one inside its jail. Reading changes nothing.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The directory's entries or the file's text."
+          },
+          "404": {
+            "description": "No workshop has that id, or nothing is at that path."
+          },
+          "409": {
+            "description": "The workshop is stopped."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "502": {
+            "description": "The substrate's own command failed; `error` carries what it said."
+          },
+          "503": {
+            "description": "This host serves no workshops, or the workshop's substrate is not available here."
+          }
+        }
+      }
+    },
+    "/workshops/{id}/reach/{host}": {
+      "delete": {
+        "operationId": "forgetWorkshopReach",
+        "summary": "Take back what the keeper answered about one host for a sealed workshop: a host he let it read from (or send to) is refused again at once, and a host he kept refused may be asked about again the next time it is refused. `?only=send` takes back only sending and keeps reading. A host of the everyday set goes back to being read only. Answers the workshop as `GET /workshops/{id}` reads it; `workshop.changed` fires with `change: \"reach\"` (since contract 1.42).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "host",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The workshop with its detail."
+          },
+          "400": {
+            "description": "`host` is not a bare DNS name."
+          },
+          "404": {
+            "description": "No workshop has that id."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "502": {
+            "description": "The substrate's own command failed; `error` carries what it said."
+          },
+          "503": {
+            "description": "This host serves no workshops, or the workshop's substrate is not available here."
+          }
+        }
+      }
+    },
     "/workshops/{id}/display": {
       "get": {
         "operationId": "streamWorkshopDisplay",
-        "summary": "The workshop's virtual display as a snapshot stream: server-sent `event: frame` with `data: { png, at }` once a second, `png` being a base64 PNG scaled to at most 1024x768. The stream ends with `event: ended` when the display goes away (no Xvfb in the workshop) and closes when the client leaves. View only; nothing here can type or click.",
+        "summary": "The workshop's virtual display as a snapshot stream: server-sent `event: frame` with `data: { png, at }` once a second, `png` being a base64 PNG scaled to at most 1024x768. Watching keeps a resting microVM awake. The stream ends with `event: ended` when the display goes away (no Xvfb in the workshop, or the keeper stopped it) and closes when the client leaves. View only; nothing here can type or click.",
         "parameters": [
           {
             "name": "id",
@@ -8112,6 +8252,7 @@
               "routine.needs",
               "routine.checked",
               "workshop.changed",
+              "workshop.raising",
               "models.changed",
               "mesh.listener",
               "mesh.pairing",

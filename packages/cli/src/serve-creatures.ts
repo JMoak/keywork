@@ -75,7 +75,7 @@ export interface ServedCreaturesOptions {
 
 export interface SeatOptions {
   registry: CreatureRegistry;
-  workshops: Pick<Workshops, "tools" | "detail">;
+  workshops: Pick<Workshops, "seat" | "detail">;
   grants(sessionId: string): readonly PermissionRule[];
   keeperRules?: (() => readonly PermissionRule[]) | undefined;
   wakes?: (() => WakeScheduler | undefined) | undefined;
@@ -138,7 +138,7 @@ export function creatureSeats(
           .join("\n\n"),
       ...(wakes !== undefined && { schedule: { creature: creature.slug, wakes } }),
       ...(mail !== undefined && { message: { creature: creature.slug, mail } }),
-      ...(await workshopToolsOf(creature, options)),
+      ...(await workshopToolsOf(creature, options, sessionId)),
     };
   };
 }
@@ -186,7 +186,7 @@ export async function workshopReachOf(
         : detail.workspace.returns;
   return {
     line: `Your workshop ${workshop} (${detail.substrate}) is ${detail.state}; ${place}. A stopped workshop starts on your first tool call; one that cannot start says so in that call's answer, and you then tell the keeper in words and call no more tools.`,
-    inPlace: detail.workspace.access === "direct",
+    inPlace: detail.workspace.access === "direct" || detail.workspace.access === "shared",
   };
 }
 
@@ -271,10 +271,26 @@ export function turnLabelOf(settled: Pick<SettledThread, "store" | "lastReply">)
 }
 
 export function reportLineOf(reply: string, changed: readonly string[]): string {
-  const sentence = firstSentenceOf(reply);
-  if (sentence !== "") return sentence;
+  const sentence = sentencesOf(reply).find((each) => !saysNothing.test(each));
+  if (sentence !== undefined) return sentence;
   return changed.length === 0 ? wordlessTurn : `Changed ${changed.join(", ")}.`;
 }
+
+function sentencesOf(text: string): string[] {
+  const sentences: string[] = [];
+  for (const line of text.split("\n")) {
+    let rest = line.trim();
+    while (rest !== "") {
+      const sentence = rest.match(sentenceEnd)?.[0] ?? rest;
+      sentences.push(sentence.trim());
+      rest = rest.slice(sentence.length).trim();
+    }
+  }
+  return sentences.filter((sentence) => sentence !== "");
+}
+
+const saysNothing =
+  /^(?:(?:all |i'?m |i am |that'?s )?(?:done|finished|set|ready|it|all)|ok(?:ay)?|sure|great|there you go|here you go|let me know\b.*|hope (?:this|that) helps\b.*|feel free\b.*|happy to help\b.*|anything else\b.*)[.!?]*$/i;
 
 export function firstSentenceOf(text: string): string {
   const line = firstLineOf(text).trim();
@@ -343,16 +359,20 @@ async function reloadRoster(roster: BotDefinition[], place: CreaturePlace): Prom
 async function workshopToolsOf(
   creature: Creature,
   options: Pick<SeatOptions, "workshops" | "notice">,
-): Promise<Pick<CreatureSeat, "workshopTools">> {
+  session: string,
+): Promise<Pick<CreatureSeat, "workshopTools" | "workshopTurns">> {
   const { workshop } = creature.file;
   if (workshop === hostWorkshop) return {};
-  const tools = await options.workshops.tools(workshop).catch((cause: unknown) => ({
+  const seat = await options.workshops.seat(workshop, { session }).catch((cause: unknown) => ({
     refused: "failed" as const,
     error: toError(cause).message,
   }));
-  if (!isRefused(tools)) return { workshopTools: tools };
+  if (!isRefused(seat)) {
+    const { tools, ...turns } = seat;
+    return { workshopTools: tools, workshopTurns: turns };
+  }
   options.notice(
-    `${creature.slug} works in workshop ${workshop}, which refused its tools (${tools.error}) · its sessions get no file or shell tools until it answers`,
+    `${creature.slug} works in workshop ${workshop}, which refused its tools (${seat.error}) · its sessions get no file or shell tools until it answers`,
   );
   return { workshopTools: [] };
 }

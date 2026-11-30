@@ -38,17 +38,37 @@ export interface CreaturePromise {
   repairs: RepairEpisode[];
 }
 
-export type ChoiceId = "retry" | "model" | "off";
+export type ChoiceId = "retry" | "model" | "off" | "remake" | "allow" | "refuse";
 
 export type PromiseChoice =
   | { id: "retry"; label: string }
   | { id: "model"; label: string; models: ModelReference[] }
-  | { id: "off"; label: string };
+  | { id: "off"; label: string }
+  | { id: "remake"; label: string }
+  | { id: "allow"; label: string }
+  | { id: "refuse"; label: string };
 
 export interface QuestionAbout {
   chores: string[];
   conversation: boolean;
   model: ModelReference | null;
+  workshop: string | null;
+  host: string | null;
+  sends: boolean | null;
+}
+
+export interface WorkshopTrouble {
+  workshop: string;
+  since: string;
+  failure: string;
+}
+
+export interface ReachQuestionFacts {
+  workshop: string;
+  host: string;
+  sends: boolean;
+  since: string;
+  reason: string;
 }
 
 export interface PromiseQuestion {

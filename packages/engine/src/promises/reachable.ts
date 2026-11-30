@@ -8,10 +8,10 @@ export const modelsReachableChecks =
   "Each model this creature talks and works on can answer. A model server on this machine or the tailnet is asked for its list of models, which spends no tokens; a model on the market is checked for its key, and the engine never calls the market only to check. Every turn and every chore start counts as well. When talking with you finds the model's server silent, the engine asks it again three times over about three and a half minutes before it asks you.";
 
 export const workshopHealthyChecks =
-  "The creature's workshop answers. On a bare host this is the workspace folder, which must be there and writable; a sealed workshop must be known to this machine and answer when it runs. Nothing repairs a workshop yet: sealed workshops arrive later.";
+  "The creature's workshop answers. On a bare host this is the workspace folder, which must be there and writable; a sealed workshop must be known to this machine and answer when it runs, resting between commands counting as answering. One that comes up not answering is stopped and woken once; if it still does not answer, a question waits at the porch, and nothing tries again until the keeper answers it.";
 
 export const gatesValidChecks =
-  "Every gate the creature holds is still the one you opened: a chore that writes, acts or runs a check holds exactly the grant set and command you accepted, and a gate onto another machine is signed and not yet expired. A gate is never repaired by the engine: a changed one waits for you again.";
+  "Every gate the creature holds is still the one you opened: a chore that writes, acts or runs a check holds exactly the grant set and command you accepted, and a gate onto another machine is signed and not yet expired. A gate is never repaired by the engine: a changed one waits for you again. A sealed workshop reads only from the everyday hosts that ordinary development needs and the hosts it was given, and sends to none of them; when it is refused a host it may not reach, or refused sending to one it may only read from, one question waits here for that host, asked once, and nothing is let through until you answer.";
 
 export function modelsReachable(
   creature: string,

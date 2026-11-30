@@ -2,9 +2,16 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type CreatureDeliveries,
+  creatureSessionType,
+  type DeliveryInput,
   deliveriesKept,
   MockProvider,
   type Provider,
+  recordTurnFacts,
+  recordTurnProgress,
+  SessionStore,
+  type Storehouse,
+  textMessage,
   textTurn,
   toolCallTurn,
 } from "@keywork/engine";
@@ -12,6 +19,8 @@ import { createKeyworkServer, EventLog } from "@keywork/server";
 import { scratchDirs } from "@keywork/shared/testing";
 import { describe, expect, it } from "vitest";
 import { servedHost } from "./serve.ts";
+import { reportLineOf } from "./serve-creatures.ts";
+import { followDeliveries } from "./serve-storehouse.ts";
 
 const tempDir = scratchDirs("keywork-serve-storehouse-");
 const token = "storehouse-token";
@@ -44,7 +53,7 @@ describe("the storehouse", () => {
           id: wrote,
           creature: "pip",
           line: "The note is written.",
-          title: null,
+          title: "Write the note.",
           session: conversation,
           project: null,
           about: { kind: "conversation" },
@@ -101,6 +110,53 @@ describe("the storehouse", () => {
     } finally {
       await after.close();
     }
+  });
+});
+
+describe("a delivery from a creature's own conversation", () => {
+  it("is titled by the request it answered, the cut one for a carried turn, and its line skips a sentence that says nothing", async () => {
+    const dir = await tempDir();
+    const store = await SessionStore.create(join(dir, "pip.jsonl"), dir);
+    await store.appendCustom(creatureSessionType, { creature: "pip", kind: "conversation" });
+    const cut = await store.append(
+      textMessage("user", "Rename largest to best in a.ts, b.ts and c.ts."),
+    );
+    await recordTurnProgress(store, { prompt: cut.id, wrote: true });
+    await recordTurnFacts(store, { prompt: cut.id, files: [], outcome: "shutdown" });
+    const carried = await store.append(
+      textMessage("user", "The keeper answered the question that waited through the stop."),
+    );
+    await recordTurnProgress(store, { prompt: carried.id, carries: [cut.id] });
+    const delivered: DeliveryInput[] = [];
+    const shelf = {
+      delivered: (input: DeliveryInput) => {
+        delivered.push(input);
+        return { id: `d${delivered.length}` };
+      },
+      sessionRemoved: () => undefined,
+      sessionRestored: () => undefined,
+    } as unknown as Pick<Storehouse, "delivered" | "sessionRemoved" | "sessionRestored">;
+    const followed = followDeliveries(new EventLog(), shelf, shelf);
+
+    followed.completed({
+      id: store.header.id,
+      store,
+      lastReply: "Done.\nRenamed it in a.ts, b.ts and c.ts. Let me know if you need anything else.",
+      files: [{ path: "c.ts", added: 1, deleted: 1 }],
+      changesSeen: true,
+      wrote: true,
+    });
+    followed.close();
+
+    expect(delivered).toEqual([
+      expect.objectContaining({
+        title: "Rename largest to best in a.ts, b.ts and c.ts.",
+        line: "Renamed it in a.ts, b.ts and c.ts.",
+      }),
+    ]);
+    expect(reportLineOf("All done!\nLet me know if you need anything else.", ["c.ts"])).toBe(
+      "Changed c.ts.",
+    );
   });
 });
 

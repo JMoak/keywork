@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  type ActionOutcome,
   bindForClass,
   type ChoreJournal,
   type CreatureHost,
@@ -24,6 +25,7 @@ import {
   PromiseBook,
   type PromiseEvidence,
   type ProviderRegistration,
+  type ReachDone,
   type RoutineService,
   SilentServerError,
   sameReference,
@@ -50,7 +52,10 @@ export interface ServedPromisesOptions {
   registry: Pick<CreatureRegistry, "read" | "list">;
   creatures: Pick<CreatureHost, "update">;
   routines: () => RoutineService | undefined;
-  workshops: Pick<Workshops, "list" | "health">;
+  workshops: Pick<
+    Workshops,
+    "list" | "health" | "trouble" | "start" | "remake" | "reachAsks" | "answerReach" | "toldLines"
+  >;
   grants: () => Pick<GrantService, "list"> | undefined;
   models: Pick<ModelsPort, "probe">;
   registrations: () => readonly ProviderRegistration[];
@@ -59,8 +64,13 @@ export interface ServedPromisesOptions {
     | undefined;
   inherit: () => ModelReference | undefined;
   check: ModelChoiceCheck | undefined;
+  letThrough?:
+    | ((through: ReachLetThrough, lines: () => Promise<readonly string[]>) => Promise<boolean>)
+    | undefined;
   notice(text: string): void;
 }
+
+export type ReachLetThrough = ReachDone & { readonly session: string };
 
 export interface ServedPromises {
   port: PromisesPort;
@@ -91,6 +101,16 @@ export function servedPromises(options: ServedPromisesOptions): ServedPromises {
       choreModel: async (creature) =>
         (await subjects(creature)).find((subject) => subject.classes.includes("loop"))?.reference,
       workshop: (creature) => workshopEvidence(creature, options),
+      workshopTrouble: async (creature) => {
+        const workshop = (await options.registry.read(creature))?.file.workshop;
+        if (workshop === undefined || workshop === hostWorkshop) return undefined;
+        return options.workshops.trouble(workshop);
+      },
+      reachAsks: async (creature) => {
+        const workshop = (await options.registry.read(creature))?.file.workshop;
+        if (workshop === undefined || workshop === hostWorkshop) return [];
+        return options.workshops.reachAsks(workshop);
+      },
       gates: async (creature) =>
         gateEvidence(creature, await journalsOf(options.routines(), creature), options.grants()),
       usable: async () => {
@@ -109,6 +129,31 @@ export function servedPromises(options: ServedPromisesOptions): ServedPromises {
         sentenceOf(await options.routines()?.answer(creature, routineId, "off")),
       chooseModel: (creature, classes, reference) =>
         chooseModel(options.creatures, creature, classes, reference),
+      wakeWorkshop: async (_creature, workshop) =>
+        workshopAnswered(await options.workshops.start(workshop)),
+      remakeWorkshop: async (_creature, workshop) =>
+        workshopAnswered(await options.workshops.remake(workshop)),
+      answerReach: async (creature, ask, allowed) => {
+        const name = (await options.registry.read(creature))?.file.name ?? creature;
+        const done = await options.workshops.answerReach(
+          ask.workshop,
+          ask.host,
+          ask.sends,
+          allowed,
+        );
+        if (isRefused(done)) return { refusal: done.error };
+        const { session } = done;
+        if (allowed && session !== undefined) {
+          await options.letThrough?.({ ...done, session }, () =>
+            options.workshops.toldLines(done.workshop),
+          );
+        }
+        if (!allowed)
+          return `${ask.sends ? "Sending to " : ""}${ask.host} stays refused for ${name}.`;
+        return ask.sends
+          ? `${name} may send to ${ask.host} too, from now on.`
+          : `${name} may read from ${ask.host} from now on.`;
+      },
     },
   });
   const refreshing = refresher(book, options);
@@ -166,6 +211,12 @@ export function servedPromises(options: ServedPromisesOptions): ServedPromises {
       book.close();
     },
   };
+}
+
+function workshopAnswered(outcome: Awaited<ReturnType<Workshops["start"]>>): ActionOutcome {
+  return isRefused(outcome)
+    ? { refusal: `Still no answer: ${outcome.error}` }
+    : "Its workshop answers again.";
 }
 
 async function answersAt(
@@ -284,13 +335,16 @@ async function workshopEvidence(
       subject: workshop,
       checkedAt,
       found: healthWords[health.health],
-      ok: health.health === "up" ? true : health.health === "starting" ? null : false,
+      ok: healthy.has(health.health) ? true : health.health === "starting" ? null : false,
     },
   ];
 }
 
+const healthy = new Set(["up", "resting"]);
+
 const healthWords = {
   up: "runs and answers",
+  resting: "rests between commands and wakes for the next one",
   starting: "is starting",
   unresponsive: "runs but does not answer",
   down: "runs but is down",

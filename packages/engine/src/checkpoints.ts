@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { type GitRun, inTurn, runPastLocks, type ShadowRepo } from "./checkpoint-locks.ts";
 
 export interface CheckpointsOptions {
@@ -49,19 +51,75 @@ const treeHashShape = /^[0-9a-f]{40,64}$/;
 const neverCheckpointedDirs = ["node_modules", ".git"];
 const neverCheckpointedSpecs = neverCheckpointedDirs.map((dir) => `:(glob)**/${dir}/**`);
 
-const repoStateVars = new Set([
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_NAMESPACE",
-  "GIT_COMMON_DIR",
-  "GIT_CEILING_DIRECTORIES",
-]);
+const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-function withoutRepoStateEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([key]) => !repoStateVars.has(key)));
+const nestedWalkBudget = 200_000;
+
+function withoutGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")),
+  );
+}
+
+export function hardenedGit(
+  gitDir: string,
+  ignoreFile?: string,
+): { args: string[]; env: Record<string, string> } {
+  const none = join(gitDir, "no-config-outside");
+  return {
+    args: [
+      ...["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${join(gitDir, "no-hooks")}`],
+      ...["-c", "submodule.recurse=false", "-c", "core.untrackedCache=false"],
+      ...["-c", "protocol.allow=never", "-c", "core.pager=cat", "-c", "diff.external="],
+      ...["-c", "credential.helper=", "-c", `core.attributesFile=${none}`],
+      ...["-c", `core.excludesFile=${ignoreFile ?? none}`],
+    ],
+    env: {
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_SYSTEM: none,
+      GIT_CONFIG_GLOBAL: none,
+      GIT_ATTR_NOSYSTEM: "1",
+      GIT_ATTR_SOURCE: emptyTree,
+      GIT_TERMINAL_PROMPT: "0",
+    },
+  };
+}
+
+export async function keeperIgnoreFile(
+  worktree: string,
+  gitDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string | undefined> {
+  const named = await new Promise<string>((done) => {
+    const child = spawn(
+      "git",
+      ["config", "--global", "--type=path", "--get", "core.excludesFile"],
+      {
+        cwd: gitDir,
+        windowsHide: true,
+        env: {
+          ...withoutGitEnv(env),
+          ...(env.GIT_CONFIG_GLOBAL !== undefined && { GIT_CONFIG_GLOBAL: env.GIT_CONFIG_GLOBAL }),
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_DIR: gitDir,
+        },
+      },
+    );
+    let stdout = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.on("error", () => done(""));
+    child.on("close", (code) => done(code === 0 ? stdout.trim() : ""));
+  });
+  const home = env.HOME ?? env.USERPROFILE ?? homedir();
+  const file =
+    named !== "" ? named : join(env.XDG_CONFIG_HOME || join(home, ".config"), "git", "ignore");
+  if (!isAbsolute(file)) return undefined;
+  const inside = relative(resolve(worktree), resolve(file));
+  return inside === "" || (!inside.startsWith("..") && !isAbsolute(inside))
+    ? undefined
+    : resolve(file);
 }
 
 export class Checkpoints implements CheckpointReads {
@@ -72,6 +130,7 @@ export class Checkpoints implements CheckpointReads {
   private turnsAttributed = 0;
   private baselineTree: string | undefined;
   private turnTag: string | undefined;
+  private ignoreFile: string | undefined;
   private readonly repo: ShadowRepo;
 
   private constructor(
@@ -91,6 +150,7 @@ export class Checkpoints implements CheckpointReads {
       options.notice,
     );
     await store.serialized(() => store.initShadowRepo());
+    store.ignoreFile = await keeperIgnoreFile(options.worktree, options.gitDir);
     return store;
   }
 
@@ -160,6 +220,7 @@ export class Checkpoints implements CheckpointReads {
         "-p",
         "--no-color",
         "--no-ext-diff",
+        "--no-textconv",
         from,
         to,
       );
@@ -186,7 +247,7 @@ export class Checkpoints implements CheckpointReads {
       if (current === target) return current;
       this.redoTrees.length = 0;
       this.pushBounded(this.undoTrees, current);
-      await this.git("read-tree", "--reset", "-u", target);
+      await this.git("read-tree", "--reset", "-u", "--no-recurse-submodules", target);
       return target;
     });
   }
@@ -204,7 +265,7 @@ export class Checkpoints implements CheckpointReads {
       const target = from.pop();
       if (target === undefined) return false;
       onto.push(await this.snapshotWorktree());
-      await this.git("read-tree", "--reset", "-u", target);
+      await this.git("read-tree", "--reset", "-u", "--no-recurse-submodules", target);
       return true;
     });
   }
@@ -250,7 +311,21 @@ export class Checkpoints implements CheckpointReads {
   }
 
   private async snapshotWorktree(): Promise<string> {
-    await this.git("add", "-A");
+    const nested = await nestedRepositories(this.worktree, this.gitDir);
+    if (nested.length === 0) {
+      await this.git("add", "-A");
+      return this.git("write-tree");
+    }
+    const file = join(this.gitDir, `nested-${randomBytes(6).toString("hex")}`);
+    try {
+      await writeFile(file, nested.map((path) => `:(top,literal)${path}`).join("\0"), "utf8");
+      await this.git("rm", "-r", "-q", "--cached", "--ignore-unmatch", ...fromFile(file));
+      const kept = [".", ...nested.map((path) => `:(exclude,top,literal)${path}`)];
+      await writeFile(file, kept.join("\0"), "utf8");
+      await this.git("add", "-A", ...fromFile(file));
+    } finally {
+      await rm(file, { force: true });
+    }
     return this.git("write-tree");
   }
 
@@ -335,11 +410,13 @@ export class Checkpoints implements CheckpointReads {
 
   private spawnGit(index: string, args: readonly string[], input?: string): Promise<GitRun> {
     return new Promise((resolvePromise, rejectPromise) => {
-      const child = spawn("git", args, {
+      const hardened = hardenedGit(this.gitDir, this.ignoreFile);
+      const child = spawn("git", [...hardened.args, ...args], {
         cwd: this.worktree,
         windowsHide: true,
         env: {
-          ...withoutRepoStateEnv(process.env),
+          ...withoutGitEnv(process.env),
+          ...hardened.env,
           GIT_DIR: this.gitDir,
           GIT_WORK_TREE: this.worktree,
           GIT_INDEX_FILE: index,
@@ -358,6 +435,39 @@ export class Checkpoints implements CheckpointReads {
       child.on("close", (code) => resolvePromise({ code, stdout, stderr }));
     });
   }
+}
+
+function fromFile(file: string): string[] {
+  return [`--pathspec-from-file=${file}`, "--pathspec-file-nul"];
+}
+
+async function nestedRepositories(root: string, gitDir: string): Promise<string[]> {
+  const found: string[] = [];
+  const shadow = resolve(gitDir).toLowerCase();
+  let budget = nestedWalkBudget;
+  const walk = async (dir: string, inside: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    budget -= entries.length;
+    if (budget < 0) return;
+    if (inside !== "" && entries.some((entry) => entry.name.toLowerCase() === ".git")) {
+      found.push(inside);
+      return;
+    }
+    const below = entries.filter(
+      (entry) =>
+        entry.isDirectory() &&
+        !entry.isSymbolicLink() &&
+        !neverCheckpointedDirs.includes(entry.name.toLowerCase()) &&
+        resolve(dir, entry.name).toLowerCase() !== shadow,
+    );
+    await Promise.all(
+      below.map((entry) =>
+        walk(join(dir, entry.name), inside === "" ? entry.name : `${inside}/${entry.name}`),
+      ),
+    );
+  };
+  await walk(root, "");
+  return found.sort();
 }
 
 function excludePatterns(worktree: string, gitDir: string): string {

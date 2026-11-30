@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "2",
+  "kind": "sandbox",
+  "name": "stead-workshop",
+  "version": "0.1.0",
+  "args": {
+    "image": {
+      "required": true,
+      "description": "The workshop's own disk, saved by the node as a local template before the workshop is made again",
+      "pattern": "^stead-[a-z0-9-]+:[0-9]+$"
+    }
+  },
+  "environment": {
+    "variables": {
+      "DISPLAY": ":99",
+      "NODE_EXTRA_CA_CERTS": "/etc/ssl/certs/ca-certificates.crt"
+    }
+  },
+  "sandbox": {
+    "image": "${{ kit.args.image }}",
+    "entrypoint": [
+      "/bin/bash",
+      "-l"
+    ]
+  }
+}

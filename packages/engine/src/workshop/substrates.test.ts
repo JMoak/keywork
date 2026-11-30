@@ -35,6 +35,7 @@ describe("the substrates a node supports", () => {
           supported: true,
           version: qualifiedSbxVersion,
           reason: null,
+          code: null,
           limitations: [],
         },
         {
@@ -42,6 +43,7 @@ describe("the substrates a node supports", () => {
           supported: false,
           version: null,
           reason: "this node has no compose substrate",
+          code: "no-substrate",
           limitations: [],
         },
         {
@@ -49,6 +51,7 @@ describe("the substrates a node supports", () => {
           supported: true,
           version: null,
           reason: null,
+          code: null,
           limitations: [bareHostLimitation],
         },
       ],
@@ -66,6 +69,7 @@ describe("the substrates a node supports", () => {
       supported: false,
       version: null,
       reason: sbxMissing,
+      code: "sbx-missing",
       limitations: [],
     });
     expect(report.preferred).toBe("host");
@@ -77,6 +81,7 @@ describe("the substrates a node supports", () => {
     expect(await workshops.create({ creature: "wren", substrate: "sbx" })).toEqual({
       refused: "unavailable",
       error: sbxMissing,
+      code: "sbx-missing",
     });
     expect(await workshops.list()).toEqual([]);
   });

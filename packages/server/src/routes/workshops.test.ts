@@ -30,23 +30,50 @@ const missing: WorkshopRefusalRecord = { refused: "missing", error: "no workshop
 
 const pipDetail: WorkshopDetailRecord = {
   ...pip,
+  health: "resting",
   workspace: {
     access: "working-copy",
     path: "/home/keeper/project",
-    returns: "through the airlock or a pushed branch",
+    returns: "through the creature's own file tools and what it delivers",
+    unshared: null,
+    shares: [],
   },
-  egress: { policy: "deny-all", enforced: true, rules: [], brokerHosts: ["api.anthropic.com"] },
+  egress: {
+    policy: "deny-all",
+    enforced: true,
+    rules: [],
+    brokerHosts: ["api.anthropic.com"],
+    everyday: [{ host: "pypi.org", for: "the Python package index" }],
+    allowed: [],
+    refused: [],
+    asking: [],
+  },
   resources: {
     cpus: 2,
     memory: "4g",
     disks: { rootGb: 20, dockerGb: 10 },
     measured: {
-      disk: { usedBytes: null, sizeBytes: null },
+      disk: { usedBytes: 248_934_400, sizeBytes: 20_957_446_144 },
       memory: { usedBytes: null, totalBytes: null },
-      unmeasured: ["disk and memory are measured inside the microVM, so only while it runs"],
+      at: "2026-11-29T19:42:10.000Z",
+      unmeasured: [
+        "the microVM is resting, so nothing in it uses memory; its disk is as last measured",
+      ],
     },
   },
-  refusals: { entries: [], unreported: "no reader yet" },
+  refusals: {
+    entries: [],
+    connections: [
+      {
+        host: "download.docker.com:443",
+        reason: "No matching allow rule (default deny)",
+        count: 1,
+        firstAt: "2026-11-29T14:42:09.3145551-05:00",
+        lastAt: "2026-11-29T14:42:09.3145551-05:00",
+      },
+    ],
+    unreported: "sbx keeps one row for each refused host and port",
+  },
   terminal: { allowed: true, reason: "its own machine", log: [] },
 };
 
@@ -65,8 +92,22 @@ function fakePort(frames: readonly WorkshopFrame[] = []): WorkshopsPort & Record
     list: async () => [pip],
     substrates: async () => ({
       substrates: [
-        { kind: "sbx", supported: false, version: null, reason: "not installed", limitations: [] },
-        { kind: "host", supported: true, version: null, reason: null, limitations: ["bare"] },
+        {
+          kind: "sbx",
+          supported: false,
+          version: null,
+          reason: "not installed",
+          code: "sbx-missing",
+          limitations: [],
+        },
+        {
+          kind: "host",
+          supported: true,
+          version: null,
+          reason: null,
+          code: null,
+          limitations: ["bare"],
+        },
       ],
       preferred: "host",
     }),
@@ -95,6 +136,12 @@ function fakePort(frames: readonly WorkshopFrame[] = []): WorkshopsPort & Record
     remove: async (id, keepDisk) => {
       calls.push(`remove ${id} keepDisk=${keepDisk}`);
       return known(id, { id, keptDisk: keepDisk });
+    },
+    files: (id, path) => known(id, { workshop: id, kind: "directory" as const, path, entries: [] }),
+    specOf: async () => undefined,
+    forgetReach: async (id, host, sendingOnly) => {
+      calls.push(`forget ${host} sendingOnly=${sendingOnly}`);
+      return known(id, pipDetail);
     },
     display: async (id, signal) => {
       if (id !== pip.id) return missing;
@@ -221,6 +268,36 @@ describe("the workshop detail routes", () => {
     expect(await response.json()).toEqual(pipDetail);
     expect(port.grants[0]).toEqual([grant]);
     expect(unknown.status).toBe(404);
+  });
+
+  it("read a workshop's files from its workdir by default, and answer a missing path or a stopped workshop with its status", async () => {
+    const asked: string[] = [];
+    const port: WorkshopsPort = {
+      ...fakePort(),
+      files: async (id, path) => {
+        asked.push(path);
+        if (id === "stopped-pip") return { refused: "conflict", error: "workshop is not running" };
+        if (path === "gone.md") return { refused: "missing", error: "gone.md does not exist" };
+        if (path === "note.md") {
+          return { workshop: id, kind: "file", path: "/w/note.md", sizeBytes: 3, content: "hi\n" };
+        }
+        return { workshop: id, kind: "directory", path: "/w", entries: [] };
+      },
+    };
+    const handlers = handlersFor(port);
+    const read = (id: string, query: string) =>
+      handlers.readWorkshopFiles(request("GET", `/workshops/${id}/files${query}`), { id });
+
+    const listing = await read(pip.id, "");
+    const file = await read(pip.id, "?path=note.md");
+    const gone = await read(pip.id, "?path=gone.md");
+    const stopped = await read("stopped-pip", "");
+
+    expect(asked).toEqual([".", "note.md", "gone.md", "."]);
+    expect(listing.status).toBe(200);
+    expect(await file.json()).toMatchObject({ kind: "file", content: "hi\n" });
+    expect(gone.status).toBe(404);
+    expect(stopped.status).toBe(409);
   });
 
   it("answer 403 when the keeper's rules refuse the terminal", async () => {

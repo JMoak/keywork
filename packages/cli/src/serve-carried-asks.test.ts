@@ -146,6 +146,69 @@ describe("a question that waits through a stop", () => {
     }
   }, 60_000);
 
+  it("freezes what a turn the engine was stopped in did as soon as the engine starts again, before any answer", async () => {
+    const cwd = await tempDir();
+    const sessionDir = await tempDir();
+    const shadow = await tempDir();
+    await mkdir(join(cwd, ".keywork", "memory"), { recursive: true });
+    await writeFile(join(cwd, ".keywork", "workspace.json"), JSON.stringify({ name: "frozen" }));
+    for (const file of renamed) await writeFile(join(cwd, file), "export const largest = 1;\n");
+    const provider = renamer([]);
+    const options: ServedHostOptions = {
+      cwd,
+      sessionDir,
+      userRoot: await tempDir(),
+      projectTrusted: true,
+      provider,
+      tailnet: recordedTailnet(),
+      permissions: (call) => (pathOf(call.arguments) === "c.ts" ? "ask" : "allow"),
+      checkpoints: "on",
+      checkpointsGitDir: shadow,
+      log: new EventLog(),
+    };
+    const killed = await servedHost(options);
+    const pip = await killed.creatures?.create({ name: "Pip" });
+    const conversation = (await killed.creatures?.read(pip?.slug ?? ""))?.conversation ?? "";
+    await killed.prompt(conversation, "Rename largest to best in a.ts, b.ts and c.ts.", "queue");
+    await vi.waitFor(async () => expect(await killed.asks()).toHaveLength(1), underLoad);
+    await writeFile(join(cwd, "b.ts"), "export const best = 1;\nexport const kept = 2;\n");
+
+    const after = await servedHost({ ...options, log: new EventLog() });
+    try {
+      const [file = ""] = (await readdir(sessionDir)).filter((name) => name.endsWith(".jsonl"));
+      const frozen = (await readFile(join(sessionDir, file), "utf8"))
+        .split("\n")
+        .filter((line) => line.includes('"turn_facts"'))
+        .map((line) => JSON.parse(line).data);
+      const listed = (await after.list()).find(({ id }) => id === conversation);
+      const changes = await after.changes?.list(conversation);
+
+      expect(frozen).toEqual([
+        expect.objectContaining({
+          outcome: "shutdown",
+          files: [
+            { path: "a.ts", added: 1, deleted: 1 },
+            { path: "b.ts", added: 2, deleted: 1 },
+          ],
+          session: { files: 2, added: 3, deleted: 2 },
+        }),
+      ]);
+      expect(listed?.changes).toEqual({ files: 2, added: 3, deleted: 2 });
+      expect(changes).toMatchObject({
+        files: [
+          { path: "a.ts", added: 1, deleted: 1 },
+          { path: "b.ts", added: 2, deleted: 1 },
+        ],
+      });
+      expect(await after.asks()).toEqual([
+        expect.objectContaining({ callId: "c1", carried: true }),
+      ]);
+    } finally {
+      await after.close?.();
+      await killed.close?.();
+    }
+  }, 60_000);
+
   it("keeps the question waiting when its answer cannot start a turn, so the keeper can answer it again", async () => {
     const cwd = await tempDir();
     const sessionDir = await tempDir();

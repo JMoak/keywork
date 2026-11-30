@@ -45,6 +45,7 @@ export interface ServedCreatureProjectsOptions {
   projectHonours?: ProjectHonours | undefined;
   projectLedger?: ProjectLedger | undefined;
   projectDeliveries?: ProjectDeliveries | undefined;
+  shareProject?: ((creature: string, folder: string) => Promise<void>) | undefined;
 }
 
 export interface ProjectDeliveries {
@@ -94,6 +95,11 @@ export function servedCreatureProjects(
       start: async (request) => {
         const ticket = await projectTicket(request.project);
         if (ticket === undefined) throw new CreatureProjectError("untrusted-project");
+        if (options.shareProject !== undefined) {
+          const root = field(field(await readProjectJson(ticket, "/workspace"), "anchor"), "root");
+          if (typeof root !== "string") throw new CreatureProjectError("unavailable");
+          await options.shareProject(request.creature.slug, root);
+        }
         return sendWork(ticket, request);
       },
       discuss: options.discuss,

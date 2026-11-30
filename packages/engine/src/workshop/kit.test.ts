@@ -1,7 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { displayCommand, kitAllowances, qualifiedTemplate, workshopKitDir } from "./sbx.ts";
+import {
+  displayCommand,
+  everydayIn,
+  kitAllowances,
+  qualifiedTemplate,
+  workshopKitDir,
+} from "./sbx.ts";
 
 interface Kit {
   schemaVersion: string;
@@ -37,11 +43,13 @@ describe("the stead workshop kit in agentbox/sbx", () => {
     }
   });
 
-  it("allows only exact setup hosts, which the adapter denies again once the VM exists", async () => {
+  it("allows only exact setup hosts on a web port, each one the workshop may then only read from", async () => {
     const hosts = await kitAllowances(workshopKitDir);
+    const everyday = (await everydayIn(workshopKitDir)).map(({ host }) => host);
 
     expect(hosts.length).toBeGreaterThan(0);
-    for (const host of hosts) expect(host).toMatch(/^[a-z0-9.-]+\.[a-z]+$/);
+    for (const host of hosts) expect(host).toMatch(/^[a-z0-9.-]+\.[a-z]+:(80|443)$/);
+    for (const host of hosts) expect(everyday).toContain(host.replace(/:\d+$/, ""));
   });
 
   it("installs the display snapshot command the adapter runs", async () => {

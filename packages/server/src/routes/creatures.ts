@@ -16,6 +16,7 @@ import {
   type ModelPolicySlot,
   maxNamedSenders,
   modelClasses,
+  moveCreature,
   noChores,
   nodeStateOfLedger,
   OutsideRangeError,
@@ -153,6 +154,18 @@ const patchShape = `the body must change at least one of { name?: string, body?:
 
 const removalShape = "the query takes confirmed=true and keepWorkshop=true|false only";
 
+const moveBody: JsonSchema = {
+  type: "object",
+  required: ["substrate"],
+  properties: {
+    substrate: { enum: [...substrateKinds] },
+    keepOld: { type: "boolean", default: true },
+  },
+  additionalProperties: false,
+};
+
+const moveShape = `the body must be { substrate: "sbx" | "compose" | "host", keepOld?: boolean }`;
+
 const mannerBody: JsonSchema = {
   type: "object",
   required: ["manner"],
@@ -188,7 +201,7 @@ export const creatureRoutes = [
     path: "/creatures",
     operationId: "listCreatures",
     summary:
-      "Every creature in this workspace: a bot (`GET /bots`) whose directory also holds a `creature.json`. Each row carries the bot's `slug` and `sigil`, the keeper's `name` for it, when it was `created`, its body (`skin`, `seed`) for the habitat, its `workshop` (`host` for the bare node, else a workshop id), its model policy `models` (`strong`, `loop`, `decide`, `vision`, each `inherit` or `{ provider, model }`), the id of its `conversation` once one exists (`null` before the first `GET /creatures/{slug}` opens it) how many live `threads` it has, `paused`, when the keeper paused it (`POST /creatures/{slug}/pause`) or `null` while it runs, its `temperament`, its favourite: `calm`, `brisk`, `eager`, `playful`, `decisive` or `tentative`, the moods of the window tools without `urgent` (since contract 1.40; a creature made before then has one read from its seed, the same every time, and keeps it once anything about it changes), its `range`, the three temperaments it can be, the favourite among them, in that order (two drawn from its seed besides the favourite, kept the same way), and its `manner`, the one it is in now, which its panes move with when it names no mood and which the stead walks it in: the favourite, or another of its range it took on with `arrange`'s `temperament` and keeps until it has been without a turn for half an hour, when it settles back (since contract 1.41; `creature.changed` with `change: \"updated\"` fires when it takes one on and when it settles). A bot without a `creature.json` is not listed; a creature with the host workshop and `inherit` everywhere behaves exactly as that bot would.",
+      "Every creature in this workspace: a bot (`GET /bots`) whose directory also holds a `creature.json`. Each row carries the bot's `slug` and `sigil`, the keeper's `name` for it, when it was `created`, its body (`skin`, `seed`) for the habitat, its `workshop` (`host` for the bare node, else a workshop id) and that workshop's `substrate` (`sbx`, `compose` or `host`, or `null` when the workshop it names is gone; only this list carries it), its model policy `models` (`strong`, `loop`, `decide`, `vision`, each `inherit` or `{ provider, model }`), the id of its `conversation` once one exists (`null` before the first `GET /creatures/{slug}` opens it) how many live `threads` it has, `paused`, when the keeper paused it (`POST /creatures/{slug}/pause`) or `null` while it runs, its `temperament`, its favourite: `calm`, `brisk`, `eager`, `playful`, `decisive` or `tentative`, the moods of the window tools without `urgent` (since contract 1.40; a creature made before then has one read from its seed, the same every time, and keeps it once anything about it changes), its `range`, the three temperaments it can be, the favourite among them, in that order (two drawn from its seed besides the favourite, kept the same way), and its `manner`, the one it is in now, which its panes move with when it names no mood and which the stead walks it in: the favourite, or another of its range it took on with `arrange`'s `temperament` and keeps until it has been without a turn for half an hour, when it settles back (since contract 1.41; `creature.changed` with `change: \"updated\"` fires when it takes one on and when it settles). A bot without a `creature.json` is not listed; a creature with the host workshop and `inherit` everywhere behaves exactly as that bot would.",
     authenticated: true,
     responses: { "200": "The creatures.", "503": "This host serves no creatures." },
   },
@@ -208,6 +221,23 @@ export const creatureRoutes = [
         "The substrate's own command failed while raising the workshop; `error` says what it said.",
       "503":
         "This host serves no creatures, serves no workshops while a substrate was named, or does not support that substrate (`error` says why).",
+    },
+  },
+  {
+    method: "PUT",
+    path: "/creatures/{slug}/workshop",
+    operationId: "moveCreatureWorkshop",
+    summary:
+      "Move a creature into a workshop of another kind, such as from the bare node into a sealed `sbx` one: `{ substrate, keepOld? }`. It is refused, with the same `code`s as a raise, for every reason `POST /workshops` refuses, with 409 `workshop-held` when the creature already works in that kind, and with 409 `busy` while one of its threads is working or a question of its waits. The new workshop carries the old one's egress rules, brokers, disks, CPUs and memory; it is raised and started as `POST /creatures` raises one, `creature.json` then names it, and the old workshop is removed, keeping its disk unless `keepOld` is `false` (a creature on the bare node has none to remove). The creature keeps its name, memory, threads, ledger and conversation, and the workspace is not touched: a sealed workshop starts empty, since nothing of the workspace is copied in. `workshop.changed` fires for the new workshop's `created` and `started` and the old one's `removed`, and `creature.changed` with `change: \"updated\"`. Answers the creature's summary.",
+    authenticated: true,
+    requestBody: moveBody,
+    responses: {
+      "200": "The creature's summary, naming its new workshop.",
+      "400": "The body is not `{ substrate, keepOld? }`.",
+      "404": "No creature has that slug.",
+      "409": "It already works in that kind, it is busy, or the host's sbx policy conflicts.",
+      "502": "The substrate's own command failed; `error` says what it said.",
+      "503": "This host serves no workshops, or does not support that substrate (`code` says why).",
     },
   },
   {
@@ -373,7 +403,23 @@ export const creatureFamily = {
     }
     const creatures = servedBy((): CreaturesPort | undefined => host.creatures, "creatures");
     return {
-      listCreatures: creatures(async (port) => json(200, { creatures: await port.list() })),
+      listCreatures: creatures(async (port) =>
+        json(200, { creatures: await withSubstrates(await port.list(), host.workshops) }),
+      ),
+      moveCreatureWorkshop: creatures(async (port, request, { slug }) => {
+        const move = moveOf(await bodyOf(request));
+        if (move === undefined) return json(400, { error: moveShape });
+        if (host.workshops === undefined) return unserved("workshops");
+        const moved = await moveCreature(
+          port,
+          host.workshops,
+          slug ?? "",
+          move.substrate,
+          move.keepOld,
+        );
+        if (!isRefused(moved)) await host.creatureMoved?.(moved.slug);
+        return created(moved, 200);
+      }),
       createCreature: creatures(async (port, request) => {
         const draft = creatureDraftOf(await bodyOf(request));
         if (draft === undefined) return json(400, { error: draftShape });
@@ -629,10 +675,32 @@ const raiseRefusalStatus: Readonly<Record<Refused["refused"], number>> = {
 
 type Raised = Awaited<ReturnType<typeof raiseCreature>>;
 
-function created(outcome: Raised): Response {
+function created(outcome: Raised, status = 201): Response {
   return isRefused(outcome)
     ? json(raiseRefusalStatus[outcome.refused], outcome)
-    : json(201, outcome);
+    : json(status, outcome);
+}
+
+async function withSubstrates<Row extends { workshop: string }>(
+  rows: readonly Row[],
+  workshops: Pick<WorkshopsPort, "list"> | undefined,
+): Promise<(Row & { substrate: SubstrateKind | null })[]> {
+  const raised = (await workshops?.list()) ?? [];
+  return rows.map((row) => ({
+    ...row,
+    substrate:
+      row.workshop === "host"
+        ? "host"
+        : (raised.find((workshop) => workshop.id === row.workshop)?.substrate ?? null),
+  }));
+}
+
+function moveOf(value: unknown): { substrate: SubstrateKind; keepOld: boolean } | undefined {
+  const fields = fieldsOf<{ substrate: unknown; keepOld: unknown }>(value);
+  if (fields === undefined || !onlyKeys(fields, ["substrate", "keepOld"])) return undefined;
+  if (typeof fields.substrate !== "string" || !isSubstrateKind(fields.substrate)) return undefined;
+  if (fields.keepOld !== undefined && typeof fields.keepOld !== "boolean") return undefined;
+  return { substrate: fields.substrate as SubstrateKind, keepOld: fields.keepOld ?? true };
 }
 
 export function nameTakenOnNodeLine(slug: string, workshop: string): string {

@@ -123,7 +123,7 @@ Fires when a prompt begins its turn, after the user message joins the context.
 |---|---|---|
 | `userText` | `string` | The prompt text. |
 | `entryId` | `string`, optional | The id of the prompt's session entry: present on replay of a stored user message, and live under `keywork serve`, which writes the entry before the event fires (since contract 1.7). A host that keeps no session log leaves it out. |
-| `origin` | `PromptOrigin`, optional | `{ kind: "external", client }` when the prompt came through `POST /sessions/{id}/inject` on `keywork serve`; `{ kind: "creature", creature, thread }` when it is the one-line summary a creature's finished thread sent to the creature's conversation (`thread` is that session's id; since contract 1.8); `{ kind: "keeper" }` when it is the keeper's own words sent from the home to a creature's thread in a bound project (since contract 1.41; it was `external` with a `creature-<uuid>` client); `{ kind: "answer", callId, tool, verdict, reason?, note? }` when it is the keeper's answer to a question that waited through a stop, carried to the turn that moves the work on: `callId` and `tool` name the call asked about, `verdict` is `granted` (always once) or `denied`, with the denial's `reason` and the keeper's `note` when given, so a client draws `you allowed it once` from these fields and never the text the creature was told (since contract 1.41); absent for a typed prompt. |
+| `origin` | `PromptOrigin`, optional | `{ kind: "external", client }` when the prompt came through `POST /sessions/{id}/inject` on `keywork serve`; `{ kind: "creature", creature, thread }` when it is the one-line summary a creature's finished thread sent to the creature's conversation (`thread` is that session's id; since contract 1.8); `{ kind: "keeper" }` when it is the keeper's own words sent from the home to a creature's thread in a bound project (since contract 1.41; it was `external` with a `creature-<uuid>` client); `{ kind: "answer", callId, tool, verdict, reason?, note? }` when it is the keeper's answer to a question that waited through a stop, carried to the turn that moves the work on: `callId` and `tool` name the call asked about, `verdict` is `granted` (always once) or `denied`, with the denial's `reason` and the keeper's `note` when given, so a client draws `you allowed it once` from these fields and never the text the creature was told (since contract 1.41); `{ kind: "reach", host, sends }` when it is the follow-on turn a sealed creature gets when the keeper lets its workshop reach a host it was refused (a `gates-valid` question of `GET /creatures/{slug}/promises`): `sends` is `true` when he let it send there and `false` when he let it read from there, so a client draws `you let it read from <host>` from these fields and never the line the creature was told; the frame written just before the prompt carries the same origin, and the turn's delivery is titled by the request the creature was working on when the host was refused (since contract 1.42); absent for a typed prompt. |
 
 On replay, a compaction or branch summary also fires `turn.started` with the summary as
 `userText`, so the transcript shows where history was folded. A memory flush never fires it:
@@ -768,7 +768,7 @@ port notifies its subscribers. Since contract 1.8.
 | Field | Type | Meaning |
 |---|---|---|
 | `slug` | `string` | The creature. |
-| `change` | `"created" \| "updated" \| "paused" \| "resumed" \| "removed" \| "conversation" \| "threads"` | Why: `created` after `POST /creatures`; `updated` after `PATCH /creatures/{slug}` (a rename, a body or a policy change, since contract 1.14), and when the creature takes on another temperament of its range (`arrange`'s `temperament`, or `PUT /creatures/{slug}/manner` from a bound project) or settles back to its favourite after half an hour without a turn, so `manner` reads differently (since contract 1.41); `paused` and `resumed` after `POST /creatures/{slug}/pause` and `/resume` (since contract 1.14); `removed` after a confirmed `DELETE /creatures/{slug}`; `conversation` when the first `GET /creatures/{slug}` opened the conversation (a read with one idempotent side effect, kept for milestone one); `threads` when a thread was opened or finished (its summary entry reached the conversation). |
+| `change` | `"created" | "started" | "stopped" | "removed" | "shared" | "unanswered" | "reach"` | What happened.| "updated" \| "paused" \| "resumed" \| "removed" \| "conversation" \| "threads"` | Why: `created` after `POST /creatures`; `updated` after `PATCH /creatures/{slug}` (a rename, a body or a policy change, since contract 1.14), and when the creature takes on another temperament of its range (`arrange`'s `temperament`, or `PUT /creatures/{slug}/manner` from a bound project) or settles back to its favourite after half an hour without a turn, so `manner` reads differently (since contract 1.41); `paused` and `resumed` after `POST /creatures/{slug}/pause` and `/resume` (since contract 1.14); `removed` after a confirmed `DELETE /creatures/{slug}`; `conversation` when the first `GET /creatures/{slug}` opened the conversation (a read with one idempotent side effect, kept for milestone one); `threads` when a thread was opened or finished (its summary entry reached the conversation). |
 
 ### creature.handoff
 
@@ -1099,7 +1099,7 @@ contract 1.41.
 | `promises[].checks` | `string` | Exactly what the engine checks for it today, in plain words. |
 | `promises[].evidence` | `object[]` | `{ subject, checkedAt, found, ok }` per thing checked: a chore, a model with what the creature uses it for, the workshop, a gate. `ok` is `null` when there is nothing to judge. |
 | `promises[].repairs` | `object[]` | `{ subject, startedAt, tries, bound, nextAt, endedAt, outcome }`, `outcome` `repairing`, `repaired` or `failed`. |
-| `questions` | `object[]` | Each `{ id, creature, promise, sentence, address, lastFailure, since, choices, about }`: one question per cause. `sentence` asks it in a keeper's words, names the creature and carries no model, address or engine word: `Una's model is not answering. Is its server running?`, `"Morning look" did not run: Una's model is not answering.`, `Una's chore "Morning look" kept failing, so it stopped. Try it again?`. The detail is in fields of its own, to show small on asking: the silent model is `about.model`, `address` the address its server was asked at (`null` when the cause is not a silent model), and `lastFailure` what failed the last time, in the engine's words (`null` for a silent model). `choices` are `{ id: "retry", label }`, `{ id: "model", label, models }` (the `{ provider, model }` references that would answer for the work waiting: from each model server connected on the stead, the models it reports when asked as the question is composed, whether or not its connection lists any, and none from a server that does not answer; from a market provider, the models it lists) and `{ id: "off", label }` (when only chores wait). `about` is `{ chores, conversation, model }`: the chores and whether talking with the keeper wait on it, and the silent model when that is the cause. Answer with `POST /creatures/{slug}/questions/{id}`. |
+| `questions` | `object[]` | Each `{ id, creature, promise, sentence, address, lastFailure, since, choices, about }`: one question per cause. `sentence` asks it in a keeper's words, names the creature and carries no model, address or engine word: `Una's model is not answering. Is its server running?`, `"Morning look" did not run: Una's model is not answering.`, `Una's chore "Morning look" kept failing, so it stopped. Try it again?`. The detail is in fields of its own, to show small on asking: the silent model is `about.model`, `address` the address its server was asked at (`null` when the cause is not a silent model), and `lastFailure` what failed the last time, in the engine's words (`null` for a silent model). `choices` are `{ id: "retry", label }`, `{ id: "model", label, models }` (the `{ provider, model }` references that would answer for the work waiting: from each model server connected on the stead, the models it reports when asked as the question is composed, whether or not its connection lists any, and none from a server that does not answer; from a market provider, the models it lists) and `{ id: "off", label }` (when only chores wait). `about` is `{ chores, conversation, model, workshop, host, sends }`: the chores and whether talking with the keeper wait on it, and the silent model when that is the cause; `workshop` the workshop a workshop question is about (since contract 1.42); `host` and `sends` the host a sealed workshop was refused and whether it was a send (since contract 1.42, both `null` on every other question). A refused host asks `promise: "gates-valid"`, `id` `reach-<workshop>-read-<host>` or `reach-<workshop>-send-<host>`, `address` the host, `sentence` such as `Quoll tried to reach raw.githubusercontent.com, which its workshop does not reach. Let it read from raw.githubusercontent.com from now on?` or `Quoll tried to send something to registry.npmjs.org, where it may only read. Sending there can publish or change things, with any key in its folders. Let it send there too?`, with `{ id: "allow", label: "Let it read from there" }` (or `"Let it send there too"`) and `{ id: "refuse", label: "Keep it refused" }`. Answer with `POST /creatures/{slug}/questions/{id}`. |
 
 ### creature.talking
 
@@ -1343,13 +1343,16 @@ Fires when a creature's workshop is raised, started, stopped or removed: from th
 or reboot (`Workshops.restartRunning`). The payload carries the whole record, so the workshop
 pane and the stead (a workshop raised on the ranch when a creature gets one, its window lamp lit
 while it runs) need no follow-up request; `GET /workshops` stays the source of truth after a
-reconnect. A start that fails its health check, and a request the node refuses, fire nothing: the
-route's answer carries the refusal. Health is not evented; a pane polls
+reconnect. A request the node refuses fires nothing: the route's answer carries the refusal. A sealed
+workshop that still does not answer after its one stop and wake fires `unanswered` (since contract
+1.42): nothing tries it again on its own, and one question about it waits in
+`GET /creatures/{slug}/promises`. A sealed workshop made again with another folder shared in, its disk
+kept, fires `shared` (since contract 1.42). A sealed workshop fires `reach` (since contract 1.42) when it is refused a host it may not reach, or refused sending to a host it may only read from, and a question about it is asked; when the keeper answers such a question; and when he takes an answer back (`DELETE /workshops/{id}/reach/{host}`). `GET /workshops/{id}` `egress` then says what it may reach. Health is not evented; a pane polls
 `GET /workshops/{id}/health`. Since contract 1.8.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `change` | `"created" \| "started" \| "stopped" \| "removed"` | What happened. `removed` carries the record as it was, with `state: "stopped"`. |
+| `change` | `"created" \| "started" \| "stopped" \| "removed" \| "shared" \| "unanswered"` | What happened. `removed` carries the record as it was, with `state: "stopped"`. `shared`: the workshop was made again from a saved copy of its own disk with one more folder shared in (`GET /workshops/{id}` lists them in `workspace.shares`). `unanswered`: it runs but does not answer even after it was stopped and woken once. `reach`: what it may reach changed, or a question about a refused host was asked. |
 | `workshop.id` | `string` | The workshop, `<creature>-<6 hex>`. |
 | `workshop.creature` | `string` | The one creature it belongs to; two creatures never share a workshop. |
 | `workshop.substrate` | `"sbx" \| "compose" \| "host"` | `sbx` is a sealed microVM; `host` is a bare directory on the node. |
@@ -1359,6 +1362,24 @@ route's answer carries the refusal. Health is not evented; a pane polls
 | `workshop.limitations` | `string[]` | What the workshop lacks, said plainly (a bare host has no VM boundary, no egress policy and no credential proxy). |
 | `workshop.display` | `boolean` | Whether `GET /workshops/{id}/display` can stream frames. |
 | `workshop.createdAt` | `string` | ISO 8601 creation time. |
+
+### workshop.raising
+
+Fires while a sealed workshop is being raised (`POST /workshops`, `POST /creatures` with a
+`substrate`, `PUT /creatures/{slug}/workshop`), so a console can say what the wait is for. On the
+qualified `sbx` 0.54.1 a raise takes about 16 to 20 seconds once the template is on the machine and
+about 9 seconds more the first time, while about 540 MB of template downloads (longer on a slower
+line). `workshop.changed` with `change: "created"` follows a raise that worked. A bare host workshop
+is raised at once and fires only `refused`. Since contract 1.42.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `creature` | `string` | The creature the workshop is for. |
+| `substrate` | `"sbx" \| "compose" \| "host"` | What is being raised. |
+| `at` | `string` | ISO 8601 time of this stage. |
+| `stage` | `"qualifying" \| "downloading" \| "building" \| "sealing" \| "sharing" \| "refused"` | `qualifying`: an sbx newer than this engine's pin is having its seal checked on this machine first; `downloading`: the template is not on this machine yet, so it downloads first, then the VM is built; `building`: the VM is built from the template already here; `sealing`: the VM exists and its credentials and egress rules are being applied; `sharing`: a sealed creature was given work in a folder its workshop does not share, so the workshop is being made again from a saved copy of its own disk with that folder shared in (about 11 seconds on this machine; it waits first for any of the creature's turns that is running, and the turn that needs the folder waits for it); `refused`: the raise, or the sharing, ended without one. |
+| `folder` | `string` | Only with `stage: "sharing"`, and with `refused` when a sharing was refused: the folder of this machine being shared in. |
+| `refused`, `error`, `code`, ... | as a refusal | Only with `stage: "refused"`: the same refusal the route answers, `code` and its facts included. |
 
 ### models.changed
 

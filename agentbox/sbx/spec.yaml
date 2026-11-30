@@ -13,15 +13,19 @@
   "environment": {
     "variables": {
       "DISPLAY": ":99",
-      "NODE_EXTRA_CA_CERTS": "/etc/ssl/certs/ca-certificates.crt"
+      "NODE_EXTRA_CA_CERTS": "/etc/ssl/certs/ca-certificates.crt",
+      "NPM_CONFIG_AUDIT": "false"
     }
   },
   "permissions": {
     "network": {
       "allow": [
-        "archive.ubuntu.com",
-        "security.ubuntu.com",
-        "ports.ubuntu.com"
+        "archive.ubuntu.com:80",
+        "archive.ubuntu.com:443",
+        "security.ubuntu.com:80",
+        "security.ubuntu.com:443",
+        "ports.ubuntu.com:80",
+        "ports.ubuntu.com:443"
       ]
     }
   },
@@ -35,7 +39,7 @@
   "setup": {
     "install": [
       {
-        "command": "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb imagemagick && rm -rf /var/lib/apt/lists/*",
+        "command": "for list in /etc/apt/sources.list.d/*; do if grep -qs download.docker.com \"$list\"; then rm -f \"$list\"; fi; done; apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb imagemagick && rm -rf /var/lib/apt/lists/*",
         "user": "0",
         "description": "Install Xvfb and ImageMagick for the workshop's viewable display"
       }

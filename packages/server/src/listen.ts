@@ -64,14 +64,21 @@ async function answer(
   outgoing: ServerResponse,
 ): Promise<void> {
   const disconnects = new AbortController();
-  outgoing.once("close", () => disconnects.abort());
-  const response = await handle(await toFetchRequest(incoming, origin, disconnects.signal));
-  outgoing.writeHead(response.status, Object.fromEntries(response.headers));
-  if (response.body === null) {
-    outgoing.end();
-    return;
+  const leave = (): void => disconnects.abort();
+  outgoing.once("close", leave);
+  // Bun's node:http emits no "close" on the response when the client leaves; the socket does.
+  incoming.socket.once("close", leave);
+  try {
+    const response = await handle(await toFetchRequest(incoming, origin, disconnects.signal));
+    outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+    if (response.body === null) {
+      outgoing.end();
+      return;
+    }
+    await pump(response.body, outgoing, disconnects.signal);
+  } finally {
+    incoming.socket.off("close", leave);
   }
-  await pump(response.body, outgoing, disconnects.signal);
 }
 
 async function toFetchRequest(

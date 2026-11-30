@@ -1,10 +1,12 @@
-import type { WorkshopHealth } from "./substrate.ts";
+import { z } from "zod";
+import type { ChangedFile, FileListing, RefusedConnection, WorkshopHealth } from "./substrate.ts";
 
 export interface PolicyRule {
-  readonly scope: "global" | string;
+  readonly scope: string;
   readonly kind: string;
   readonly decision: "allow" | "deny";
   readonly resources: readonly string[];
+  readonly active: boolean;
 }
 
 export class UnreadableSbxOutput extends Error {
@@ -31,6 +33,19 @@ export function diskIn(output: string): { usedBytes: number; sizeBytes: number }
   return { usedBytes: (usedKb ?? 0) * 1024, sizeBytes: (sizeKb ?? 0) * 1024 };
 }
 
+export function measurementIn(output: string): {
+  disk: { usedBytes: number; sizeBytes: number };
+  memory: { usedBytes: number; totalBytes: number };
+} {
+  const lines = output.split(/\r?\n/);
+  const header = lines.findIndex((line) => line.startsWith("Filesystem"));
+  if (header < 0) throw new UnreadableSbxOutput("exec df -Pk /", output);
+  return {
+    disk: diskIn(lines.slice(header, header + 2).join("\n")),
+    memory: memoryIn(output),
+  };
+}
+
 export function memoryIn(meminfo: string): { usedBytes: number; totalBytes: number } {
   const total = meminfoKb(meminfo, "MemTotal");
   const available = meminfoKb(meminfo, "MemAvailable");
@@ -50,73 +65,219 @@ export function compareVersions(left: string, right: string): number {
 }
 
 export function healthIn(listing: string, sandbox: string): WorkshopHealth {
-  const row = listing.split(/\r?\n/).find((line) => line.trim().split(/\s+/, 1)[0] === sandbox);
-  if (row === undefined) return "down";
-  const status =
-    /running \(not responding\)|running|starting|creating|stopping|stopped|exited/.exec(
-      row.slice(sandbox.length),
-    )?.[0];
-  return healthOfStatus(status);
+  const row = parsed("ls --json", listing, sandboxList).find((each) => each.name === sandbox);
+  return row === undefined ? "down" : healthOfStatus(row.status);
 }
 
 export function policyRulesIn(listing: string): PolicyRule[] {
-  const lines = listing.split(/\r?\n/).filter((line) => line.trim() !== "");
-  if (lines.length === 0 || /^no (rules|policies)/i.test(lines[0]?.trim() ?? "")) return [];
-  const header = columnsOf(lines[0] ?? "");
-  const decision = header.findIndex((name) => /^(decision|action|effect)$/i.test(name));
-  const resources = header.findIndex((name) => /^resources?$/i.test(name));
-  if (decision === -1 || resources === -1) throw new UnreadableSbxOutput("policy ls", listing);
-  const scope = header.findIndex((name) => /^(scope|sandbox)$/i.test(name));
-  const kind = header.findIndex((name) => /^type$/i.test(name));
-  return lines.slice(1).map((line) => {
-    const cells = columnsOf(line);
-    return {
-      scope: scopeOf(scope === -1 ? undefined : cells[scope]),
-      kind: (kind === -1 ? undefined : cells[kind]) ?? "network",
-      decision: decisionOf(cells[decision], listing),
-      resources: (cells[resources] ?? "").split(",").map((resource) => resource.trim()),
-    };
-  });
+  return parsed("policy ls --json", listing, policyList).rules.map((rule) => ({
+    scope: rule.scope,
+    kind: rule.resource_type,
+    decision: rule.decision,
+    resources: rule.resources,
+    active: rule.status === undefined || rule.status === "active",
+  }));
 }
 
 export function allowedFor(rules: readonly PolicyRule[], sandbox: string): string[] {
   return rules
-    .filter((rule) => rule.kind === "network" && rule.decision === "allow")
-    .filter((rule) => rule.scope === "global" || rule.scope === sandbox)
+    .filter((rule) => rule.active && rule.decision === "allow")
+    .filter((rule) => rule.kind === "network" || rule.kind === "http")
+    .filter((rule) => rule.scope === "global" || rule.scope === `sandbox:${sandbox}`)
     .flatMap((rule) => rule.resources)
     .filter((resource) => resource !== "");
 }
 
-function healthOfStatus(status: string | undefined): WorkshopHealth {
+export function refusedConnectionsIn(log: string): RefusedConnection[] {
+  return parsed("policy log --json", log, policyLog).blocked.map((entry) => ({
+    host: entry.host,
+    reason: entry.reason,
+    count: entry.count,
+    firstAt: entry.first_seen,
+    lastAt: entry.last_seen,
+  }));
+}
+
+export function pendingApprovalsIn(output: string, sandbox: string): string[] {
+  try {
+    return parsed("policy approval ls --json", output, approvalList)
+      .filter((approval) => approval.sandbox_name === sandbox)
+      .map((approval) => approval.id);
+  } catch {
+    return [];
+  }
+}
+
+export interface ScopedRule {
+  readonly id: string;
+  readonly decision: string;
+  readonly resources: readonly string[];
+  readonly methods: readonly string[];
+  readonly via: string;
+  readonly path?: string;
+  readonly query?: string;
+}
+
+export function scopedRulesIn(output: string, sandbox: string): ScopedRule[] {
+  try {
+    return parsed("policy ls --json", output, scopedRules)
+      .rules.filter((rule) => rule.scope === `sandbox:${sandbox}`)
+      .map((rule) => {
+        const target = rule.http_targets[0];
+        const query = target?.query?.map(({ name, value_pattern }) => `${name}=${value_pattern}`);
+        return {
+          id: rule.id,
+          decision: rule.decision,
+          resources: rule.resources,
+          methods: rule.methods,
+          via: rule.provenance?.created_via ?? "",
+          ...(target?.path !== undefined && { path: target.path }),
+          ...(query !== undefined && query.length > 0 && { query: query.join("&") }),
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function provisionedAllowsIn(output: string, sandbox: string): string[] {
+  return scopedRulesIn(output, sandbox)
+    .filter((rule) => rule.via === "provisioned" && rule.decision === "allow")
+    .flatMap((rule) => rule.resources);
+}
+
+export function ruleIdsByResource(
+  command: readonly string[],
+  output: string,
+): Record<string, string[]> | undefined {
+  const resources = (command[5] ?? "").split(",").filter((resource) => resource !== "");
+  const ids = ruleIdsIn(output);
+  if (ids.length !== resources.length) return undefined;
+  const byResource: Record<string, string[]> = {};
+  resources.forEach((resource, index) => {
+    byResource[resource] = [...(byResource[resource] ?? []), ids[index] ?? ""];
+  });
+  return byResource;
+}
+
+export function ruleIdsIn(output: string): string[] {
+  return [...output.matchAll(/Added rule ([0-9a-f-]{36})/g)].flatMap((found) =>
+    found[1] === undefined ? [] : [found[1]],
+  );
+}
+
+const approvalList = z.array(z.object({ id: z.string(), sandbox_name: z.string() }));
+
+const scopedRules = z.object({
+  rules: z.array(
+    z.object({
+      id: z.string(),
+      scope: z.string(),
+      decision: z.string(),
+      resources: z.array(z.string()).default([]),
+      methods: z.array(z.string()).default([]),
+      provenance: z.object({ created_via: z.string().optional() }).optional(),
+      http_targets: z
+        .array(
+          z.object({
+            path: z.string().optional(),
+            query: z.array(z.object({ name: z.string(), value_pattern: z.string() })).optional(),
+          }),
+        )
+        .default([]),
+    }),
+  ),
+});
+
+export function listingIn(output: string): FileListing {
+  return parsed("exec python3 listing", output, fileListing);
+}
+
+const fileListing = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("directory"),
+    path: z.string(),
+    entries: z.array(
+      z.object({
+        name: z.string(),
+        kind: z.enum(["file", "directory", "other"]),
+        sizeBytes: z.number(),
+      }),
+    ),
+  }),
+  z.object({ kind: z.literal("file"), path: z.string(), sizeBytes: z.number() }),
+]);
+
+export function numstatIn(output: string): ChangedFile[] {
+  return output.split(/\r?\n/).flatMap((line) => {
+    const found = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
+    if (found === null) return [];
+    const [, added = "-", deleted = "-", path = ""] = found;
+    return [{ path, added: Number(added) || 0, deleted: Number(deleted) || 0 }];
+  });
+}
+
+export function imageNamesIn(usage: string): string[] {
+  return parsed("df --json", usage, diskUsage).images.flatMap((image) => image.names);
+}
+
+const diskUsage = z.object({
+  images: z.array(z.object({ names: z.array(z.string()).default([]) })).default([]),
+});
+
+const sandboxList = z.array(z.object({ name: z.string(), status: z.string() }));
+
+const policyList = z.object({
+  rules: z.array(
+    z.object({
+      scope: z.string(),
+      resource_type: z.string(),
+      decision: z.enum(["allow", "deny"]),
+      resources: z.array(z.string()).default([]),
+      status: z.string().optional(),
+    }),
+  ),
+});
+
+const policyLog = z.object({
+  blocked: z
+    .array(
+      z.object({
+        host: z.string(),
+        reason: z.string().default(""),
+        count: z.number().default(1),
+        first_seen: z.string(),
+        last_seen: z.string(),
+      }),
+    )
+    .default([]),
+});
+
+function parsed<Shape extends z.ZodType>(
+  command: string,
+  output: string,
+  shape: Shape,
+): z.output<Shape> {
+  try {
+    return shape.parse(JSON.parse(output));
+  } catch {
+    throw new UnreadableSbxOutput(command, output);
+  }
+}
+
+function healthOfStatus(status: string): WorkshopHealth {
+  if (/not responding|unresponsive/i.test(status)) return "unresponsive";
   switch (status) {
     case "running":
       return "up";
-    case "running (not responding)":
-      return "unresponsive";
+    case "stopped":
+      return "resting";
     case "starting":
     case "creating":
       return "starting";
     default:
       return "down";
   }
-}
-
-function columnsOf(line: string): string[] {
-  return line
-    .trim()
-    .split(/\s{2,}/)
-    .map((cell) => cell.trim());
-}
-
-function scopeOf(cell: string | undefined): string {
-  if (cell === undefined || /^\(?global\)?$|^-$|^\*$/i.test(cell)) return "global";
-  return cell;
-}
-
-function decisionOf(cell: string | undefined, listing: string): "allow" | "deny" {
-  const decision = cell?.toLowerCase();
-  if (decision === "allow" || decision === "deny") return decision;
-  throw new UnreadableSbxOutput("policy ls", listing);
 }
 
 function meminfoKb(meminfo: string, field: string): number | undefined {

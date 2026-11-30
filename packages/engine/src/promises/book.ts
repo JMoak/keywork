@@ -13,6 +13,8 @@ import type {
   PromiseAnswer,
   PromiseEvidence,
   PromiseQuestion,
+  ReachQuestionFacts,
+  WorkshopTrouble,
 } from "./types.ts";
 
 export interface PromiseSources {
@@ -22,6 +24,8 @@ export interface PromiseSources {
   models(creature: string): Promise<ModelSubject[]>;
   choreModel(creature: string): Promise<ModelReference | undefined>;
   workshop(creature: string): Promise<PromiseEvidence[]>;
+  workshopTrouble?(creature: string): Promise<WorkshopTrouble | undefined>;
+  reachAsks?(creature: string): Promise<readonly ReachQuestionFacts[]>;
   gates(creature: string): Promise<PromiseEvidence[]>;
   usable(): Promise<UsableModels>;
 }
@@ -37,6 +41,13 @@ export interface PromiseActions {
     creature: string,
     classes: readonly ModelClass[],
     reference: ModelReference,
+  ): Promise<ActionOutcome>;
+  wakeWorkshop?(creature: string, workshop: string): Promise<ActionOutcome>;
+  remakeWorkshop?(creature: string, workshop: string): Promise<ActionOutcome>;
+  answerReach?(
+    creature: string,
+    ask: Pick<ReachQuestionFacts, "workshop" | "host" | "sends">,
+    allowed: boolean,
   ): Promise<ActionOutcome>;
 }
 
@@ -57,12 +68,14 @@ export class PromiseBook {
     const { sources, watch } = this.options;
     const name = await sources.name(creature);
     if (name === undefined) return undefined;
-    const [journals, subjects, choreModel, workshop, gates] = await Promise.all([
+    const [journals, subjects, choreModel, workshop, gates, troubled, reach] = await Promise.all([
       sources.chores(creature),
       sources.models(creature),
       sources.choreModel(creature),
       sources.workshop(creature),
       sources.gates(creature),
+      sources.workshopTrouble?.(creature),
+      sources.reachAsks?.(creature),
     ]);
     if (look) await watch.look(subjects);
     const stopped = stoppedChores(journals);
@@ -74,6 +87,8 @@ export class PromiseBook {
       stopped,
       silentTalk,
       choreModel,
+      troubled,
+      reach,
       findingOf: (reference) => watch.findingOf(reference),
       usable: (classes, instead) =>
         usable(classes)
@@ -137,7 +152,17 @@ export class PromiseBook {
   ): Promise<string | AnswerRefusal> {
     const { actions, watch } = this.options;
     const { creature, about } = question;
+    if (about.workshop !== null && about.host !== null && about.sends !== null) {
+      const ask = { workshop: about.workshop, host: about.host, sends: about.sends };
+      return this.answeredForReach(creature, ask, answer);
+    }
+    if (about.workshop !== null) return this.answeredForWorkshop(creature, about.workshop, answer);
     switch (answer.choice) {
+      case "allow":
+      case "refuse":
+        return { refusal: "only a refused connection is let through or kept refused", status: 400 };
+      case "remake":
+        return { refusal: "only a workshop that does not answer can be made again", status: 400 };
       case "retry": {
         if (about.model !== null) {
           const answered = await watch.tryAgain(creature, about.model);
@@ -167,6 +192,32 @@ export class PromiseBook {
       case "off":
         return this.each(about.chores, (id) => actions.turnOffChore(creature, id), "");
     }
+  }
+
+  private async answeredForReach(
+    creature: string,
+    ask: Pick<ReachQuestionFacts, "workshop" | "host" | "sends">,
+    answer: PromiseAnswer,
+  ): Promise<string | AnswerRefusal> {
+    const act = this.options.actions.answerReach;
+    if (act === undefined) {
+      return { refusal: "this node cannot change what a workshop reaches", status: 409 };
+    }
+    const outcome = await act(creature, ask, answer.choice === "allow");
+    return typeof outcome === "string" ? outcome : { refusal: outcome.refusal, status: 409 };
+  }
+
+  private async answeredForWorkshop(
+    creature: string,
+    workshop: string,
+    answer: PromiseAnswer,
+  ): Promise<string | AnswerRefusal> {
+    const { actions } = this.options;
+    const act = answer.choice === "remake" ? actions.remakeWorkshop : actions.wakeWorkshop;
+    if (act === undefined)
+      return { refusal: "this node cannot do that to a workshop", status: 409 };
+    const outcome = await act(creature, workshop);
+    return typeof outcome === "string" ? outcome : { refusal: outcome.refusal, status: 409 };
   }
 
   private async each(

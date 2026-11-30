@@ -143,6 +143,7 @@ export interface CreaturesPort {
   read(slug: string): Promise<CreatureDetail | undefined>;
   create(draft: CreatureDraft): Promise<CreatureSummary>;
   update(slug: string, patch: CreaturePatch): Promise<CreatureSummary | undefined>;
+  moveWorkshop?(slug: string, workshop: string): Promise<CreatureSummary | undefined>;
   takeManner(slug: string, temperament: Temperament): Promise<CreatureSummary | undefined>;
   report(slug: string): Promise<CreatureReport | undefined>;
   pause(slug: string, chores: CreatureChores): Promise<CreaturePause | undefined>;
@@ -263,6 +264,12 @@ export function creatureHost(seams: CreatureHostSeams): CreatureHost {
       if (updated === undefined) return undefined;
       announce(slug, "updated");
       return summaryOf(updated, await threads.sessionsOf(slug));
+    },
+    moveWorkshop: async (slug, workshop) => {
+      const moved = await registry.update(slug, (file) => ({ ...file, workshop }));
+      if (moved === undefined) return undefined;
+      announce(slug, "updated");
+      return summaryOf(moved, await threads.sessionsOf(slug));
     },
     takeManner: async (slug, temperament) => {
       const taken = await manners.take(slug, temperament);

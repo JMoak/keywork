@@ -7,6 +7,7 @@ import {
   type SessionEntry,
   type SessionStore,
   type Storehouse,
+  turnProgressAlong,
   turnsAlong,
 } from "@keywork/engine";
 import type { EventLog, WirePayload } from "@keywork/server";
@@ -71,7 +72,7 @@ export function followDeliveries(
           return changedWork(turn)
             ? storehouse.delivered({
                 ...deliveryOf(turn, tag.creature, { kind: "conversation" }),
-                title: null,
+                title: requestOpeningOf(turn.store.activePath()),
               }).id
             : null;
         case "thread":
@@ -124,8 +125,22 @@ function choreTurnOf(turn: CompletedTurn, creature: string): ChoreTurn {
 
 function openingWordsOf(entries: readonly SessionEntry[]): string | null {
   const [first] = turnsAlong(entries);
-  const asked = first === undefined ? "" : messageText(first.prompt.message).replace(/\s+/g, " ");
-  const words = excerpt(asked.trim(), openingWordsLength);
+  return first === undefined ? null : wordsOf(messageText(first.prompt.message));
+}
+
+function requestOpeningOf(path: readonly SessionEntry[]): string | null {
+  const turns = turnsAlong(path);
+  const last = turns.at(-1);
+  if (last === undefined) return null;
+  const progress = turnProgressAlong(path).get(last.prompt.id);
+  const [cut] = progress?.carries ?? [];
+  const earlier = cut ?? progress?.request;
+  const asked = turns.find(({ prompt }) => prompt.id === earlier)?.prompt ?? last.prompt;
+  return wordsOf(messageText(asked.message));
+}
+
+function wordsOf(text: string): string | null {
+  const words = excerpt(text.replace(/\s+/g, " ").trim(), openingWordsLength);
   return words === "" ? null : words;
 }
 

@@ -46,6 +46,7 @@ export {
   type KeeperOrigin,
   type PromptOrigin,
   type QueuedPrompt,
+  type ReachOrigin,
   type RefusedCall,
   type SendBehavior,
   type TurnCompletion,

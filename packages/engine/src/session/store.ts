@@ -541,4 +541,5 @@ const promptOriginKinds: ReadonlySet<string> = new Set([
   "external",
   "keeper",
   "answer",
+  "reach",
 ]);

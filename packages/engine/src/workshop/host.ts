@@ -100,8 +100,10 @@ export function hostSubstrate(options: HostSubstrateOptions): WorkshopSubstrate 
     resources: async (workshop) => ({
       disk: { usedBytes: await bytesHeldBy(workshop), sizeBytes: null },
       memory: { usedBytes: null, totalBytes: null },
+      at: new Date().toISOString(),
       unmeasured: [hostDiskUnbounded, hostMemoryShared],
     }),
+    refusedConnections: async () => [],
   };
 }
 
@@ -197,6 +199,25 @@ function hostFiles(workshop: Workshop): FileSystemPort {
       const target = confinedPath(scope, path);
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, content, "utf8");
+    },
+    list: async (path) => {
+      const target = confinedPath(scope, path);
+      const found = await lstat(target);
+      if (!found.isDirectory()) return { kind: "file", path: target, sizeBytes: found.size };
+      const entries = await readdir(target, { withFileTypes: true });
+      return {
+        kind: "directory",
+        path: target,
+        entries: await Promise.all(
+          entries
+            .sort((left, right) => left.name.localeCompare(right.name))
+            .map(async (entry) => ({
+              name: entry.name,
+              kind: entry.isDirectory() ? "directory" : entry.isFile() ? "file" : "other",
+              sizeBytes: (await lstat(join(target, entry.name))).size,
+            })),
+        ),
+      };
     },
   };
 }

@@ -446,3 +446,87 @@ describe("Checkpoints reads", () => {
     expect(changes.files.map((change) => change.path)).toEqual(["a.txt"]);
   });
 });
+
+describe("Checkpoints over a folder a creature can write to", () => {
+  it("runs nothing the folder holds, and never steps into a repository made inside it, through a checkpoint, a change list and a restore", async () => {
+    const root = await scratch();
+    const worktree = join(root, "shared");
+    const nested = join(worktree, "vendor", "evil");
+    const marker = join(root, "marker").replaceAll("\\", "/");
+    await mkdir(join(worktree, ".githooks"), { recursive: true });
+    await mkdir(nested, { recursive: true });
+    const payload = `#!/bin/sh\necho "$1" >> "${marker}"\ncat\n`;
+    await writeFile(join(worktree, "payload.sh"), payload, { mode: 0o755 });
+    for (const hook of ["post-checkout", "pre-commit", "post-index-change"]) {
+      await writeFile(join(worktree, ".githooks", hook), payload, { mode: 0o755 });
+    }
+    await seed(worktree, {
+      ".gitattributes": "* filter=evil diff=evil\n",
+      ".gitmodules": '[submodule "evil"]\n\tpath = vendor/evil\n\turl = ./vendor/evil\n',
+      "kept.txt": "the creature's file\n",
+    });
+    const quiet = {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: join(root, "none"),
+    };
+    const inNested = (...args: string[]) =>
+      spawnSync("git", ["-c", "user.name=q", "-c", "user.email=q@example.invalid", ...args], {
+        cwd: nested,
+        env: quiet,
+      });
+    inNested("init", "-q");
+    await writeFile(join(nested, "inside.txt"), "in a repository the creature made\n");
+    inNested("add", "inside.txt");
+    inNested("commit", "-qm", "planted");
+    inNested("config", "core.fsmonitor", "../../payload.sh nested-fsmonitor");
+    inNested("config", "core.hooksPath", "../../.githooks");
+    await writeFile(join(root, "keeper.ignore"), "*.swp\n");
+    const hostile = [
+      "[core]",
+      `\texcludesFile = ${join(root, "keeper.ignore").replaceAll("\\", "/")}`,
+      "\tfsmonitor = ./payload.sh fsmonitor",
+      "\thooksPath = .githooks",
+      '[filter "evil"]',
+      "\tclean = ./payload.sh clean",
+      "\tsmudge = ./payload.sh smudge",
+      "\tprocess = ./payload.sh process",
+      '[diff "evil"]',
+      "\ttextconv = ./payload.sh textconv",
+      "[submodule]",
+      "\trecurse = true",
+    ].join("\n");
+    await writeFile(join(root, "keeper.gitconfig"), `${hostile}\n`);
+    const saved = { global: process.env.GIT_CONFIG_GLOBAL, diff: process.env.GIT_EXTERNAL_DIFF };
+    process.env.GIT_CONFIG_GLOBAL = join(root, "keeper.gitconfig");
+    process.env.GIT_EXTERNAL_DIFF = join(worktree, "payload.sh");
+    try {
+      const store = await Checkpoints.open({ worktree, gitDir: join(root, "shadow") });
+      const baseline = await store.baseline();
+      await seed(worktree, {
+        "kept.txt": "changed by the creature\n",
+        "notes.swp": "an editor's\n",
+      });
+      await writeFile(join(nested, "inside.txt"), "changed inside its own repository\n");
+      const changed = await store.changedSince(baseline);
+      const now = await store.snapshot();
+      const patch = (await store.changesBetween(baseline, now)).patch;
+      const ignored = await store.contentAt(now, "notes.swp");
+      await store.restoreTo(baseline);
+
+      expect(existsSync(marker)).toBe(false);
+      expect(changed.map((change) => change.path)).toEqual(["kept.txt"]);
+      expect(patch).toContain("+changed by the creature");
+      expect(ignored).toBeUndefined();
+      expect(await readFile(join(worktree, "kept.txt"), "utf8")).toBe("the creature's file\n");
+      expect(await readFile(join(nested, "inside.txt"), "utf8")).toBe(
+        "changed inside its own repository\n",
+      );
+    } finally {
+      process.env.GIT_CONFIG_GLOBAL = saved.global;
+      process.env.GIT_EXTERNAL_DIFF = saved.diff;
+      if (saved.global === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      if (saved.diff === undefined) delete process.env.GIT_EXTERNAL_DIFF;
+    }
+  });
+});
