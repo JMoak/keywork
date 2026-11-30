@@ -1010,9 +1010,12 @@ export {
   regionFromEnv,
 } from "./providers/bedrock/sigv4.ts";
 export {
+  looksLikeHtml,
   ProviderEmptyResponseError,
   ProviderHttpError,
   ProviderStreamError,
+  replyWords,
+  statusWords,
 } from "./providers/errors.ts";
 export {
   type OpenAiCompatibleOptions,

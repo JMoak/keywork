@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
@@ -8,6 +8,7 @@ import {
   createTailnet,
   type ModelEpisode,
   type ModelReference,
+  type ModelsReport,
   type Provider,
   type RunRow,
 } from "@keywork/engine";
@@ -133,6 +134,42 @@ describe("a model server on the stead", () => {
     expect((await world.creatures.read("pip"))?.talking).toEqual(onlyTalks);
   });
 
+  it("times, prices and measures a creature's turn on a server known only by its list, which GET /models then reports with the list's context and asks once per route", async () => {
+    const spark = await listedServer();
+    const world = await localWorld({
+      model: "spark/qwen3.8-27b",
+      connections: { spark: { endpoint: `${spark.url}/v1`, models: ["qwen3.8-27b"] } },
+    });
+    const pip = await world.creature("Pip");
+
+    await world.host.prompt(pip, "Say hello.");
+    await world.settled(pip);
+
+    const [row] = await world.usageRows();
+    expect(row).toMatchObject({
+      provider: "spark",
+      servedModel: "qwen3.8-27b",
+      usage: {
+        msTtft: expect.any(Number),
+        msTotal: expect.any(Number),
+        tokS: expect.any(Number),
+        cost: 0,
+        costSource: "local_estimate",
+      },
+    });
+    spark.seen.length = 0;
+    const report = (await world.host.models?.list({})) as ModelsReport;
+    const [model] = report.nodes.flatMap((node) => node.servers).flatMap((server) => server.models);
+    expect(model).toMatchObject({
+      id: "qwen3.8-27b",
+      contextAllocated: 262_144,
+      decodeTokensPerSecond: expect.any(Number),
+      cost: { source: "local_estimate", usdPerMillionInput: 0, usdPerMillionOutput: 0 },
+    });
+    expect(spark.seen).toContain("GET /v1/models");
+    expect(spark.seen).toHaveLength(new Set(spark.seen).size);
+  });
+
   it("offers, for a model that stopped answering or a model refused, the models another connected server reports though no connection lists any", async () => {
     const spare = await standIn("openai-compatible");
     const silent = await silentAddress();
@@ -237,6 +274,54 @@ async function standIn(kind: "ollama" | "openai-compatible" | "talk-only"): Prom
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, turns };
 }
 
+async function listedServer(): Promise<{ url: string; seen: string[] }> {
+  const seen: string[] = [];
+  const server = createServer(async (request, response) => {
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    const route = `${request.method} ${request.url}`;
+    seen.push(route);
+    const json = (body: unknown) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(body));
+    };
+    if (route === "GET /v1/models") {
+      const listed = {
+        id: "qwen3.8-27b",
+        object: "model",
+        owned_by: "vllm",
+        max_model_len: 262_144,
+      };
+      return json({ object: "list", data: [listed] });
+    }
+    if (route !== "POST /v1/chat/completions") {
+      response.writeHead(404, { "content-type": "text/html;charset=utf-8" });
+      return response.end("<!DOCTYPE HTML><html><body><h1>Error response</h1></body></html>");
+    }
+    if (JSON.parse(raw).stream !== true) {
+      const call = { id: "c1", type: "function", function: { name: "keywork_probe_ping" } };
+      const answer = { role: "assistant", content: null, tool_calls: [call] };
+      return json({ choices: [{ index: 0, message: answer, finish_reason: "tool_calls" }] });
+    }
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    const send = (event: unknown) => response.write(`data: ${JSON.stringify(event)}\n\n`);
+    const chunk = (delta: unknown, finish: string | null = null) =>
+      send({ model: "qwen3.8-27b", choices: [{ index: 0, delta, finish_reason: finish }] });
+    chunk({ role: "assistant", content: "" });
+    chunk({ reasoning: "A greeting." });
+    for (const word of ["Hello, ", "Jordan."]) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      chunk({ content: word });
+    }
+    chunk({}, "stop");
+    send({ model: "qwen3.8-27b", choices: [], usage: { prompt_tokens: 90, completion_tokens: 9 } });
+    response.end("data: [DONE]\n\n");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  closing.push(() => new Promise((resolve) => server.close(resolve)));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen };
+}
+
 async function localWorld(
   config: KeyworkConfig,
   before?: (place: { userRoot: string; cwd: string }) => Promise<void>,
@@ -308,12 +393,22 @@ async function localWorld(
       .since(0)
       .filter((envelope) => envelope.type === type)
       .map((envelope) => envelope.payload);
+  const usageDir = join(workspaceStateDir(userRoot, cwd), "usage");
   return {
     host,
     creatures,
     userDir,
     capabilities,
     seen,
+    usageRows: () =>
+      vi.waitFor(async () => {
+        const days = await readdir(usageDir);
+        const text = (await Promise.all(days.map((day) => readFile(join(usageDir, day), "utf8"))))
+          .join("")
+          .trim();
+        if (text === "") throw new Error("no usage row yet");
+        return text.split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+      }),
     reasons: () => seen("models.changed").map((change) => (change as { reason: string }).reason),
     finished: (): RunRow | undefined =>
       (seen("routine.finished").at(-1) as WirePayload<"routine.finished"> | undefined)?.run,

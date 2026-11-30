@@ -4,9 +4,11 @@ import type { InferenceBinding, ProviderRegistration } from "../../inference/typ
 import type { Provider } from "../../provider.ts";
 import type { AuthHeaders, FetchLike } from "../../providers/transport.ts";
 import type { CapabilityRecord, ServerKind } from "../capabilities/types.ts";
+import { localityOf } from "../policy/locality.ts";
 import { joinUrl, serverRootOf } from "./http.ts";
+import { listedChat } from "./listed.ts";
 import { adapterFor } from "./registry.ts";
-import type { FieldMemory, ServerInventory, TurnUsageReport } from "./types.ts";
+import type { ChatOptions, FieldMemory, ServerInventory, TurnUsageReport } from "./types.ts";
 
 export interface LocalServerDirectory {
   kindOf(root: string): ServerKind | undefined;
@@ -28,12 +30,11 @@ export function localServerProvider(
 ): Provider | undefined {
   if (binding.protocol !== "chat-completions") return undefined;
   const root = serverRootOf(binding.registration.endpoint);
-  const kind = options.directory.kindOf(root);
-  const adapter = kind === undefined ? undefined : adapterFor(kind);
-  if (adapter === undefined) return undefined;
+  const chat = chatFor(options.directory.kindOf(root), root);
+  if (chat === undefined) return undefined;
   const model = binding.reference.model;
   const replay = options.directory.record(root, model)?.reasoningReplay;
-  return adapter.chat({
+  return chat({
     name: binding.registration.name,
     root,
     model,
@@ -72,6 +73,16 @@ export function registrationFor(
 }
 
 export { isTailnetEndpoint };
+
+function chatFor(
+  kind: ServerKind | undefined,
+  root: string,
+): ((options: ChatOptions) => Provider) | undefined {
+  if (kind === undefined) return undefined;
+  const adapter = adapterFor(kind);
+  if (adapter !== undefined) return adapter.chat;
+  return localityOf(root) === "local" ? listedChat : undefined;
+}
 
 function capabilitiesOf(record: CapabilityRecord | undefined): ModelCapabilities {
   if (record === undefined) return { input: ["text"], toolCalls: false };

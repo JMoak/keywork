@@ -2,7 +2,7 @@ export class ProviderHttpError extends Error {
   constructor(
     provider: string,
     readonly status: number,
-    body: string,
+    readonly body: string,
     readonly retryAfter?: string,
   ) {
     super(describeHttpFailure(provider, status, body));
@@ -35,11 +35,28 @@ export class ProviderEmptyResponseError extends Error {
   }
 }
 
+export function replyWords(status: number, body: string): string {
+  const said = fewWords(serverSaid(status, body));
+  return said === "" ? statusWords(status) : said;
+}
+
+export function fewWords(text: string): string {
+  return shortened(leadingSentence(withoutAccountIds(text)).trim(), replyWordsAtMost);
+}
+
+export function statusWords(status: number): string {
+  return statusPhrases[status] ?? (status >= 500 ? "Server Error" : "Error");
+}
+
+export function looksLikeHtml(body: string): boolean {
+  return /^\s*<(?:!doctype|html|head|body|\?xml)\b/i.test(body);
+}
+
 function describeHttpFailure(provider: string, status: number, body: string): string {
   const meaning = meaningOf(provider, status, body);
   return meaning === undefined
-    ? `${provider} request failed (${status}): ${excerptOf(providerMessageOf(body))}`
-    : `${meaning} · (${status}) ${leadOf(body)}`.trimEnd();
+    ? `${provider} request failed (${status}): ${excerptOf(providerMessageOf(status, body))}`
+    : `${meaning} · (${status}) ${leadOf(status, body)}`.trimEnd();
 }
 
 function meaningOf(provider: string, status: number, body: string): string | undefined {
@@ -60,19 +77,53 @@ function excerptOf(text: string): string {
   return withoutAccountIds(text).slice(0, 500);
 }
 
-function leadOf(body: string): string {
-  return withoutAccountIds(leadingSentence(providerMessageOf(body))).slice(0, 200);
+function leadOf(status: number, body: string): string {
+  return withoutAccountIds(leadingSentence(providerMessageOf(status, body))).slice(0, 200);
 }
 
-function providerMessageOf(body: string): string {
-  const reply = parsedJson(body);
-  return (
-    textAt(reply, "error", "message") ??
-    textAt(reply, "error") ??
-    textAt(reply, "message") ??
-    body.trim()
-  );
+function providerMessageOf(status: number, body: string): string {
+  if (looksLikeHtml(body)) return statusWords(status);
+  return messageIn(parsedJson(body)) ?? body.trim();
 }
+
+function serverSaid(status: number, body: string): string {
+  if (looksLikeHtml(body)) return statusWords(status);
+  const reply = parsedJson(body);
+  return messageIn(reply) ?? textAt(reply, "detail") ?? body.trim();
+}
+
+function messageIn(reply: unknown): string | undefined {
+  return textAt(reply, "error", "message") ?? textAt(reply, "error") ?? textAt(reply, "message");
+}
+
+const replyWordsAtMost = 120;
+
+function shortened(text: string, most: number): string {
+  const flat = text.replace(/\s+/g, " ");
+  if (flat.length <= most) return flat;
+  const cut = flat.slice(0, most);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), most / 2))}…`;
+}
+
+const statusPhrases: Readonly<Record<number, string>> = {
+  400: "Bad Request",
+  401: "Unauthorized",
+  402: "Payment Required",
+  403: "Forbidden",
+  404: "Not Found",
+  405: "Method Not Allowed",
+  408: "Request Timeout",
+  409: "Conflict",
+  413: "Content Too Large",
+  415: "Unsupported Media Type",
+  422: "Unprocessable Content",
+  429: "Too Many Requests",
+  500: "Internal Server Error",
+  501: "Not Implemented",
+  502: "Bad Gateway",
+  503: "Service Unavailable",
+  504: "Gateway Timeout",
+};
 
 function leadingSentence(text: string): string {
   return text.split(/(?<=\.)\s/, 1)[0] ?? "";

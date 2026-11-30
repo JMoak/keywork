@@ -131,6 +131,22 @@ describe("verifyEndpoint", () => {
     });
   });
 
+  it("says a gateway's error page by its status, never its HTML", async () => {
+    const page = `<!DOCTYPE HTML>\n<html lang="en"><head><title>Error response</title></head><body><h1>Error response</h1><p>Error code: 404</p></body></html>`;
+    const report = await verifyEndpoint({
+      endpoint: "https://spark-ad4d.tail1234.ts.net:8443/v1",
+      headers: {},
+      fetchFn: answering(404, page).fetchFn,
+      now,
+    });
+    expect(report).toEqual({
+      ok: false,
+      at: "2026-08-21T10:00:00.000Z",
+      reason: "HTTP 404 from https://spark-ad4d.tail1234.ts.net:8443/v1/models: Not Found",
+      status: 404,
+    });
+  });
+
   it("reports an unreachable endpoint without throwing", async () => {
     const failing: FetchLike = async () => {
       throw new Error("ECONNREFUSED");

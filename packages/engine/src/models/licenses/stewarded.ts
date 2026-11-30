@@ -56,13 +56,14 @@ export interface ModelStewardship {
 export interface StewardedInventory {
   list(filter?: ModelsFilter): Promise<StewardedModelsReport>;
   probe(request: ModelProbeRequest): Promise<ModelProbeReport>;
+  sweep<T>(run: () => Promise<T>): Promise<T>;
   acknowledge(request: AcknowledgementRequest): Promise<ModelAcknowledgement>;
   bench(target: BenchTarget): Promise<BenchOutcome>;
   lastBench(target: BenchTarget): Promise<BenchReport | null>;
 }
 
 export function stewardedInventory(
-  inventory: Pick<ModelInventory, "list" | "probe">,
+  inventory: Pick<ModelInventory, "list" | "probe"> & Partial<Pick<ModelInventory, "sweep">>,
   stewardship: ModelStewardship,
 ): StewardedInventory {
   const now = stewardship.now ?? (() => new Date());
@@ -84,6 +85,7 @@ export function stewardedInventory(
       };
     },
     probe: (request) => inventory.probe(request),
+    sweep: (run) => inventory.sweep?.(run) ?? run(),
     acknowledge: async (request) => stewardship.licenses.acknowledge(request),
     bench: (target) => stewardship.benches.run(target),
     lastBench: (target) => stewardship.benches.last(target),

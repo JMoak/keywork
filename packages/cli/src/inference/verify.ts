@@ -1,4 +1,4 @@
-import type { FetchLike } from "@keywork/engine";
+import { type FetchLike, looksLikeHtml, statusWords } from "@keywork/engine";
 
 export interface VerificationRequest {
   endpoint: string;
@@ -72,7 +72,8 @@ function modelIdOf(entry: unknown): unknown {
 
 async function excerpt(response: Response): Promise<string> {
   const text = (await response.text().catch(() => "")).trim();
-  return text === "" ? "" : `: ${text.slice(0, 160)}`;
+  if (text === "") return "";
+  return `: ${looksLikeHtml(text) ? statusWords(response.status) : text.slice(0, 160)}`;
 }
 
 function describeFailure(cause: unknown, endpoint: string): string {

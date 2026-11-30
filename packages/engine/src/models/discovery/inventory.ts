@@ -4,12 +4,14 @@ import {
   type ProbeHttp,
   probeHttp,
   serverRootOf,
+  sharingReplies,
 } from "../adapters/http.ts";
 import { adapterFor } from "../adapters/registry.ts";
 import type { LoadedModel, ServerInventory, ServerProbe } from "../adapters/types.ts";
 import type { CapabilityCache } from "../capabilities/cache.ts";
 import { eligibilityOrder, eligibleClasses, missingFor } from "../capabilities/eligibility.ts";
 import { probeServer, type ServerProbeResult } from "../capabilities/probe.ts";
+import { toolCheckFinding } from "../capabilities/tool-checks.ts";
 import type { CapabilityRecord, ServerFingerprint, ServerKind } from "../capabilities/types.ts";
 import { BreakerBoard, effectiveHealth } from "../health/breaker.ts";
 import { type HealthReading, healthReading } from "../health/types.ts";
@@ -121,11 +123,23 @@ export class ModelInventory {
   private readonly now: () => Date;
   private readonly seen = new Map<string, NodeSighting>();
   private readonly learned = new Map<string, string>();
+  private readonly sweptReplies = new Map<string, ProbeHttp>();
+  private sweeping = 0;
 
   constructor(private readonly options: ModelInventoryOptions) {
     this.http = options.http ?? probeHttp();
     this.breakers = options.breakers ?? new BreakerBoard();
     this.now = options.now ?? (() => new Date());
+  }
+
+  async sweep<T>(run: () => Promise<T>): Promise<T> {
+    this.sweeping += 1;
+    try {
+      return await run();
+    } finally {
+      this.sweeping -= 1;
+      if (this.sweeping === 0) this.sweptReplies.clear();
+    }
   }
 
   async list(filter: ModelsFilter = {}): Promise<ModelsReport> {
@@ -258,27 +272,23 @@ export class ModelInventory {
       const health = healthReading("down", result.detail, checkedAt);
       return row(health, null, this.advertisedRows(server, health));
     }
-    if (result.status === "unrecognized") {
-      const health = healthReading(
-        "up",
-        "answers /v1/models but no native route; it is asked what it can do",
-        checkedAt,
-      );
-      const listed = { installed: result.listedOnly, loaded: [] };
+    const adapter =
+      result.status === "recognized" ? adapterFor(result.fingerprint.kind) : undefined;
+    if (result.status === "unrecognized" || adapter === undefined || result.inventory === null) {
+      const fingerprint = result.status === "recognized" ? result.fingerprint : null;
+      const health = healthReading("up", knownByItsList(fingerprint), checkedAt);
+      const listed = {
+        installed:
+          result.status === "unrecognized"
+            ? result.listedOnly
+            : result.records.map(({ model }) => model),
+        loaded: [],
+      };
       return row(
         health,
-        null,
+        fingerprint,
         this.advertisedRows({ ...server, advertised: listed }, health, result.records),
       );
-    }
-    const adapter = adapterFor(result.fingerprint.kind);
-    if (adapter === undefined || result.inventory === null) {
-      const health = healthReading(
-        "up",
-        `recognized by ${result.fingerprint.routes.join(", ")}; no adapter yet`,
-        checkedAt,
-      );
-      return row(health, result.fingerprint, this.advertisedRows(server, health));
     }
     const health = await adapter.health({ http, root: server.root, now: this.now });
     return row(
@@ -341,9 +351,13 @@ export class ModelInventory {
   }
 
   private httpWith(headers: Readonly<Record<string, string>> | undefined): ProbeHttp {
-    return headers === undefined || this.options.http !== undefined
-      ? this.http
-      : probeHttp({ headers });
+    const http =
+      headers === undefined || this.options.http !== undefined ? this.http : probeHttp({ headers });
+    if (this.sweeping === 0) return http;
+    const key = JSON.stringify(headers ?? {});
+    const shared = this.sweptReplies.get(key) ?? sharingReplies(http);
+    this.sweptReplies.set(key, shared);
+    return shared;
   }
 }
 
@@ -425,7 +439,7 @@ function modelRow(id: string, facts: RowFacts): ModelRow {
     contextAllocated: facts.loaded?.contextAllocated ?? allocatedFrom(record),
     decodeTokensPerSecond:
       record?.decodeTokensPerSecond.known === true ? record.decodeTokensPerSecond.value : null,
-    health: facts.health,
+    health: withToolCheckNote(facts.health, id, record),
     classes,
     ineligible: eligibilityOrder
       .filter((modelClass) => !classes.includes(modelClass))
@@ -440,6 +454,22 @@ function modelRow(id: string, facts: RowFacts): ModelRow {
     licenseAcknowledgement: licenseAcknowledgementFor(license),
     cost: { source: "local_estimate", usdPerMillionInput: 0, usdPerMillionOutput: 0 },
   };
+}
+
+function withToolCheckNote(
+  health: HealthReading,
+  id: string,
+  record: CapabilityRecord | undefined,
+): HealthReading {
+  const finding = record === undefined ? undefined : toolCheckFinding(record.tools);
+  return finding === undefined ? health : { ...health, detail: `${id} ${finding}` };
+}
+
+function knownByItsList(fingerprint: ServerFingerprint | null): string {
+  const listed = "answers with its list of models; each is asked whether it can use tools";
+  if (fingerprint === null) return listed;
+  const named = [fingerprint.kind, fingerprint.version].filter((word) => word !== null).join(" ");
+  return `says it is ${named} and ${listed}`;
 }
 
 function withConnectedNodes(

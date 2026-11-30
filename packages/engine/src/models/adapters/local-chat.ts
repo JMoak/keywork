@@ -6,14 +6,28 @@ import {
   type TurnDelta,
 } from "../../provider.ts";
 import { toChatRequest } from "../../providers/chat-wire.ts";
-import { ProviderStreamError } from "../../providers/errors.ts";
+import { ProviderHttpError } from "../../providers/errors.ts";
 import { sseJsonEvents } from "../../providers/sse.ts";
 import { bearerHeaders, postForStream } from "../../providers/transport.ts";
 import { ToolCallAssembler } from "../../providers/wire-parts.ts";
+import {
+  type TimedAsk,
+  type TimeoutPolicy,
+  timeoutsFor,
+  withinTimeLimits,
+} from "../health/timeouts.ts";
+import { measuredUsage } from "../ledger/measured.ts";
 import { normalizeUsage } from "../ledger/normalize.ts";
-import { toKeyworkUsage } from "../ledger/usage.ts";
+import { localityOf } from "../policy/locality.ts";
 import { joinUrl } from "./http.ts";
 import { arrayAt, isRecord, objectAt, stringAt } from "./json.ts";
+import {
+  EmptyReplyError,
+  ReplyBrokenOffError,
+  ReplyCutError,
+  ServerRefusalError,
+  ServerUnreachableError,
+} from "./server-errors.ts";
 import { type Body, withoutFields, withStagedRetry } from "./staged-retry.ts";
 import type { ChatOptions, ServerDeltas, ToolChoice } from "./types.ts";
 
@@ -62,6 +76,8 @@ class LocalChatProvider implements Provider {
   readonly name: string;
   readonly modelId: string;
   private readonly now: () => number;
+  private readonly asked: TimedAsk;
+  private readonly limits: TimeoutPolicy;
 
   constructor(
     private readonly deltas: ServerDeltas,
@@ -70,19 +86,49 @@ class LocalChatProvider implements Provider {
     this.name = options.name;
     this.modelId = options.model;
     this.now = options.now ?? Date.now;
+    this.asked = { server: options.name, model: options.model };
+    this.limits = options.timeouts ?? timeoutsFor({ resident: null, parametersB: null });
   }
 
   async *stream(request: ProviderRequest): AsyncIterable<TurnDelta> {
     assertRequestControls(this, request);
     const started = this.now();
     const plan = chatPlan(request, this.options, this.deltas);
-    const stream = await withStagedRetry(
-      (body) => this.post(body, request.signal),
-      plan.body,
-      plan.optionalFields,
-      this.options.fieldMemory,
+    const events = withinTimeLimits(
+      (signal) => this.served(plan, signal),
+      this.limits,
+      request.signal,
+      this.asked,
     );
-    yield* this.assemble(stream, plan, started);
+    yield* this.assemble(events, plan, started);
+  }
+
+  private async *served(plan: ChatPlan, signal: AbortSignal): AsyncGenerator<unknown> {
+    const body = await this.opened(plan, signal);
+    try {
+      yield* sseJsonEvents(this.name, body);
+    } catch (cause) {
+      throw !signal.aborted && isConnectionFault(cause)
+        ? new ReplyCutError(this.asked, cause)
+        : cause;
+    }
+  }
+
+  private async opened(plan: ChatPlan, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+    try {
+      return await withStagedRetry(
+        (body) => this.post(body, signal),
+        plan.body,
+        plan.optionalFields,
+        this.options.fieldMemory,
+      );
+    } catch (cause) {
+      if (cause instanceof ProviderHttpError) throw new ServerRefusalError(cause, this.asked);
+      if (!signal.aborted && isConnectionFault(cause)) {
+        throw new ServerUnreachableError(this.asked, cause);
+      }
+      throw cause;
+    }
   }
 
   private async post(
@@ -99,19 +145,25 @@ class LocalChatProvider implements Provider {
   }
 
   private async *assemble(
-    stream: ReadableStream<Uint8Array>,
+    events: AsyncIterable<unknown>,
     plan: ChatPlan,
     started: number,
   ): AsyncGenerator<TurnDelta> {
     const calls = new ToolCallAssembler(this.name);
-    const turn: TurnTrace = { usage: undefined, timings: undefined, servedModel: null };
+    const turn: TurnTrace = {
+      usage: undefined,
+      timings: undefined,
+      servedModel: null,
+      finished: false,
+    };
     let firstAt: number | undefined;
-    for await (const event of sseJsonEvents(this.name, stream)) {
-      traceEvent(this.name, turn, event);
+    for await (const event of events) {
+      traceEvent(this.asked, turn, event);
       const delta = objectAt(arrayAt(event, "choices")[0], "delta");
-      for (const text of reasoningTexts(delta, this.deltas.reasoningDeltaFields)) {
+      const thinking = reasoningText(delta, this.deltas.reasoningDeltaFields);
+      if (thinking !== undefined) {
         firstAt ??= this.now();
-        yield { type: "visible-thinking", text };
+        yield { type: "visible-thinking", text: thinking };
       }
       const content = stringAt(delta, "content");
       if (content !== undefined && content !== "") {
@@ -123,23 +175,28 @@ class LocalChatProvider implements Provider {
         addFragment(calls, fragment);
       }
     }
+    if (firstAt === undefined && !turn.finished && turn.usage === undefined) {
+      throw new EmptyReplyError(this.asked);
+    }
     const finished = this.now();
     const usage = normalizeUsage(
       this.deltas.usageShape,
       { usage: turn.usage, timings: turn.timings },
       {
         model: this.modelId,
+        locality: localityOf(this.options.root),
         measured: {
           ...(firstAt !== undefined && { msTtft: firstAt - started }),
           msTotal: finished - started,
         },
       },
     );
-    this.options.onUsage?.({ usage, servedModel: turn.servedModel });
+    const measurement = { usage, servedModel: turn.servedModel };
+    this.options.onUsage?.(measurement);
     const completed = calls.completed();
     if (plan.enforce !== undefined) assertToolChoiceMet(plan.enforce, completed);
     for (const call of completed) yield { type: "tool-call", call };
-    yield { type: "done", usage: toKeyworkUsage(usage) };
+    yield { type: "done", usage: measuredUsage(measurement) };
   }
 }
 
@@ -147,20 +204,32 @@ interface TurnTrace {
   usage: unknown;
   timings: unknown;
   servedModel: string | null;
+  finished: boolean;
 }
 
-function traceEvent(provider: string, turn: TurnTrace, event: unknown): void {
+function traceEvent(asked: TimedAsk, turn: TurnTrace, event: unknown): void {
   if (!isRecord(event)) return;
-  if (event.error != null) throw new ProviderStreamError(provider, describeError(event.error));
+  if (event.error != null) throw new ReplyBrokenOffError(asked, describeError(event.error));
   if (isRecord(event.usage)) turn.usage = event.usage;
   if (isRecord(event.timings)) turn.timings = event.timings;
   turn.servedModel = stringAt(event, "model") ?? turn.servedModel;
+  turn.finished ||= stringAt(arrayAt(event, "choices")[0], "finish_reason") !== undefined;
 }
 
-function reasoningTexts(delta: Record<string, unknown>, fields: readonly string[]): string[] {
+function isConnectionFault(cause: unknown): boolean {
+  const fault = cause as { name?: unknown; code?: unknown } | null;
+  return (
+    cause instanceof TypeError || fault?.name === "TimeoutError" || typeof fault?.code === "string"
+  );
+}
+
+function reasoningText(
+  delta: Record<string, unknown>,
+  fields: readonly string[],
+): string | undefined {
   return fields
     .map((field) => stringAt(delta, field))
-    .filter((text): text is string => text !== undefined && text !== "");
+    .find((text): text is string => text !== undefined && text !== "");
 }
 
 function addFragment(calls: ToolCallAssembler, fragment: unknown): void {

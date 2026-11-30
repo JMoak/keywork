@@ -59,6 +59,7 @@ export class ModelWatch {
   private readonly findings = new Map<string, ModelFinding>();
   private readonly episodes = new Map<string, ModelEpisode>();
   private readonly timers = new Map<string, Cancel>();
+  private readonly asking = new Map<string, Promise<boolean>>();
   private readonly listeners = new Set<(creature: string | null) => void>();
   private readonly clock: Clock;
   private readonly delays: readonly number[];
@@ -153,11 +154,21 @@ export class ModelWatch {
     this.listeners.clear();
   }
 
-  private async ask(reference: ModelReference, endpoint: string): Promise<boolean> {
-    const answered = await this.options.probe(endpoint, reference).catch(() => false);
-    if (answered) this.heard(reference, endpoint);
-    else this.find(reference, endpoint, false, silentAt(endpoint));
-    return answered;
+  private ask(reference: ModelReference, endpoint: string): Promise<boolean> {
+    const key = `${formatReference(reference)}\n${endpoint}`;
+    const running = this.asking.get(key);
+    if (running !== undefined) return running;
+    const asked = this.options
+      .probe(endpoint, reference)
+      .catch(() => false)
+      .then((answered) => {
+        if (answered) this.heard(reference, endpoint);
+        else this.find(reference, endpoint, false, silentAt(endpoint));
+        return answered;
+      })
+      .finally(() => this.asking.delete(key));
+    this.asking.set(key, asked);
+    return asked;
   }
 
   private arm(key: string, episode: ModelEpisode): void {

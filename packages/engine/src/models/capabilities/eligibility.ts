@@ -1,5 +1,6 @@
 import { localityOf } from "../policy/locality.ts";
 import type { ModelClass } from "../policy/types.ts";
+import { toolCheckFinding } from "./tool-checks.ts";
 import type { CapabilityRecord, Probed } from "./types.ts";
 
 export interface MissingCapability {
@@ -62,8 +63,11 @@ const toolCalls: CapabilityCheck = {
   measuredOnThisNode: false,
   learnedInUse: false,
   standing: (record) => standingOf(record.tools, (value) => value),
-  measured: (record) =>
-    record.tools.known ? "its tool calls are declared off" : "its tool calls were never verified",
+  measured: (record) => {
+    if (record.tools.known) return "its tool calls are declared off";
+    const finding = toolCheckFinding(record.tools);
+    return finding === undefined ? "its tool calls were never verified" : `it ${finding}`;
+  },
 };
 
 function contextAtLeast(floor: number): CapabilityCheck {

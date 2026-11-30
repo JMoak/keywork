@@ -20,14 +20,18 @@ export {
 export {
   coldFirstTokenCeilingMs,
   connectTimeoutMs,
+  generationBudgetMs,
   idleTimeoutMs,
   type LoadProfile,
   parametersInBillions,
   StreamTimeoutError,
+  spokenDuration,
+  type TimedAsk,
   type TimeoutPhase,
   type TimeoutPolicy,
   timeoutsFor,
   warmFirstTokenMs,
+  withinTimeLimits,
   withStreamTimeouts,
 } from "./timeouts.ts";
 export { type HealthReading, type HealthState, healthReading } from "./types.ts";

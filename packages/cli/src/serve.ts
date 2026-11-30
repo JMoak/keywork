@@ -96,6 +96,7 @@ import {
   type SceneShelf,
   type SendBehavior,
   type SendOptions,
+  ServerRefusalError,
   type SessionEntry,
   SessionStore,
   ShellSession,
@@ -528,6 +529,13 @@ export async function answersAsKeywork(
 
 const healthCheckTimeoutMs = 1500;
 
+function serverReplyLine(provider: string, refused: ServerRefusalError): string {
+  const reply = refused.body.replace(/\s+/g, " ").trim().slice(0, serverReplyLogChars);
+  return `${provider} answered ${refused.status}: ${reply === "" ? "(no body)" : reply}`;
+}
+
+const serverReplyLogChars = 2_000;
+
 function inheritedReferenceOf(provider: Provider): ModelReference | undefined {
   return provider.modelId === undefined
     ? undefined
@@ -712,6 +720,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
       promises.turnAnswered({ ...turn, work: null });
     },
     failed: (turn, error) => {
+      if (error instanceof ServerRefusalError) notice(serverReplyLine(turn.provider, error));
       answers.failed(turn.provider, error);
       promises.turnFailed(turn, error);
     },

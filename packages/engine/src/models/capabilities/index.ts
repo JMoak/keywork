@@ -31,6 +31,16 @@ export {
   withMeasuredDecode,
   withRejectedField,
 } from "./record.ts";
+export {
+  ToolCallChecks,
+  type ToolCheckAnswer,
+  type ToolCheckStanding,
+  toolCheckFinding,
+  toolCheckRestMs,
+  toolCheckStanding,
+  undecidedFinding,
+  withToolCheckFinding,
+} from "./tool-checks.ts";
 export type {
   CapabilityName,
   CapabilityRecord,

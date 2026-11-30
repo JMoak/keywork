@@ -18,6 +18,8 @@ import {
   type TalkingModel,
   type ToolCheck,
   type TurnDelta,
+  toolCheckFinding,
+  toolCheckStanding,
   toolGuidance,
   withoutPanes,
   workingManner,
@@ -68,12 +70,19 @@ export function conversationProvider(
     capabilities: provider.capabilities,
     requestSupport: provider.requestSupport,
     async *stream(request) {
+      if (asksFirst(reference, environment)) {
+        yield {
+          type: "progress",
+          text: `Asking ${formatReference(reference)} whether it can use tools.`,
+        };
+      }
       const resolved = await current();
+      const served = open(resolved.binding);
       if (resolved.mode === "tools") {
-        yield* provider.stream(request);
+        yield* served.stream(request);
         return;
       }
-      yield* chatOnly(provider, request, chatDetail(reference, resolved.capabilities));
+      yield* chatOnly(served, request, chatDetail(reference, resolved.capabilities));
     },
   };
   modes.set(conversation, async () => (await current()).mode);
@@ -145,12 +154,19 @@ function resolveConversation(
   };
 }
 
+function asksFirst(reference: ModelReference, environment: PolicyEnvironment): boolean {
+  const resolved = resolveConversation(reference, environment);
+  if (!resolved.ok || resolved.mode === "tools") return false;
+  const { tools } = resolved.capabilities;
+  return !tools.known && toolCheckStanding(tools) !== "undecided";
+}
+
 function chatDetail(reference: ModelReference, capabilities: CapabilityRecord): string {
   return `${formatReference(reference)} ${whyNoTools(capabilities)}, so it can talk but cannot use tools.`;
 }
 
 function whyNoTools({ tools }: CapabilityRecord): string {
-  if (!tools.known) return "could not be asked whether it calls tools";
+  if (!tools.known) return toolCheckFinding(tools) ?? "could not be asked whether it calls tools";
   switch (tools.evidence.source) {
     case "behaviour-probe":
       return "answered without calling a tool when it was asked to";

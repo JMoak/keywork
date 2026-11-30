@@ -50,7 +50,9 @@ export interface CreatureModelOptions {
 export interface ConfiguredModelsOptions {
   registrations?: (() => readonly ProviderRegistration[]) | undefined;
   conversation?: (() => ConversationModel) | undefined;
-  capabilities?: Pick<CapabilityCache, "recordsFor" | "record" | "store"> | undefined;
+  capabilities?:
+    | Pick<CapabilityCache, "recordsFor" | "record" | "store" | "kindOf" | "toolChecks">
+    | undefined;
   headersFor?:
     | ((registration: ProviderRegistration) => Record<string, string> | undefined)
     | undefined;
@@ -66,24 +68,32 @@ export interface ConfiguredModels {
   reach: AskingTheServer;
 }
 
+export interface ModelSweeps {
+  sweep?<T>(run: () => Promise<T>): Promise<T>;
+}
+
 export function configuredModels(
-  models: ModelsPort,
+  models: ModelsPort & ModelSweeps,
   options: ConfiguredModelsOptions,
 ): ConfiguredModels {
   const atEndpoint = serializedEndpoints();
   const headersOf = (registration: ProviderRegistration) =>
     options.headersFor?.(registration) ?? undefined;
+  const sweep = <T>(run: () => Promise<T>): Promise<T> => models.sweep?.(run) ?? run();
+  const neverRead = (endpoint: string) =>
+    options.capabilities !== undefined && options.capabilities.kindOf(endpoint) === undefined;
   const ask: AskingTheServer = async (binding) => {
     const { registration, reference } = binding;
     if (localityOf(registration.endpoint) !== "local") return;
-    if (options.toolsKnown?.(registration, reference.model) === true) return;
     const endpoint = serverRootOf(registration.endpoint);
+    const toolsKnown = options.toolsKnown?.(registration, reference.model) === true;
+    if (toolsKnown && !neverRead(endpoint)) return;
     const headers = headersOf(registration);
     const report = await atEndpoint(endpoint, () =>
       models.probe({
         endpoint,
         model: reference.model,
-        behaviour: true,
+        ...(!toolsKnown && { behaviour: true }),
         ...(headers !== undefined && { headers }),
       }),
     ).catch(() => undefined);
@@ -103,25 +113,26 @@ export function configuredModels(
     models: {
       ...models,
       probe: (request) => atEndpoint(serverRootOf(request.endpoint), () => models.probe(request)),
-      list: async (filter) => {
-        if (filter.node === undefined) {
-          await Promise.all(
-            localConnections(options.registrations?.() ?? []).map(({ endpoint, registrations }) =>
-              atEndpoint(endpoint, () =>
-                refreshMetadata(models, endpoint, registrations, {
-                  cache: options.capabilities,
-                  headers: registrations.map(headersOf).find((found) => found !== undefined),
-                  toolsKnown: options.toolsKnown,
-                }),
+      list: (filter) =>
+        sweep(async () => {
+          if (filter.node === undefined) {
+            await Promise.all(
+              localConnections(options.registrations?.() ?? []).map(({ endpoint, registrations }) =>
+                atEndpoint(endpoint, () =>
+                  refreshMetadata(models, endpoint, registrations, {
+                    cache: options.capabilities,
+                    headers: registrations.map(headersOf).find((found) => found !== undefined),
+                    toolsKnown: options.toolsKnown,
+                  }),
+                ),
               ),
-            ),
-          );
-        }
-        const report = await models.list(filter);
-        return filter.node === undefined && options.conversation !== undefined
-          ? { ...report, conversation: options.conversation() }
-          : report;
-      },
+            );
+          }
+          const report = await models.list(filter);
+          return filter.node === undefined && options.conversation !== undefined
+            ? { ...report, conversation: options.conversation() }
+            : report;
+        }),
     },
   };
 }
@@ -176,7 +187,7 @@ export function creatureInitialProvider(
     }
     const bound = inference.bind(formatReference(choice.reference));
     if (!bound.ok) throw new ResolutionError(bound.failure);
-    await options.ask?.(bound.binding, choice.need);
+    if (choice.need?.work !== "conversation") await options.ask?.(bound.binding, choice.need);
     await options.reach?.(bound.binding, choice.need);
     return selectedCreatureProvider(options)(store, bound.binding);
   };
@@ -468,16 +479,33 @@ async function refreshMetadata(
     registration.models
       .map((spec) => spec.id)
       .filter((model) => cache.record(endpoint, model)?.tools.known === false)
+      .filter((model) => !cache.toolChecks.isAsking(endpoint, model))
       .filter((model) => toolsKnown?.(registration, model) !== true),
   );
   for (const model of new Set(unasked)) {
-    await models.probe({
+    const asked = models.probe({
       endpoint,
       model,
       behaviour: true,
       ...(headers !== undefined && { headers }),
     });
+    await settledWithin(asked, toolCheckGlanceMs);
   }
+}
+
+const toolCheckGlanceMs = 5_000;
+
+function settledWithin(pending: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+    pending
+      .catch(() => undefined)
+      .finally(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+  });
 }
 
 function keepLearnedInUse(

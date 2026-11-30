@@ -53,7 +53,29 @@ both modes. Older hosts omit this field; clients keep their existing strong-mode
 When a selected loopback model has enough measured context but unverified tool support,
 `conversation.projectCheck` supplies its exact `{ endpoint, model }`. A client may offer
 an explicit short `POST /models/probe` with `behaviour: true, refresh: true`, then refresh
-inventory to establish project eligibility. Discovery never runs this check on its own.
+inventory to establish project eligibility. The port scan never runs this check on its own; a
+connected model whose tool calls are neither declared nor known is asked when `GET /models` or a
+turn first needs it.
+
+A local connection whose server has no adapter (known only by `/v1/models`, or one that says it
+is vLLM or SGLang) is read from its model list: `context_length` or vLLM's `max_model_len` fills
+`contextAllocated`, `architecture.input_modalities` and `output_modalities` what it takes and
+gives (a model that gives no text is never offered for conversation), and a
+`supported_parameters` without `tools` says it takes none. Its tool check is one request with room to think (1,024
+tokens, five minutes for a model that may still be loading) and has three answers: it calls
+tools, it cannot (it answered in words, or refused the tools field), or the check could not
+tell (it ran out of room, gave no answer in time, or its server answered an error). Only the
+first two are kept; a model that could not tell keeps `tools` unknown with a reason that says
+why, is asked again after a minute, and talks in `chat` mode meanwhile. While a check runs, the
+model's `health.detail` and the conversation's `detail` say it is being asked; `GET /models`
+waits at most five seconds for it and fires `models.changed` when it ends. A turn on such a
+server, as on Ollama, llama-server and LM Studio, stops after three minutes without a first
+token, five minutes of silence or eighteen minutes in all, says why in one sentence, and is
+retried only before anything reached the creature. Its usage row carries the time to first
+token, total time, tokens a second, the served model and a `local_estimate` cost, and the
+model's measured speed fills `decodeTokensPerSecond`. A server's error page or error body never
+reaches the keeper raw: the turn fails with one sentence naming what was asked, the server's
+few words and what to do, and the whole reply goes to the serve log (`keywork serve:` lines).
 
 Within a major, changes are additive. A route, an operation id, a response field or an event
 name that exists in `1.x` keeps existing and keeps its meaning through every later `1.y`.

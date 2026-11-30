@@ -7,6 +7,7 @@ import type {
   ServerKind,
   ToolChoiceMode,
 } from "../capabilities/types.ts";
+import type { TimeoutPolicy } from "../health/timeouts.ts";
 import type { HealthReading } from "../health/types.ts";
 import type { NormalizedUsage, UsageShape } from "../ledger/types.ts";
 import type { ProbeHttp } from "./http.ts";
@@ -81,6 +82,7 @@ export interface ChatOptions {
   fieldMemory?: FieldMemory | undefined;
   onUsage?: ((report: TurnUsageReport) => void) | undefined;
   now?: (() => number) | undefined;
+  timeouts?: TimeoutPolicy | undefined;
 }
 
 export interface ServerAdapter {

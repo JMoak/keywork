@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { probeHttp } from "../adapters/http.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { toolCheckTokens } from "../adapters/behaviour.ts";
+import { type HttpReply, type ProbeHttp, probeHttp } from "../adapters/http.ts";
 import { FixtureServer, loadFixture } from "../adapters/testing/fixture-server.ts";
 import { CapabilityCache } from "./cache.ts";
 import { probeServer } from "./probe.ts";
 import { knownCapabilities } from "./record.ts";
+import { toolCheckRestMs } from "./tool-checks.ts";
 
 const now = () => new Date("2026-11-05T12:00:00.000Z");
 const servers: FixtureServer[] = [];
@@ -144,6 +146,101 @@ describe("probeServer", () => {
     });
   });
 });
+
+describe("the tool-call check", () => {
+  it("holds nothing against a model that was still thinking when the check ran out of room, and asks it again after a rest", async () => {
+    const server = new FixtureServer()
+      .route("GET /v1/models", { body: { data: [{ id: "thinker" }] } })
+      .route(
+        "POST /v1/chat/completions",
+        {
+          once: true,
+          body: {
+            choices: [
+              {
+                message: { role: "assistant", content: null, reasoning: "The user asks me to" },
+                finish_reason: "length",
+              },
+            ],
+          },
+        },
+        {
+          body: { choices: [{ message: { tool_calls: [pingCall] }, finish_reason: "tool_calls" }] },
+        },
+      );
+    const root = await serve(server);
+    let at = Date.parse("2026-11-30T06:00:00.000Z");
+    const clock = () => new Date(at);
+    const cache = new CapabilityCache(clock);
+    const ask = () =>
+      probeServer(root, {
+        http: probeHttp(),
+        cache,
+        now: clock,
+        models: ["thinker"],
+        behaviour: true,
+      });
+
+    const first = await ask();
+    expect(first.status).toBe("unrecognized");
+    expect(cache.record(root, "thinker")?.tools).toEqual({
+      known: false,
+      reason:
+        "has not answered yet whether it can use tools (it was still thinking when the check ran out of room; it is asked again shortly)",
+    });
+    expect(Object.values(cache.learning().learned)).toEqual([]);
+    expect(server.requestsTo("POST /v1/chat/completions")[0]?.body).toMatchObject({
+      max_tokens: toolCheckTokens,
+    });
+
+    await ask();
+    expect(server.requestsTo("POST /v1/chat/completions")).toHaveLength(1);
+
+    at += toolCheckRestMs;
+    await ask();
+    expect(server.requestsTo("POST /v1/chat/completions")).toHaveLength(2);
+    expect(cache.record(root, "thinker")?.tools).toMatchObject({ known: true, value: true });
+  });
+
+  it("says a model is being asked while its check runs, and asks once however many wait for it", async () => {
+    const answer = Promise.withResolvers<HttpReply>();
+    const posts: unknown[] = [];
+    const http: ProbeHttp = {
+      get: async (url) =>
+        new URL(url).pathname === "/v1/models" ? json({ data: [{ id: "slow" }] }) : json({}, 404),
+      post: async (_url, body) => {
+        posts.push(body);
+        return answer.promise;
+      },
+    };
+    const cache = new CapabilityCache(now);
+    const root = "http://spark-ad4d.tail1234.ts.net:8443";
+    const ask = () => probeServer(root, { http, cache, now, models: ["slow"], behaviour: true });
+
+    const asked = [ask(), ask()];
+    await vi.waitFor(() =>
+      expect(cache.record(root, "slow")?.tools).toEqual({
+        known: false,
+        reason: "is being asked whether it can use tools",
+      }),
+    );
+    answer.resolve(json({ choices: [{ message: { content: "I cannot call tools." } }] }));
+    await Promise.all(asked);
+
+    expect(posts).toHaveLength(1);
+    expect(cache.record(root, "slow")?.tools).toMatchObject({ known: true, value: false });
+  });
+});
+
+const pingCall = {
+  id: "call-1",
+  type: "function",
+  function: { name: "keywork_probe_ping", arguments: "{}" },
+};
+
+function json(body: unknown, status = 200): HttpReply {
+  return { status, ok: status < 400, body, text: JSON.stringify(body) };
+}
 
 function fail(): never {
   throw new Error("expected a record");

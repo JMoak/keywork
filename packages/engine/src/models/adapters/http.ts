@@ -10,7 +10,7 @@ export interface HttpReply {
 
 export interface ProbeHttp {
   get(url: string): Promise<HttpReply>;
-  post(url: string, body: unknown): Promise<HttpReply>;
+  post(url: string, body: unknown, timeoutMs?: number): Promise<HttpReply>;
 }
 
 export interface ProbeHttpOptions {
@@ -27,6 +27,7 @@ export class EndpointUnreachableError extends Error {
   constructor(
     readonly url: string,
     detail: string,
+    readonly timedOut = false,
   ) {
     super(`${url} is unreachable: ${detail}`);
     this.name = "EndpointUnreachableError";
@@ -37,20 +38,36 @@ export function probeHttp(options: ProbeHttpOptions = {}): ProbeHttp {
   const fetchFn = options.fetchFn ?? fetch;
   const timeoutMs = options.timeoutMs ?? defaultProbeTimeoutMs;
   const headers = options.headers ?? {};
-  const send = (url: string, init: RequestInit) =>
+  const send = (url: string, init: RequestInit, waitMs = timeoutMs) =>
     exchange(fetchFn, url, {
       ...init,
       ...(isLoopbackEndpoint(url) && { redirect: "error" }),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(waitMs),
     });
   return {
     get: (url) => send(url, { method: "GET", headers: { ...headers } }),
-    post: (url, body) =>
-      send(url, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...headers },
-        body: JSON.stringify(body),
-      }),
+    post: (url, body, waitMs) =>
+      send(
+        url,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify(body),
+        },
+        waitMs,
+      ),
+  };
+}
+
+export function sharingReplies(http: ProbeHttp): ProbeHttp {
+  const replies = new Map<string, Promise<HttpReply>>();
+  return {
+    get: (url) => {
+      const asked = replies.get(url) ?? http.get(url);
+      replies.set(url, asked);
+      return asked;
+    },
+    post: (url, body, waitMs) => http.post(url, body, waitMs),
   };
 }
 
@@ -64,13 +81,19 @@ export function joinUrl(root: string, path: string): string {
 
 async function exchange(fetchFn: FetchLike, url: string, init: RequestInit): Promise<HttpReply> {
   let response: Response;
+  let text: string;
   try {
     response = await fetchFn(url, init);
+    text = await response.text();
   } catch (cause) {
-    throw new EndpointUnreachableError(url, cause instanceof Error ? cause.message : String(cause));
+    const timedOut = cause instanceof Error && cause.name === "TimeoutError";
+    throw new EndpointUnreachableError(url, messageOf(cause), timedOut);
   }
-  const text = await response.text();
   return { status: response.status, ok: response.ok, body: parsedJson(text), text };
+}
+
+function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
 }
 
 function parsedJson(text: string): unknown {

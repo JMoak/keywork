@@ -9,6 +9,7 @@ export {
   type UsageLedgerSink,
   type UsageLedgerTotals,
 } from "./ledger.ts";
+export { measuredUsage, type TurnMeasurement, turnMeasurementOf } from "./measured.ts";
 export { normalizeUsage, type TokenCounts, totalCacheWrite } from "./normalize.ts";
 export type {
   CacheTtl,

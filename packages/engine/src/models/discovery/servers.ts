@@ -1,7 +1,12 @@
 import { isLoopbackEndpoint } from "../../inference/references.ts";
 import type { ManifestModelServer, NodeManifest } from "../../mesh/discovery/manifest.ts";
 import { urlHost } from "../../mesh/transport/tailnet-address.ts";
-import { EndpointUnreachableError, joinUrl, type ProbeHttp } from "../adapters/http.ts";
+import {
+  EndpointUnreachableError,
+  joinUrl,
+  type ProbeHttp,
+  sharingReplies,
+} from "../adapters/http.ts";
 import { serverAdapters } from "../adapters/registry.ts";
 import type { ServerProbe } from "../adapters/types.ts";
 import { identifyServer } from "../capabilities/fingerprint.ts";
@@ -174,7 +179,8 @@ async function scanPort(
   options: ScanOptions,
 ): Promise<DiscoveredServer | undefined> {
   const root = rootOf(address, known.port);
-  const probe: ServerProbe = { http: options.http, root, now: options.now ?? (() => new Date()) };
+  const http = sharingReplies(options.http);
+  const probe: ServerProbe = { http, root, now: options.now ?? (() => new Date()) };
   try {
     const identified = await identifyServer(probe, { preferred: known.kinds });
     const found = (kind: ServerKind, auth: "none" | "key"): DiscoveredServer => ({
@@ -187,7 +193,7 @@ async function scanPort(
       advertised: null,
     });
     if (identified !== undefined) return found(identified.fingerprint.kind, "none");
-    const listing = await options.http.get(joinUrl(root, "/v1/models"));
+    const listing = await http.get(joinUrl(root, "/v1/models"));
     if (listing.status === 401 || listing.status === 403) return found("openai-compatible", "key");
     return listing.ok ? found("openai-compatible", "none") : undefined;
   } catch (cause) {

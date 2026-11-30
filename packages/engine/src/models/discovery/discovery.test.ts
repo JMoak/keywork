@@ -225,6 +225,45 @@ describe("ModelInventory", () => {
     });
   });
 
+  it("reads a connected server that says it is vLLM by its model list, with the list's context length and the tool check", async () => {
+    const vllm = await started(
+      new FixtureServer()
+        .route("GET /version", { body: { version: "0.24.0" } })
+        .route("GET /v1/models", {
+          body: { data: [{ id: "qwen3.8-27b", owned_by: "vllm", max_model_len: 262_144 }] },
+        })
+        .route("POST /v1/chat/completions", {
+          body: {
+            choices: [
+              {
+                message: {
+                  tool_calls: [
+                    { id: "c1", type: "function", function: { name: "keywork_probe_ping" } },
+                  ],
+                },
+                finish_reason: "tool_calls",
+              },
+            ],
+          },
+        }),
+    );
+    const root = `http://127.0.0.1:${vllm.port}`;
+    const inventory = new ModelInventory({
+      cache: new CapabilityCache(now),
+      now,
+      nodes: async () => [],
+      connections: async () => [{ name: "spark", node: "spark-ad4d", root, auth: "none" }],
+    });
+
+    await inventory.probe({ endpoint: root, model: "qwen3.8-27b", behaviour: true });
+    const [server] = (await inventory.list()).nodes[0]?.servers ?? [];
+
+    expect(server).toMatchObject({ kind: "vllm", fingerprint: "vllm@0.24.0", connection: "spark" });
+    expect(server?.models).toMatchObject([
+      { id: "qwen3.8-27b", contextAllocated: 262_144, classes: ["strong", "loop"] },
+    ]);
+  });
+
   it("marks a model down while its breaker is open", async () => {
     const ollama = await started(new FixtureServer(loadFixture("ollama-0.40.14")));
     const breakers = new BreakerBoard({ failureThreshold: 1 });

@@ -1,9 +1,10 @@
 import { probeToolCalls, withToolCallProbe } from "../adapters/behaviour.ts";
-import { EndpointUnreachableError, type ProbeHttp } from "../adapters/http.ts";
+import { EndpointUnreachableError, type ProbeHttp, sharingReplies } from "../adapters/http.ts";
+import { type ListedModel, listedModels, listedRecord } from "../adapters/listed.ts";
 import type { ServerAdapter, ServerInventory, ServerProbe } from "../adapters/types.ts";
 import type { CapabilityCache } from "./cache.ts";
-import { identifyServer, listedOnly } from "./fingerprint.ts";
-import { blankRecord } from "./record.ts";
+import { identifyServer } from "./fingerprint.ts";
+import { withToolCheckFinding } from "./tool-checks.ts";
 import type { CapabilityRecord, ServerFingerprint, ServerKind } from "./types.ts";
 
 export interface CapabilityProbeOptions {
@@ -37,32 +38,36 @@ export async function probeServer(
   root: string,
   options: CapabilityProbeOptions,
 ): Promise<ServerProbeResult> {
-  const probe: ServerProbe = { http: options.http, root, now: options.now ?? (() => new Date()) };
+  const probe: ServerProbe = {
+    http: sharingReplies(options.http),
+    root,
+    now: options.now ?? (() => new Date()),
+  };
   try {
     const identified = await identifyServer(probe, {
       ...(options.adapters !== undefined && { adapters: options.adapters }),
       ...(options.preferred !== undefined && { preferred: options.preferred }),
     });
+    if (identified !== undefined) options.cache.remember(root, identified.fingerprint);
+    if (identified?.adapter !== undefined) {
+      return await describeServer(probe, identified.adapter, identified.fingerprint, options);
+    }
+    const listed = await listedModels(probe);
     if (identified === undefined) {
-      const listed = await listedOnly(probe);
       return {
         status: "unrecognized",
         root,
-        listedOnly: listed,
-        records: await listedRecords(probe, listed, options),
+        listedOnly: listed.map(({ id }) => id),
+        records: await listedRecords(probe, listed, listedFingerprint, options),
       };
     }
-    options.cache.remember(root, identified.fingerprint);
-    if (identified.adapter === undefined) {
-      return {
-        status: "recognized",
-        root,
-        fingerprint: identified.fingerprint,
-        inventory: null,
-        records: [],
-      };
-    }
-    return await describeServer(probe, identified.adapter, identified.fingerprint, options);
+    return {
+      status: "recognized",
+      root,
+      fingerprint: identified.fingerprint,
+      inventory: null,
+      records: await listedRecords(probe, listed, identified.fingerprint, options),
+    };
   } catch (cause) {
     if (cause instanceof EndpointUnreachableError) {
       return { status: "unreachable", root, detail: cause.message };
@@ -94,17 +99,18 @@ async function describeServer(
 
 async function listedRecords(
   probe: ServerProbe,
-  listed: readonly string[],
+  listed: readonly ListedModel[],
+  fingerprint: ServerFingerprint,
   options: CapabilityProbeOptions,
 ): Promise<CapabilityRecord[]> {
-  const models = options.models ?? listed;
+  const models = options.models ?? listed.map(({ id }) => id);
   if (models.length === 0) return [];
-  const fingerprint = listedFingerprint;
   options.cache.remember(probe.root, fingerprint);
   const records: CapabilityRecord[] = [];
   for (const model of models) {
+    const facts = listed.find(({ id }) => id === model)?.facts;
     const describe = async () =>
-      blankRecord(probe.root, model, fingerprint, probe.now().toISOString());
+      listedRecord(probe.root, model, fingerprint, probe.now().toISOString(), facts);
     records.push(await recordFor(probe, model, describe, options));
   }
   return records;
@@ -124,14 +130,25 @@ async function recordFor(
   describe: () => Promise<CapabilityRecord>,
   options: CapabilityProbeOptions,
 ): Promise<CapabilityRecord> {
-  const cached = options.refresh === true ? undefined : options.cache.record(probe.root, model);
+  const { cache } = options;
+  const checks = cache.toolChecks;
+  const cached = options.refresh === true ? undefined : cache.record(probe.root, model);
   if (cached !== undefined && !wantsToolCallProbe(cached, options)) return cached;
-  const described = cached ?? (await describe());
-  const record = wantsToolCallProbe(described, options)
-    ? withToolCallProbe(described, await probeToolCalls(probe, model))
-    : described;
-  options.cache.store(record);
-  return options.cache.record(probe.root, model) ?? record;
+  const described = withToolCheckFinding(
+    cached ?? (await describe()),
+    checks.findingFor(probe.root, model),
+  );
+  const resting = options.refresh !== true && checks.resting(probe.root, model);
+  if (!wantsToolCallProbe(described, options) || resting) return stored(cache, described);
+  const asking = () => probeToolCalls(probe, model);
+  const answer = checks.ask(probe.root, model, asking);
+  stored(cache, withToolCheckFinding(described, checks.findingFor(probe.root, model)));
+  return stored(cache, withToolCallProbe(described, await answer));
+}
+
+function stored(cache: CapabilityCache, record: CapabilityRecord): CapabilityRecord {
+  cache.store(record);
+  return cache.record(record.endpoint, record.model) ?? record;
 }
 
 function wantsToolCallProbe(record: CapabilityRecord, options: CapabilityProbeOptions): boolean {

@@ -1,5 +1,6 @@
-import { EndpointUnreachableError, joinUrl } from "../adapters/http.ts";
+import { joinUrl } from "../adapters/http.ts";
 import { arrayAt, isRecord, stringAt } from "../adapters/json.ts";
+import { listedModels } from "../adapters/listed.ts";
 import { serverAdapters } from "../adapters/registry.ts";
 import type { ServerAdapter, ServerProbe } from "../adapters/types.ts";
 import { fingerprintId } from "../adapters/version.ts";
@@ -27,13 +28,7 @@ export async function identifyServer(
 }
 
 export async function listedOnly(probe: ServerProbe): Promise<string[]> {
-  try {
-    const reply = await probe.http.get(joinUrl(probe.root, "/v1/models"));
-    return arrayAt(reply.body, "data").flatMap((entry) => stringAt(entry, "id") ?? []);
-  } catch (cause) {
-    if (cause instanceof EndpointUnreachableError) return [];
-    throw cause;
-  }
+  return (await listedModels(probe)).map(({ id }) => id);
 }
 
 interface Recognizer {

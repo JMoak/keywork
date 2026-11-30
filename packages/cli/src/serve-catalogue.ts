@@ -1,9 +1,9 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type {
-  InputModality,
-  ModelCapabilityDeclaration,
-  ProviderRegistration,
+import {
+  listedFactsOf,
+  type ModelCapabilityDeclaration,
+  type ProviderRegistration,
 } from "@keywork/engine";
 import { mostSpecificMatch, toError } from "@keywork/shared";
 import { nodePaths } from "./node/paths.ts";
@@ -126,20 +126,16 @@ interface CachedCatalogue {
 
 type Fields = Readonly<Record<string, unknown>>;
 
-const knownModalities: ReadonlySet<string> = new Set<InputModality>(["text", "image"]);
-
 function entryOf(model: Fields | undefined): CatalogueEntry | undefined {
   const id = model?.id;
   if (typeof id !== "string" || id === "" || !globbable(id)) return undefined;
-  const input = stringsOf(recordOf(model?.architecture)?.input_modalities)?.filter(isInputModality);
-  const parameters = stringsOf(model?.supported_parameters);
-  const contextLength = model?.context_length;
+  const facts = listedFactsOf(model);
   return {
     id,
     declaration: {
-      ...(input !== undefined && input.length > 0 && { input }),
-      ...(parameters !== undefined && { toolCalls: parameters.includes("tools") }),
-      ...(isPositiveInteger(contextLength) && { contextWindow: contextLength }),
+      ...(facts.input !== undefined && { input: [...facts.input] }),
+      ...(facts.toolCalls !== undefined && { toolCalls: facts.toolCalls }),
+      ...(facts.contextLength !== undefined && { contextWindow: facts.contextLength }),
     },
   };
 }
@@ -148,18 +144,6 @@ function recordOf(value: unknown): Fields | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Fields)
     : undefined;
-}
-
-function stringsOf(value: unknown): string[] | undefined {
-  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : undefined;
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value > 0;
-}
-
-function isInputModality(modality: string): modality is InputModality {
-  return knownModalities.has(modality);
 }
 
 function globbable(id: string): boolean {

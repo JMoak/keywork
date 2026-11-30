@@ -42,6 +42,7 @@ import {
   stewardedInventory,
   type Tailnet,
   type TailnetNode,
+  turnMeasurementOf,
   type Usage,
   UsageLedger,
   type UsageLedgerEntry,
@@ -325,16 +326,18 @@ async function usageLedgerAt(
   for (const entry of await savedEntries(fileOf(dayOf(now())))) ledger.record(entry);
   replaying = false;
   return {
-    record: (turn) =>
+    record: (turn) => {
+      const measured = turnMeasurementOf(turn.usage);
       void ledger.record({
         node,
         provider: turn.provider,
         model: turn.model ?? turn.provider,
-        servedModel: null,
+        servedModel: measured?.servedModel ?? null,
         creature: turn.creature,
         session: turn.session,
-        usage: normalizedUsageOf(turn.usage, turn.model),
-      }),
+        usage: measured === undefined ? normalizedUsageOf(turn.usage, turn.model) : measured.usage,
+      });
+    },
     workedOn: async (creature, date) => {
       await written;
       const workspaces = dirname(dirname(dir));

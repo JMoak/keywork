@@ -1,5 +1,6 @@
 import type { FieldMemory } from "../adapters/types.ts";
 import { withMeasuredDecode, withRejectedField } from "./record.ts";
+import { ToolCallChecks } from "./tool-checks.ts";
 import type {
   CapabilityRecord,
   Probed,
@@ -25,13 +26,16 @@ export interface CapabilityLearning {
 }
 
 export class CapabilityCache {
+  readonly toolChecks: ToolCallChecks;
   private readonly servers = new Map<string, ServerFingerprint>();
   private readonly records = new Map<string, CapabilityRecord>();
   private readonly rejections = new Map<string, RejectedField[]>();
   private readonly learned = new Map<string, LearnedFacts>();
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly now: () => Date = () => new Date()) {}
+  constructor(private readonly now: () => Date = () => new Date()) {
+    this.toolChecks = new ToolCallChecks(() => this.now().getTime());
+  }
 
   static restore(snapshot: CapabilityCacheSnapshot, now?: () => Date): CapabilityCache {
     const cache = new CapabilityCache(now);
