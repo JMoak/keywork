@@ -32,9 +32,26 @@ export const arrangementSides = ["left", "right", "top", "bottom"] as const;
 
 export type ArrangementSide = (typeof arrangementSides)[number];
 
+export const arrangementGestures = [
+  "nudge",
+  "nod",
+  "shake",
+  "hop",
+  "lean",
+  "settle",
+  "breathe",
+] as const;
+
+export type GestureName = (typeof arrangementGestures)[number];
+
 export interface SeatedPane {
   readonly id: string;
   readonly seat: Seat;
+}
+
+export interface PaneGesture {
+  readonly id: string;
+  readonly name: GestureName;
 }
 
 export interface Arrangement {
@@ -51,6 +68,7 @@ export interface Arrangement {
   readonly over?: ArrangementReach;
   readonly rest?: ArrangementRest;
   readonly mood?: Mood;
+  readonly gestures?: readonly PaneGesture[];
 }
 
 export interface ShowArranged {
@@ -70,6 +88,7 @@ export interface ArrangementAsk {
   mood?: Mood | undefined;
   back?: boolean | undefined;
   rest?: ArrangementRest | undefined;
+  gestures?: readonly PaneGesture[] | undefined;
 }
 
 export interface OwnPane {
@@ -90,11 +109,8 @@ export function earlierBodyOf(
   history: readonly (readonly SeatedPane[])[],
   own: readonly OwnPane[],
 ): ArrangementBody | ShowRefusal {
-  const { panes, shape, relation, seats, lead, side, over, rest, mood } = ask;
-  const alsoAsked = [panes, shape, relation, seats, lead, side, over, rest].some(
-    (asked) => asked !== undefined,
-  );
-  if (alsoAsked)
+  const { mood, gestures } = ask;
+  if (laysOut({ ...ask, back: undefined }))
     return refused(
       "invalid",
       "back goes alone or with a mood: it puts your windows back in the seats they had before your last arrangement, so leave out panes, shape, relation, seats, lead, side, over and rest",
@@ -111,13 +127,21 @@ export function earlierBodyOf(
       "missing",
       "there is nothing to go back to: none of the windows that stood outside before your last arrangement is still out",
     );
-  return arrangementBodyOf({ seats: still, mood }, own);
+  return arrangementBodyOf({ seats: still, mood, gestures }, own);
 }
 
 export function arrangementBodyOf(
   ask: ArrangementAsk,
   own: readonly OwnPane[],
 ): ArrangementBody | ShowRefusal {
+  const gestures = gesturesIn(ask, own);
+  if ("refused" in gestures) return gestures;
+  const { mood } = ask;
+  const moving = {
+    ...(mood !== undefined && { mood }),
+    ...(gestures.length > 0 && { gestures }),
+  };
+  if (gestures.length > 0 && !laysOut(ask)) return { panes: [], ...moving };
   const named = namedIn(ask, own);
   if ("refused" in named) return named;
   const { panes, seats, lead } = named;
@@ -127,7 +151,7 @@ export function arrangementBodyOf(
     membershipRefusal(panes, seats, lead) ??
     roomRefusal(panes, own);
   if (refusal !== undefined) return refusal;
-  const { shape, relation, side, over, mood, rest } = ask;
+  const { shape, relation, side, over, rest } = ask;
   return {
     panes,
     ...(rest === "beside" && { rest }),
@@ -137,8 +161,29 @@ export function arrangementBodyOf(
     ...(lead !== undefined && { lead }),
     ...(side !== undefined && { side }),
     ...(over !== undefined && { over }),
-    ...(mood !== undefined && { mood }),
+    ...moving,
   };
+}
+
+export function onlyGestures({ panes }: Pick<Arrangement, "panes">): boolean {
+  return panes.length === 0;
+}
+
+function laysOut(ask: ArrangementAsk): boolean {
+  const { panes, shape, relation, seats, lead, side, over, rest, back } = ask;
+  return [panes, shape, relation, seats, lead, side, over, rest, back].some(
+    (asked) => asked !== undefined,
+  );
+}
+
+function gesturesIn(ask: ArrangementAsk, own: readonly OwnPane[]): PaneGesture[] | ShowRefusal {
+  const gestures: PaneGesture[] = [];
+  for (const { id, name } of ask.gestures ?? []) {
+    const pane = paneCalled(id, own);
+    if (pane === undefined) return refused("missing", notYoursWords(id, own));
+    gestures.push({ id: pane, name });
+  }
+  return gestures;
 }
 
 interface Named {

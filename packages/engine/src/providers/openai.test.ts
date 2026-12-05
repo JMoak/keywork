@@ -163,6 +163,59 @@ describe("OpenAiCompatibleProvider", () => {
     });
   });
 
+  it("marks the system prompt and the newest two messages for caching on an Anthropic model through OpenRouter, and nothing else", async () => {
+    const bodies: string[] = [];
+    const fetchFn: FetchLike = async (_url, init) => {
+      bodies.push(init?.body as string);
+      return stoppedStream();
+    };
+    const throughOpenRouter = (model: string) =>
+      new OpenAiCompatibleProvider({
+        name: "openrouter",
+        baseUrl: "https://openrouter.ai/api/v1",
+        apiKey: "key",
+        model,
+        fetchFn,
+      });
+    const steps: ProviderRequest = {
+      systemPrompt: "be brief",
+      messages: [
+        textMessage("user", "list files"),
+        {
+          role: "assistant",
+          parts: [{ type: "tool-call", callId: "c1", name: "bash", arguments: { command: "ls" } }],
+        },
+        {
+          role: "tool",
+          parts: [{ type: "tool-result", callId: "c1", output: "a.txt", isError: false }],
+        },
+        textMessage("assistant", "One file."),
+        textMessage("user", "read it"),
+      ],
+      tools: [],
+    };
+    const marked = (text: string) => [{ type: "text", text, cache_control: { type: "ephemeral" } }];
+
+    await collect(throughOpenRouter("anthropic/claude-sonnet-5.5").stream(steps));
+    await collect(throughOpenRouter("openai/gpt-5-mini").stream(steps));
+
+    const [anthropic, other] = bodies.map((body) => JSON.parse(body).messages);
+    expect(anthropic).toEqual([
+      { role: "system", content: marked("be brief") },
+      { role: "user", content: "list files" },
+      {
+        role: "assistant",
+        tool_calls: [
+          { id: "c1", type: "function", function: { name: "bash", arguments: '{"command":"ls"}' } },
+        ],
+      },
+      { role: "tool", tool_call_id: "c1", content: "a.txt" },
+      { role: "assistant", content: marked("One file.") },
+      { role: "user", content: marked("read it") },
+    ]);
+    expect(JSON.stringify(other)).not.toContain("cache_control");
+  });
+
   it("sends a bearer header for an api key and no authorization at all without one", async () => {
     const headers: Record<string, string>[] = [];
     const fetchFn: FetchLike = async (_url, init) => {

@@ -14,7 +14,7 @@
   "tools": [
     {
       "name": "arrange",
-      "description": "Here \"you\" is pip, the creature you work through. Lay out your windows outside, at any sizes in any combination. Give a shape (grid, columns, rows, lead-and-cards, lead-and-stack, split, board), how the things relate (sequence, alternatives, tasks, notes), or a spot for each, {seats: {\"<id or title>\": \"left-two-thirds\"}}; with none of them the app chooses. lead names the one that gets the large spot and side where it stands. panes picks which things: all your windows outside when left out, and \"all\" also brings out what sits beside your conversation. {back: true} undoes your last arrangement. mark changes the word on a window, {mark: {\"<id>\": \"done\"}} or {mark: {\"<id>\": {text: \"done\", tone: \"good\"}}}, and signal raises or lowers its outline; either can go alone. {keep: \"<name>\"} keeps what you have out, and where each thing stands, as a scene by that name (up to twelve); {scene: \"<name>\"} sets a kept scene out again, and {forget: \"<name>\"} lets one go. {temperament: \"<word>\"} takes on another of your temperaments until you settle back. It moves only the app's own windows, never takes focus, and leaves alone what the keeper placed. The answer says where everything now stands.",
+      "description": "Here \"you\" is pip, the creature you work through. Lay out your windows outside, at any sizes in any combination. Give a shape (grid, columns, rows, lead-and-cards, lead-and-stack, split, board), how the things relate (sequence, alternatives, tasks, notes), or a spot for each, {seats: {\"<id or title>\": \"left-two-thirds\"}}; with none of them the app chooses. lead names the one that gets the large spot and side where it stands. panes picks which things: all your windows outside when left out, and \"all\" also brings out what sits beside your conversation. {back: true} undoes your last arrangement. mark changes the word on a window, {mark: {\"<id>\": \"done\"}} or {mark: {\"<id>\": {text: \"done\", tone: \"good\"}}}, and signal raises or lowers its outline; either can go alone. gesture asks for one small move on a window, {gesture: {\"<id or title>\": \"nod\"}}, alone or with an arrangement; the app already makes these moves when you mark a window (a good mark nods, a bad one shakes), raise needs-you (it breathes) or show something again (it nudges), so name one only for a moment none of those covers. {keep: \"<name>\"} keeps what you have out, and where each thing stands, as a scene by that name (up to twelve); {scene: \"<name>\"} sets a kept scene out again, and {forget: \"<name>\"} lets one go. {temperament: \"<word>\"} takes on another of your temperaments until you settle back. It moves only the app's own windows, never takes focus, and leaves alone what the keeper placed. The answer says where everything now stands.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -191,6 +191,21 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200
+          },
+          "gesture": {
+            "description": "One small move on a window, by its id or title: {\"<id>\": \"nod\"}. The moves are nudge (look here), nod (yes, that is right), shake (no, that is wrong), hop (a lively hello), lean (toward what it grew from), settle (done, at rest) or breathe (a soft call for the keeper's eye). It moves nothing else, and goes alone or with any arrangement.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "enum": ["nudge", "nod", "shake", "hop", "lean", "settle", "breathe"]
+            }
           },
           "rest": {
             "description": "What becomes of your other windows outside, the ones this arrangement does not name: stay (the default with seats) leaves them where they stand; beside steps them back beside the conversation, still out, so the panes you name stand alone.",

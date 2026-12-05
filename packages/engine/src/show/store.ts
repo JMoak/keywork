@@ -16,6 +16,7 @@ import {
   arrangementsRemembered,
   earlierBodyOf,
   type OwnPane,
+  onlyGestures,
   outsideAtOnce,
   placementWaitMs,
   type SeatedPane,
@@ -32,6 +33,7 @@ import type {
   MarkColour,
   MarkTone,
   Mood,
+  PlaceChosen,
   Rung,
   Setting,
   SettingAgent,
@@ -86,6 +88,8 @@ export interface ShowProposal {
   markTone?: MarkTone | undefined;
   signal?: SignalSaid | undefined;
   place?: SteadPlace | undefined;
+  belongs?: SteadPlace | undefined;
+  home?: SteadPlace | undefined;
   lastsMs?: number | undefined;
   keeps?: Keeps | undefined;
 }
@@ -178,7 +182,7 @@ export class SettingStore {
     const { agent } = proposal;
     const shownBy =
       agent === undefined ? proposal : { ...proposal, agent: this.agents.coloured(agent) };
-    const arising = { placing, place: this.placeOf(proposal, replaced) };
+    const arising = { placing, ...this.placeOf(proposal, replaced) };
     const setting = settingOf(randomUUID(), shownBy, arising, replaced, isoOf(now), signal);
     this.setDown(setting);
     this.emit(setting.sessionId, "show.proposed", { setting });
@@ -207,10 +211,12 @@ export class SettingStore {
     const { creature, sessionId } = caller;
     const arrangement = { id: randomUUID(), creature, sessionId, at: isoOf(now), ...body };
     this.arrangedAt.set(sessionId, [...recent, now]);
-    const grown = standing.length === 0 ? history : [...history, standing];
-    const remembered = ask.back === true ? history.slice(0, -1) : grown;
-    this.arrangedBefore.set(sessionId, remembered.slice(-arrangementsRemembered));
-    this.askOutside(arrangement);
+    if (!onlyGestures(arrangement)) {
+      const grown = standing.length === 0 ? history : [...history, standing];
+      const remembered = ask.back === true ? history.slice(0, -1) : grown;
+      this.arrangedBefore.set(sessionId, remembered.slice(-arrangementsRemembered));
+      this.askOutside(arrangement);
+    }
     this.emit(sessionId, "show.arranged", { arrangement });
     this.keep();
     return arrangement;
@@ -543,13 +549,14 @@ export class SettingStore {
       .map((setting) => ({ setting, outside: this.stood(setting).where === "outside" }));
   }
 
-  private placeOf(proposal: ShowProposal, replaced: Setting | undefined): SteadPlace {
-    const { place, from, origin, creature } = proposal;
+  private placeOf(proposal: ShowProposal, replaced: Setting | undefined): Placed {
+    const { place, belongs, from, origin, creature, home } = proposal;
     const parent = from === null ? undefined : this.out.get(from);
-    if (parent !== undefined) return parent.place;
-    if (place !== undefined) return place;
-    if (origin === "creature" && replaced !== undefined) return replaced.place;
-    return homePlaceOf(creature);
+    if (parent !== undefined) return placedAs(parent);
+    if (place !== undefined) return { place, placeChosen: "named" };
+    if (origin === "creature" && replaced !== undefined) return placedAs(replaced);
+    if (belongs !== undefined) return { place: belongs, placeChosen: "belongs" };
+    return { place: home ?? homePlaceOf(creature) };
   }
 
   private placingOf(proposal: ShowProposal, replaced: Setting | undefined): Placing {
@@ -748,15 +755,23 @@ function signalAfter(
   return keptByAReplacement(signal, replaced?.signal, origin);
 }
 
-interface Arising {
-  placing: Placing;
+interface Placed {
   place: SteadPlace;
+  placeChosen?: PlaceChosen | undefined;
+}
+
+interface Arising extends Placed {
+  placing: Placing;
+}
+
+function placedAs({ place, placeChosen }: Placed): Placed {
+  return { place, ...(placeChosen !== undefined && { placeChosen }) };
 }
 
 function settingOf(
   id: string,
   proposal: ShowProposal,
-  { placing, place }: Arising,
+  { placing, place, placeChosen }: Arising,
   replaced: Setting | undefined,
   at: string,
   signal: SettingSignal | undefined,
@@ -779,6 +794,7 @@ function settingOf(
     state: "live",
     ...lineage,
     place,
+    ...(placeChosen !== undefined && { placeChosen }),
     ...(size !== undefined && { size }),
     ...placing,
     ...(weight !== undefined && { weight }),

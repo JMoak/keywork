@@ -1,10 +1,11 @@
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Agent } from "../agent.ts";
 import { MockProvider, textTurn, toolCallTurn } from "../mock-provider.ts";
 import { PermissionLedger } from "../permission-ledger.ts";
 import { FakeClock } from "../routines/testing.ts";
 import type { ShowThread } from "../show/lineage.ts";
-import type { PlaceBook } from "../show/places.ts";
+import { type PlaceBook, placeItBelongs } from "../show/places.ts";
 import type { Setting } from "../show/setting.ts";
 import { SettingStore, type SettingStoreOptions } from "../show/store.ts";
 import { answeringConsole } from "../show/testing.ts";
@@ -605,6 +606,55 @@ describe("where a pane rises from", () => {
       `Not set out: from names a place, something of yours that is out or a thread of yours, and nowhere in the stead is called "the barn"; say your workshop, the porch, the storehouse, the mill, a project or folder you have worked in by name or path (anchor) or another creature's workshop (pip's workshop).`,
     );
     expect(settings.open()).toHaveLength(out);
+  });
+
+  it("says why a pane rises where it does: named, belonging, or only the default, and carries it to what grows from it", async () => {
+    const { settings } = seated();
+    const root = resolve("stead-places");
+    const orchard = join(root, "orchard");
+    const tool = showTool({
+      creature: "wren",
+      sessionId: "s1",
+      places: book,
+      belongs: (what) =>
+        placeItBelongs(what, {
+          creature: "wren",
+          chore: false,
+          workspace: join(root, "home"),
+          places: { ...book, projects: async () => [{ name: "orchard", directory: orchard }] },
+        }),
+      settings: () => settings,
+    });
+    const chosen = async (what: Record<string, unknown>, from?: string) => {
+      await tool.execute({ what, ...(from !== undefined && { from }) });
+      const { place, placeChosen } = settings.open().at(-1) ?? {};
+      return { place, placeChosen };
+    };
+    const workshop = { kind: "workshop", creature: "wren" };
+    const harvest = { kind: "file", ref: join(orchard, "harvest.md") };
+
+    expect(await chosen(plan)).toEqual({ place: workshop, placeChosen: undefined });
+    expect(await chosen({ kind: "note", ref: "named" }, "your workshop")).toEqual({
+      place: workshop,
+      placeChosen: "named",
+    });
+    expect(await chosen(harvest)).toEqual({
+      place: { kind: "project", creature: "wren", directory: orchard },
+      placeChosen: "belongs",
+    });
+    expect(await chosen(harvest, "the porch")).toEqual({
+      place: { kind: "porch" },
+      placeChosen: "named",
+    });
+    const named = settings.open().at(-1)?.id ?? "";
+    expect(await chosen({ kind: "note", ref: "grown" }, named)).toEqual({
+      place: { kind: "porch" },
+      placeChosen: "named",
+    });
+    expect(await chosen({ kind: "chore", ref: "nightly" })).toEqual({
+      place: { kind: "porch" },
+      placeChosen: "belongs",
+    });
   });
 });
 

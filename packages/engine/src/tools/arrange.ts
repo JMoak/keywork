@@ -5,7 +5,9 @@ import {
   type Arrangement,
   type ArrangementAsk,
   type OwnPane,
+  onlyGestures,
   outsideAtOnce,
+  type PaneGesture,
   paneCalled,
   type SeatedPane,
   sharedNameWords,
@@ -15,10 +17,12 @@ import { quotedNameOf, saidOnOneLine } from "../show/naming.ts";
 import type { PlacementsReport } from "../show/placements.ts";
 import { Reading } from "../show/reading.ts";
 import { seatWrittenInput } from "../show/seat.ts";
-import type { Mood, Setting, SettingSignal } from "../show/setting.ts";
+import type { Mood, Setting, SettingSignal, SettingWhat } from "../show/setting.ts";
 import { overlapWords, standingWords } from "../show/standing.ts";
 import type { Marking, Signalled, Signalling } from "../show/store.ts";
 import {
+  gesturesDescribed,
+  gestureWords,
   mannerOf,
   moodWords,
   noSignal,
@@ -45,7 +49,7 @@ export function arrangeTool(target: ShowTarget, told?: (fact: ToolFact) => void)
   return defineTool({
     name: arrangeToolName,
     description:
-      'Lay out your windows outside, at any sizes in any combination. Give a shape (grid, columns, rows, lead-and-cards, lead-and-stack, split, board), how the things relate (sequence, alternatives, tasks, notes), or a spot for each, {seats: {"<id or title>": "left-two-thirds"}}; with none of them the app chooses. lead names the one that gets the large spot and side where it stands. panes picks which things: all your windows outside when left out, and "all" also brings out what sits beside your conversation. {back: true} undoes your last arrangement. mark changes the word on a window, {mark: {"<id>": "done"}} or {mark: {"<id>": {text: "done", tone: "good"}}}, and signal raises or lowers its outline; either can go alone. {keep: "<name>"} keeps what you have out, and where each thing stands, as a scene by that name (up to twelve); {scene: "<name>"} sets a kept scene out again, and {forget: "<name>"} lets one go. {temperament: "<word>"} takes on another of your temperaments until you settle back. It moves only the app\'s own windows, never takes focus, and leaves alone what the keeper placed. The answer says where everything now stands.',
+      'Lay out your windows outside, at any sizes in any combination. Give a shape (grid, columns, rows, lead-and-cards, lead-and-stack, split, board), how the things relate (sequence, alternatives, tasks, notes), or a spot for each, {seats: {"<id or title>": "left-two-thirds"}}; with none of them the app chooses. lead names the one that gets the large spot and side where it stands. panes picks which things: all your windows outside when left out, and "all" also brings out what sits beside your conversation. {back: true} undoes your last arrangement. mark changes the word on a window, {mark: {"<id>": "done"}} or {mark: {"<id>": {text: "done", tone: "good"}}}, and signal raises or lowers its outline; either can go alone. gesture asks for one small move on a window, {gesture: {"<id or title>": "nod"}}, alone or with an arrangement; the app already makes these moves when you mark a window (a good mark nods, a bad one shakes), raise needs-you (it breathes) or show something again (it nudges), so name one only for a moment none of those covers. {keep: "<name>"} keeps what you have out, and where each thing stands, as a scene by that name (up to twelve); {scene: "<name>"} sets a kept scene out again, and {forget: "<name>"} lets one go. {temperament: "<word>"} takes on another of your temperaments until you settle back. It moves only the app\'s own windows, never takes focus, and leaves alone what the keeper placed. The answer says where everything now stands.',
     schema: arrangeArgs,
     alwaysAsks: (args) => machinePaneOfScene(target, recordOf(args).scene) !== undefined,
     run: async (args) => {
@@ -68,6 +72,9 @@ export function arrangeTool(target: ShowTarget, told?: (fact: ToolFact) => void)
       const signals = signalsOf(args.signal, settings, target, reading);
       if (reading.problem !== undefined) return `Not arranged: ${reading.problem}.`;
       if (typeof signals === "string") return `Not arranged: ${signals}.`;
+      const gestures = gesturesOf(args.gesture, settings, target, reading);
+      if (reading.problem !== undefined) return `Not arranged: ${reading.problem}.`;
+      if (typeof gestures === "string") return `Not arranged: ${gestures}.`;
       if (args.why !== undefined && !signals.some(({ signal }) => signal !== undefined))
         return whyWithoutASignal;
       if ((marks.length > 0 || signals.length > 0) && onlyMarks(args))
@@ -75,19 +82,22 @@ export function arrangeTool(target: ShowTarget, told?: (fact: ToolFact) => void)
       const away = target.away?.();
       if (away !== undefined)
         return heldWhileAway(settings, target, away, { marks, signals, why: args.why });
-      const arrangement = settings.arrange(target, ask);
+      const arrangement = settings.arrange(target, { ...ask, gestures });
       if ("refused" in arrangement) return `Not arranged: ${arrangement.error}.`;
       const marked = marks.length === 0 ? [] : settings.mark(target, marks, false);
       const marking = "refused" in marked || marked.length === 0 ? [] : [markedWords(marked)];
       const signalling = signalledAlongside(settings, target, signals, args.why);
+      const alone = onlyGestures(arrangement);
+      const moving = gestures.length === 0 ? [] : [gesturedWords(gestures, alone)];
+      if (alone) return [...marking, ...signalling, ...moving].join(" ");
       const report = await settings.reportNaming(
         (heard) => heard.arrangement?.id === arrangement.id,
       );
       if (report === undefined)
-        return [askedWords(arrangement), ...marking, ...signalling].join(" ");
+        return [askedWords(arrangement), ...marking, ...signalling, ...moving].join(" ");
       const how = { back: ask.back === true, moodSaid: args.mood };
       const arranged = arrangedWords(arrangement, report, nowStanding(settings, target), how);
-      return [arranged, ...marking, ...signalling].join(" ");
+      return [arranged, ...marking, ...signalling, ...moving].join(" ");
     },
   });
 }
@@ -152,6 +162,12 @@ const arrangeArgs = z
       .optional()
       .describe(
         "With signal, the one sentence the keeper reads on the pane you raise: what you need from them, or what is wrong. Critical needs it.",
+      ),
+    gesture: z
+      .record(paneInput, wordInput(gestureWords))
+      .optional()
+      .describe(
+        `One small move on a window, by its id or title: {"<id>": "nod"}. The moves are ${gesturesDescribed}. It moves nothing else, and goes alone or with any arrangement.`,
       ),
     rest: wordInput(restWords)
       .optional()
@@ -454,6 +470,43 @@ function markedWords(marked: readonly Setting[]): string {
       : `the keeper reads ${JSON.stringify(mark)}${markTone === undefined ? "" : `, in ${markTone},`} on ${quotedNameOf(what)}`,
   );
   return `Marked: ${each.join("; ")}.`;
+}
+
+interface Gestured extends PaneGesture {
+  what: SettingWhat;
+}
+
+function gesturesOf(
+  asked: ArrangeArgs["gesture"],
+  settings: ShowSettings,
+  target: ShowTarget,
+  reading: Reading,
+): Gestured[] | string {
+  if (asked === undefined) return [];
+  const mine = ownPanes(settings, target);
+  const gestured: Gestured[] = [];
+  for (const [said, word] of Object.entries(asked)) {
+    const id = paneCalled(said, mine);
+    const setting = mine.find((pane) => pane.setting.id === id)?.setting;
+    if (setting === undefined)
+      return (
+        sharedNameWords(said, mine) ??
+        `gesture names ${quoted(said)}, and nothing you set out is out as that; shown lists what is out`
+      );
+    const name = reading.word("gesture", gestureWords, word);
+    if (name !== undefined) gestured.push({ id: setting.id, name, what: setting.what });
+  }
+  return gestured;
+}
+
+function gesturedWords(gestured: readonly Gestured[], alone: boolean): string {
+  const each = gestured.map(({ what, name }) => `${quotedNameOf(what)} to ${name}`);
+  const [only] = each;
+  const asked =
+    each.length === 1 && only !== undefined
+      ? `Asked for a small move: ${only}. The app plays it unless the keeper is working in that window, so it may go unseen.`
+      : `Asked for small moves: ${each.join("; ")}. The app plays each unless the keeper is working in that window, so one may go unseen.`;
+  return alone ? `${asked} Nothing else moved.` : asked;
 }
 
 function seatsOf(asked: ArrangeArgs["seats"], reading: Reading): SeatedPane[] | undefined {

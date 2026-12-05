@@ -9,6 +9,7 @@ import {
 } from "../provider.ts";
 import { toChatRequest } from "./chat-wire.ts";
 import { ProviderEmptyStreamError, ProviderStreamError } from "./errors.ts";
+import { cachesAsAnthropic, withCacheBreakpoints } from "./openrouter-cache.ts";
 import { boundedOpenRouterBody, openRouterRequestSupport } from "./openrouter-limits.ts";
 import { sseJsonEvents } from "./sse.ts";
 import { type AuthHeaders, bearerHeaders, type FetchLike, postForStream } from "./transport.ts";
@@ -34,11 +35,13 @@ export class OpenAiCompatibleProvider implements Provider {
   private readonly extraHeaders: Readonly<Record<string, string>>;
   private readonly extraBody: Readonly<Record<string, unknown>>;
   private readonly fetchFn: FetchLike;
+  private readonly marksCacheBreakpoints: boolean;
 
   constructor(options: OpenAiCompatibleOptions) {
     this.name = options.name;
     this.modelId = options.model;
     this.requestSupport = openRouterRequestSupport(options.baseUrl);
+    this.marksCacheBreakpoints = cachesAsAnthropic(options.baseUrl, options.model);
     this.baseUrl = options.baseUrl;
     this.authHeaders = options.authHeaders ?? bearerHeaders(options.apiKey);
     this.extraHeaders = options.extraHeaders ?? {};
@@ -48,11 +51,12 @@ export class OpenAiCompatibleProvider implements Provider {
 
   async *stream(request: ProviderRequest): AsyncIterable<TurnDelta> {
     assertRequestControls(this, request);
+    const chat = toChatRequest(request, this.modelId);
     const wire = boundedOpenRouterBody(
       this.name,
       this.modelId,
       request,
-      toChatRequest(request, this.modelId),
+      this.marksCacheBreakpoints ? withCacheBreakpoints(chat) : chat,
       this.extraBody,
     );
     const receipt: ProviderResponseReceipt | undefined =

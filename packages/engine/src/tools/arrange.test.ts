@@ -12,7 +12,7 @@ const t0 = Date.parse("2026-11-08T09:00:00Z");
 
 const stage = { room: "beside", cardsAcross: 4, cardsDown: 3, consoleMaximised: false } as const;
 
-function staged() {
+function staged(seat: Partial<ShowTarget> = {}) {
   const clock = new FakeClock(t0);
   const arranged: Arrangement[] = [];
   const settings = new SettingStore({
@@ -21,7 +21,12 @@ function staged() {
       if (type === "show.arranged" && "arrangement" in payload) arranged.push(payload.arrangement);
     },
   });
-  const target: ShowTarget = { creature: "wren", sessionId: "s1", settings: () => settings };
+  const target: ShowTarget = {
+    creature: "wren",
+    sessionId: "s1",
+    settings: () => settings,
+    ...seat,
+  };
   const setOut = (overrides: Partial<ShowProposal>): Setting => {
     const outcome = settings.propose({
       creature: "wren",
@@ -180,6 +185,80 @@ describe("the arrange tool", () => {
       'Not arranged: signal is needs-you, critical or none, not "loud".',
     );
     expect(arranged).toEqual([]);
+  });
+
+  it("asks for a small move on a window named by its title or its id, re-seating nothing", async () => {
+    const { tool, settings, arranged, setOut, unanswered } = staged();
+    const plan = setOut({ where: "outside" });
+    const notes = setOut({ what: { kind: "note", ref: "Three things." } });
+    const standing = () => settings.open().map(({ id, where, seat }) => ({ id, where, seat }));
+    const before = standing();
+
+    expect(await tool.execute({ gesture: { "The plan": "nod" } })).toBe(
+      'Asked for a small move: "The plan" to nod. The app plays it unless the keeper is working in that window, so it may go unseen. Nothing else moved.',
+    );
+    expect(
+      await tool.execute({ gesture: { [notes.id]: "settling", "the plan": "a bounce" } }),
+    ).toBe(
+      'Asked for small moves: "Three things." to settle; "The plan" to hop. The app plays each unless the keeper is working in that window, so one may go unseen. Nothing else moved.',
+    );
+    const movesOnly = (gestures: unknown) => ({
+      id: expect.any(String),
+      creature: "wren",
+      sessionId: "s1",
+      at: expect.any(String),
+      panes: [],
+      gestures,
+    });
+    expect(arranged).toEqual([
+      movesOnly([{ id: plan.id, name: "nod" }]),
+      movesOnly([
+        { id: notes.id, name: "settle" },
+        { id: plan.id, name: "hop" },
+      ]),
+    ]);
+    expect(standing()).toEqual(before);
+
+    const laidOut = tool.execute({ relation: "notes", gesture: { [plan.id]: "lean" } });
+    await unanswered();
+    expect(await laidOut).toMatch(
+      /^Asked: the arrangement of 1 pane went to the console, .* Asked for a small move: "The plan" to lean[.] The app plays it unless the keeper is working in that window, so it may go unseen[.]$/,
+    );
+    expect(arranged.at(-1)).toMatchObject({
+      panes: [plan.id],
+      relation: "notes",
+      gestures: [{ id: plan.id, name: "lean" }],
+    });
+  });
+
+  it("refuses a move it does not know, or a window that is not out, naming the moves", async () => {
+    const { tool, arranged, setOut } = staged();
+    setOut({ where: "outside" });
+    const moves = "nudge, nod, shake, hop, lean, settle or breathe";
+
+    expect(await tool.execute({ gesture: { "The plan": "spin" } })).toBe(
+      `Not arranged: gesture is ${moves}, not "spin".`,
+    );
+    expect(await tool.execute({ gesture: { "The plan": "recoil" } })).toBe(
+      `Not arranged: gesture is ${moves}, not "recoil".`,
+    );
+    expect(await tool.execute({ gesture: { "No such pane": "nod" } })).toBe(
+      'Not arranged: gesture names "No such pane", and nothing you set out is out as that; shown lists what is out.',
+    );
+    expect(arranged).toEqual([]);
+  });
+
+  it("fills the mood of small moves alone with the creature's manner when the call names none", async () => {
+    const { tool, arranged, setOut } = staged({ temperament: async () => "eager" });
+    const plan = setOut({ where: "outside" });
+
+    await tool.execute({ gesture: { "The plan": "hop" } });
+    await tool.execute({ gesture: { "The plan": "nod" }, mood: "calm" });
+
+    expect(arranged.map(({ panes, mood, gestures }) => ({ panes, mood, gestures }))).toEqual([
+      { panes: [], mood: "eager", gestures: [{ id: plan.id, name: "hop" }] },
+      { panes: [], mood: "calm", gestures: [{ id: plan.id, name: "nod" }] },
+    ]);
   });
 
   it("raises critical with why, which becomes the pane's why, and lowers it again", async () => {

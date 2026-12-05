@@ -87,6 +87,7 @@ export interface ShowTarget {
   away?: (() => KeeperAway | undefined) | undefined;
   agent?: SettingAgent | undefined;
   home?: SteadPlace | undefined;
+  belongs?: ((what: SettingWhat) => Promise<SteadPlace | undefined>) | undefined;
   places?: PlaceBook | undefined;
   scenes?: SceneShelf | undefined;
   temperament?: (() => Promise<Mood | undefined>) | undefined;
@@ -157,8 +158,9 @@ async function setOutAsked(
   if (asked.length === 0) return nothingShown(`Not set out: ${noFileWords(missing)}`);
   const [alone] = asked;
   if (proposals.length === 1 && alone !== undefined && shape === undefined) {
-    const proposal =
-      alone.from === null ? alone : await arisingOf(settings, target, alone, alone.from);
+    const proposal = placesItself(target, alone)
+      ? alone
+      : await placedAsked(settings, target, alone);
     if (typeof proposal === "string") return nothingShown(proposal);
     const outcome = settings.propose(proposal);
     if ("refused" in outcome) return nothingShown(`Not set out: ${outcome.error}.`);
@@ -442,13 +444,27 @@ async function setOutInTurn(
 ): Promise<TurnOut> {
   const done: SetOut[] = [];
   for (const ask of asked) {
-    const proposal = ask.from === null ? ask : await arisingOf(settings, target, ask, ask.from);
+    const proposal = placesItself(target, ask) ? ask : await placedAsked(settings, target, ask);
     if (typeof proposal === "string") return { done, stopped: proposal };
     const outcome = settings.propose(proposal);
     if ("refused" in outcome) return { done, stopped: `Not set out: ${outcome.error}.` };
     done.push(outcome);
   }
   return { done, stopped: undefined };
+}
+
+function placesItself(target: ShowTarget, ask: ShowProposal): boolean {
+  return ask.from === null && target.belongs === undefined;
+}
+
+async function placedAsked(
+  settings: ShowSettings,
+  target: ShowTarget,
+  ask: ShowProposal,
+): Promise<ShowProposal | string> {
+  if (ask.from !== null) return arisingOf(settings, target, ask, ask.from);
+  const belongs = await target.belongs?.(ask.what);
+  return belongs === undefined ? ask : { ...ask, belongs };
 }
 
 async function arisingOf(
@@ -531,7 +547,7 @@ function proposalOf(
     ...(markTone !== undefined && { markTone }),
     ...(signal !== undefined && { signal }),
     ...(target.agent !== undefined && { agent: target.agent }),
-    ...(target.home !== undefined && { place: target.home }),
+    ...(target.home !== undefined && { home: target.home }),
   };
 }
 

@@ -362,13 +362,22 @@ async function placeOf(caller: McpCaller, seams: CreatureMcpSeams): Promise<Call
     const { stableId, name, userId, tags } = caller.peer;
     return { node: stableId, machine: name, actor: { stableId, userId, tags } };
   }
-  const self = await seams.self();
-  return {
-    node: self.stableId,
-    machine: seams.machine(),
-    actor: { stableId: self.stableId, userId: self.userId, tags: [] },
-  };
+  const actor = await thisMachine(seams);
+  return { node: actor.stableId, machine: seams.machine(), actor };
 }
+
+// A caller on this machine is this machine: its tailnet identity when Tailscale answers, and
+// a name of its own when it does not, since nothing about a local call needs the tailnet.
+async function thisMachine(seams: CreatureMcpSeams): Promise<AuditActor> {
+  try {
+    const { stableId, userId } = await seams.self();
+    return { stableId, userId, tags: [] };
+  } catch {
+    return { stableId: `${offTheTailnet}${seams.machine()}`, userId: null, tags: [] };
+  }
+}
+
+const offTheTailnet = "local:";
 
 async function auditCall(
   seams: CreatureMcpSeams,
@@ -376,10 +385,10 @@ async function auditCall(
   capability: string,
   { audit }: Verdict,
 ): Promise<void> {
-  const self = await seams.self();
+  const target = call.local ? call.place.node : (await seams.self()).stableId;
   await seams.audit.append({
     actor: call.place.actor,
-    target: self.stableId,
+    target,
     capability,
     request: { creature: call.slug, ...audit.request },
     decision: audit.decision,

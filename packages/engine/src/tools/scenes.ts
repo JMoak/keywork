@@ -91,9 +91,11 @@ export async function setOutScene(
   return { done, missing, stopped: undefined };
 }
 
-function placeOf(scene: KeptScene, seat: SceneSeat): { place?: SteadPlace } {
-  const place = scene.place ?? seat.home;
-  return place === undefined ? {} : { place };
+function placeOf(scene: KeptScene, seat: SceneSeat): { place?: SteadPlace; home?: SteadPlace } {
+  return {
+    ...(scene.place !== null && { place: scene.place }),
+    ...(seat.home !== undefined && { home: seat.home }),
+  };
 }
 
 export interface KeepAsk {

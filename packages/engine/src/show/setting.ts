@@ -52,6 +52,10 @@ export type SteadPlace =
   | { kind: "mill" }
   | { kind: "project"; creature: string; directory: string };
 
+export const placeChoices = ["named", "belongs"] as const;
+
+export type PlaceChosen = (typeof placeChoices)[number];
+
 export const markTones = ["neutral", "good", "caution", "bad"] as const;
 
 export type MarkTone = (typeof markTones)[number];
@@ -139,6 +143,7 @@ export interface Setting {
   origin: SettingOrigin;
   replaces: string | null;
   place: SteadPlace;
+  placeChosen?: PlaceChosen;
   size?: SettingSize;
   where?: SettingPlace;
   seat?: Seat;

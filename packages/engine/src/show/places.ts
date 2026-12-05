@@ -1,4 +1,5 @@
-import type { SteadPlace } from "./setting.ts";
+import { resolve } from "node:path";
+import type { SettingWhat, SteadPlace } from "./setting.ts";
 import { listed, quoted } from "./words.ts";
 
 export interface PlaceCreature {
@@ -17,6 +18,13 @@ export interface PlaceBook {
 }
 
 export type PlaceReading = { place: SteadPlace } | { unknown: string };
+
+export interface BelongingSeat {
+  creature: string | null;
+  chore: boolean;
+  workspace: string;
+  places: PlaceBook;
+}
 
 export function homePlaceOf(creature: string | null): SteadPlace {
   return creature === null ? { kind: "porch" } : { kind: "workshop", creature };
@@ -49,6 +57,19 @@ export async function placeCalled(
   const project = await projectCalled(said, words, caller, creatures, book);
   if (project !== undefined) return project;
   return { unknown: await unknownWords(said, caller, creatures, book) };
+}
+
+export async function placeItBelongs(
+  what: SettingWhat,
+  seat: BelongingSeat,
+): Promise<SteadPlace | undefined> {
+  if (seat.chore || what.kind === "chore") return { kind: "porch" };
+  if (what.kind === "pane" && what.ref === "mills") return { kind: "mill" };
+  if (what.kind !== "file" || seat.creature === null) return undefined;
+  const project = await projectHolding(resolve(seat.workspace, what.ref), seat);
+  return project === undefined
+    ? undefined
+    : { kind: "project", creature: seat.creature, directory: project.directory };
 }
 
 export function placeSaid(place: SteadPlace, caller: string | null): string {
@@ -164,6 +185,21 @@ function projectAsked(said: string, words: string): ProjectAsked {
 
 function looksLikeAPath(said: string): boolean {
   return /^(?:[a-zA-Z]:[\\/]|[\\/]|~[\\/])/.test(said);
+}
+
+async function projectHolding(
+  path: string,
+  { creature, workspace, places }: BelongingSeat,
+): Promise<PlaceProject | undefined> {
+  if (creature === null) return undefined;
+  const holding = (await places.projects(creature)).filter(
+    ({ directory }) => !samePath(directory, workspace) && holds(directory, path),
+  );
+  return holding.toSorted((one, other) => other.directory.length - one.directory.length)[0];
+}
+
+function holds(folder: string, path: string): boolean {
+  return pathKey(path).startsWith(`${pathKey(folder)}/`);
 }
 
 function samePath(one: string, other: string): boolean {

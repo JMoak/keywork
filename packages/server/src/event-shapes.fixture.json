@@ -1303,6 +1303,7 @@
           "place": {
             "kind": "string"
           },
+          "placeChosen": "string",
           "replaces": "string",
           "rung": "string",
           "sessionId": "string",
@@ -1352,6 +1353,7 @@
             "directory": "string",
             "kind": "string"
           },
+          "placeChosen": "string",
           "replaces": "null",
           "rung": "string",
           "seat": {
@@ -1469,6 +1471,39 @@
               }
             }
           ],
+          "sessionId": "string"
+        }
+      },
+      {
+        "arrangement": {
+          "at": "string",
+          "creature": "string",
+          "gestures": [
+            {
+              "id": "string",
+              "name": "string"
+            }
+          ],
+          "id": "string",
+          "mood": "string",
+          "panes": ["string"],
+          "sessionId": "string",
+          "shape": "string"
+        }
+      },
+      {
+        "arrangement": {
+          "at": "string",
+          "creature": "string",
+          "gestures": [
+            {
+              "id": "string",
+              "name": "string"
+            }
+          ],
+          "id": "string",
+          "mood": "string",
+          "panes": [],
           "sessionId": "string"
         }
       }

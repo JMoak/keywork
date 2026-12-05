@@ -72,6 +72,7 @@ import {
   mannerOf,
   messageText,
   modelReferenceOf,
+  noPlaceBook,
   type PermissionLedger,
   type PermissionResolver,
   type PersistentShell,
@@ -81,6 +82,7 @@ import {
   type PromptOrigin,
   type Provider,
   ProviderAnswerBook,
+  placeItBelongs,
   postureResolver,
   type QueuedPrompt,
   type ReachOrigin,
@@ -1774,12 +1776,21 @@ class LiveSessions {
         get home() {
           return seat.home();
         },
+        belongs: async () => seat.home(),
       };
     }
-    const creature = creatureTagOf(store.entries())?.creature ?? null;
+    const tag = creatureTagOf(store.entries());
+    const creature = tag?.creature ?? null;
+    const belonging = {
+      creature,
+      chore: tag?.kind === "routine",
+      workspace: this.options.cwd,
+      places: places ?? noPlaceBook,
+    };
     return {
       ...shared,
       creature,
+      belongs: (what) => placeItBelongs(what, belonging),
       scenes: this.seams.scenes?.(),
       temperament: async () =>
         creature === null || temperamentOf === undefined ? undefined : temperamentOf(creature),

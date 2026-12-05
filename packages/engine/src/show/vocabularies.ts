@@ -1,4 +1,5 @@
 import {
+  arrangementGestures,
   arrangementReaches,
   arrangementRelations,
   arrangementRests,
@@ -427,6 +428,48 @@ export const sideWords = vocabularyOf(arrangementSides, {
   },
   filler: [...articles, "side", "hand", "on", "at", "of"],
 });
+
+export const gestureWords = vocabularyOf(arrangementGestures, {
+  aliases: {
+    point: "nudge",
+    poke: "nudge",
+    tap: "nudge",
+    bump: "nudge",
+    yes: "nod",
+    agree: "nod",
+    approve: "nod",
+    no: "shake",
+    wobble: "shake",
+    shudder: "shake",
+    bounce: "hop",
+    jump: "hop",
+    tilt: "lean",
+    land: "settle",
+    rest: "settle",
+    pulse: "breathe",
+    breath: "breathe",
+  },
+  synonyms: {
+    nudges: "nudge",
+    nudging: "nudge",
+    nods: "nod",
+    nodding: "nod",
+    shakes: "shake",
+    shaking: "shake",
+    hops: "hop",
+    hopping: "hop",
+    leans: "lean",
+    leaning: "lean",
+    settles: "settle",
+    settling: "settle",
+    breathes: "breathe",
+    breathing: "breathe",
+  },
+  filler: [...articles, "small", "move", "once"],
+});
+
+export const gesturesDescribed =
+  "nudge (look here), nod (yes, that is right), shake (no, that is wrong), hop (a lively hello), lean (toward what it grew from), settle (done, at rest) or breathe (a soft call for the keeper's eye)";
 
 export const reachWords = vocabularyOf(arrangementReaches, {
   aliases: {

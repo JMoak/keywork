@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { connectHttpServer } from "../mcp/http.ts";
 import { exchangeResponse, rpcErrorCodes } from "../mcp/server.ts";
 import { memoryAuditLog } from "../mesh/audit/log.ts";
+import type { SelfIdentity } from "../mesh/pairing/machine.ts";
 import { hostNode, houseNode, selfOf } from "../mesh/pairing/testing/identities.ts";
+import { TailscaleError } from "../mesh/transport/transport.ts";
 import type { Message } from "../messages.ts";
 import type { FetchLike } from "../providers/transport.ts";
 import type { ReportMark } from "../session/store.ts";
@@ -29,7 +31,11 @@ const fromSpark: McpCaller = {
   peer: { stableId: hostNode.stableId, name: "spark", userId: hostNode.userId, tags: [] },
 };
 
-async function fixture(limits: Partial<MessageLimits> = {}, yard?: CreatureYard) {
+async function fixture(
+  limits: Partial<MessageLimits> = {},
+  yard?: CreatureYard,
+  self: () => Promise<SelfIdentity> = async () => selfOf(houseNode),
+) {
   const root = await scratch();
   const registry = new CreatureRegistry({
     root,
@@ -67,7 +73,7 @@ async function fixture(limits: Partial<MessageLimits> = {}, yard?: CreatureYard)
     guard: messageGuard({ ...defaultMessageLimits, ...limits }, () => at.getTime()),
     limits: { ...defaultMessageLimits, ...limits },
     audit,
-    self: async () => selfOf(houseNode),
+    self,
     machine: () => "house",
     version: "0.0.0-test",
     yard,
@@ -173,6 +179,29 @@ describe("a creature served over MCP", () => {
       text: "The deploy finished at 08:40; an agent asked and it is green.",
       isError: false,
     });
+  });
+
+  it("answers a caller on this machine when Tailscale cannot say who this machine is", async () => {
+    const noTailnet = async (): Promise<SelfIdentity> => {
+      throw new TailscaleError("tailscale is not installed");
+    };
+    const { connect, sessions, audit } = await fixture({}, undefined, noTailnet);
+    const connection = await connect("pip");
+
+    const asked = await connection.callTool("ask", { text: "is the build green?" });
+    const polled = await connection.callTool("ask", { handle: handleOf(asked) });
+
+    expect([asked.isError, polled.isError]).toEqual([false, false]);
+    expect(sessions.injections[0]?.origin).toMatchObject({ node: "local:house", machine: "house" });
+    expect(
+      (await audit.rows()).map(({ actorStableID, targetStableID }) => [
+        actorStableID,
+        targetStableID,
+      ]),
+    ).toEqual([
+      ["local:house", "local:house"],
+      ["local:house", "local:house"],
+    ]);
   });
 
   it("keeps an ask's answer from a caller on another machine", async () => {

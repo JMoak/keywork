@@ -12,6 +12,7 @@ import {
   markLength,
   markTones,
   moods,
+  placeChoices,
   rungs,
   type Setting,
   settingKinds,
@@ -113,6 +114,7 @@ const keptSetting = z.object({
   origin: z.enum(settingOrigins),
   replaces: z.string().nullable(),
   place: keptPlace.optional(),
+  placeChosen: z.enum(placeChoices).optional(),
   size: z.enum(settingSizes).optional(),
   where: z.enum(settingPlaces).optional(),
   seat: seatSpanInput.optional(),
@@ -137,13 +139,26 @@ const keptFile = z.object({
 });
 
 function keptSettingOf(kept: z.infer<typeof keptSetting>): Setting {
-  const { place, size, where, seat, weight, mood, agent, mark, markTone, signal, ...setting } =
-    kept;
+  const {
+    place,
+    placeChosen,
+    size,
+    where,
+    seat,
+    weight,
+    mood,
+    agent,
+    mark,
+    markTone,
+    signal,
+    ...setting
+  } = kept;
   const { kind, ref, title } = setting.what;
   return {
     ...setting,
     what: title === undefined ? { kind, ref } : { kind, ref, title },
     place: place ?? homePlaceOf(setting.creature),
+    ...(place !== undefined && placeChosen !== undefined && { placeChosen }),
     ...(size !== undefined && { size }),
     ...(where !== undefined && { where }),
     ...(seat !== undefined && { seat }),

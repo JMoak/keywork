@@ -1157,6 +1157,7 @@ const samples: Samples = {
         origin: "creature",
         replaces: "3e8b1d6a-7c42-4f19-8a5e-0d6c2b9f1e37",
         place: { kind: "porch" },
+        placeChosen: "named",
         size: "readable",
       },
     },
@@ -1192,6 +1193,7 @@ const samples: Samples = {
         origin: "creature",
         replaces: null,
         place: { kind: "project", creature: "wren", directory: "C:/work/anchor" },
+        placeChosen: "belongs",
         size: "card",
         where: "outside",
         seat: { x: 0, y: 0, w: 8, h: 12 },
@@ -1276,6 +1278,32 @@ const samples: Samples = {
         seats: [
           { id: "7a1c5e93-2b4d-4f60-8e7a-9c3b1d5f2a68", seat: { x: 0, y: 0, w: 8, h: 12 } },
           { id: "0b6f3c1e-8f2a-4c55-9d1e-3a7b2c4d5e6f", seat: { x: 8, y: 0, w: 4, h: 6 } },
+        ],
+      },
+    },
+    {
+      arrangement: {
+        id: "a6b8d0e2-5f7b-4c9d-8e2a-0c2b4f6d8e5a",
+        creature: "wren",
+        sessionId: "s3",
+        at: "2026-11-20T09:05:00.000Z",
+        panes: ["7a1c5e93-2b4d-4f60-8e7a-9c3b1d5f2a68"],
+        shape: "grid",
+        mood: "eager",
+        gestures: [{ id: "7a1c5e93-2b4d-4f60-8e7a-9c3b1d5f2a68", name: "hop" }],
+      },
+    },
+    {
+      arrangement: {
+        id: "b7c9e1f3-6a8c-4d0e-9f3b-1d3c5a7e9f6b",
+        creature: "wren",
+        sessionId: "s3",
+        at: "2026-11-20T09:06:00.000Z",
+        panes: [],
+        mood: "calm",
+        gestures: [
+          { id: "7a1c5e93-2b4d-4f60-8e7a-9c3b1d5f2a68", name: "nod" },
+          { id: "0b6f3c1e-8f2a-4c55-9d1e-3a7b2c4d5e6f", name: "breathe" },
         ],
       },
     },
