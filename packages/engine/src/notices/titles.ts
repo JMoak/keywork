@@ -26,6 +26,10 @@ export function askNoticeTitle({ who, tool, arguments: args }: AskWords): string
   return `${who ?? "A conversation"} asks to ${askedActivity(tool, args)}`;
 }
 
+export function askLineOf(tool: string, args: unknown): string {
+  return `asks to ${askedActivity(tool, args)}`;
+}
+
 export function choreNeedNoticeTitle(words: ChoreNeedWords): string {
   const chore = choreNamed(words.who, words.chore ?? words.routineId);
   switch (words.need) {

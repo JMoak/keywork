@@ -3,6 +3,7 @@ import type { Setting } from "./setting.ts";
 export interface KeptSettings {
   settings: readonly Setting[];
   spent: readonly Spend[];
+  ready?: readonly Setting[] | undefined;
 }
 
 export interface Spend {

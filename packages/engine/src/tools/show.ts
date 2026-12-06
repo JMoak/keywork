@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type FeedSaid, feedLineLength } from "../feed/types.ts";
 import type { KeeperAway } from "../notices/quiet.ts";
 import {
   type Arrangement,
@@ -58,6 +59,7 @@ import { listed, quoted, wordInput } from "../show/words.ts";
 import type { Tool } from "../tools.ts";
 import { awaySetOutWords, besideWhileAway } from "./away.ts";
 import { defineTool } from "./define.ts";
+import { noLineWords, readyWords, saidWords } from "./feed.ts";
 import {
   keptSceneWords,
   machinePaneOfScene,
@@ -79,6 +81,8 @@ export type ShowSettings = Pick<
   | "signal"
   | "standingFor"
   | "reportNaming"
+  | "behind"
+  | "readyFor"
 >;
 
 export interface ShowTarget {
@@ -93,6 +97,7 @@ export interface ShowTarget {
   temperament?: (() => Promise<Mood | undefined>) | undefined;
   temperaments?: TemperamentSeat | undefined;
   fileExists?: ((ref: string) => Promise<boolean>) | undefined;
+  say?: ((text: string) => Promise<FeedSaid | undefined>) | undefined;
   settings(): ShowSettings | undefined;
 }
 
@@ -101,25 +106,29 @@ export const showToolName = "show";
 export function showTool(target: ShowTarget): Tool {
   return defineTool({
     name: showToolName,
-    description: `Set out something for the keeper, the person you work with, to see in their app: a file, a diff, a report, a thread, a chore, a link, a short markdown note, or one of the app's own panes by name (${settingPanes.join(", ")}). Reach for it when you have changed what the keeper asked about, or they ask to see something or be walked through it. It opens beside your conversation, or in a window of its own with where "outside"; seat picks its spot ("left-half", "top-right") and shape lays out several at once. keep names what this call sets out as a scene, so arrange with scene sets it out again. A terminal or a screen acts on the keeper's machine, so the keeper is asked every time, in a scene too. It rises from a place: your workshop, unless from names another (the porch, the storehouse, the mill, a project or folder you have worked in by name or path, another creature's workshop) or something of yours already out, which it grows from. Showing the same thing again changes it in place; a note with the same title is the same note. mark puts a word or two on it, with a tone; signal outlines it when your work waits on the keeper (needs-you) or something is broken (critical, with why). Every answer gives its id, for arrange and withdraw.`,
+    description: `Set out something for the keeper, the person you work with, to see in their app: a file, a diff, a report, a thread, a chore, a link, a short markdown note, or one of the app's own panes by name (${settingPanes.join(", ")}). Reach for it when you have changed what the keeper asked about, or they ask to see something or be walked through it. It opens beside your conversation, or in a window of its own with where "outside"; seat picks its spot ("left-half", "top-right") and shape lays out several at once. keep names what this call sets out as a scene, so arrange with scene sets it out again. A terminal or a screen acts on the keeper's machine, so the keeper is asked every time, in a scene too. It rises from a place: your workshop, unless from names another (the porch, the storehouse, the mill, a project or folder you have worked in by name or path, another creature's workshop) or something of yours already out, which it grows from. Showing the same thing again changes it in place; a note with the same title is the same note. mark puts a word or two on it, with a tone; signal outlines it when your work waits on the keeper (needs-you) or something is broken (critical, with why). Every answer gives its id, for arrange and withdraw. say puts one short line about this work on the keeper's feed, alone or as the line for what you set out. Use it while the work is under way, when something happened that the keeper would want to know now while at other work: a milestone reached, a change of plan, something they should know before you finish. Leave it out for ordinary steps, because the feed is read at a glance and a line per step buries the ones that matter, and leave it out for the result, because when your turn ends the feed takes its line from how it ended: your reply, or what you delivered.`,
     schema: showArgs,
     alwaysAsks: (args) => machinePaneAsked(target, args) !== undefined,
     run: async (args) => {
+      if (args.what === undefined)
+        return args.say === undefined ? noLineWords : await lineWords(target, args.say);
       const settings = target.settings();
       const away = target.away?.();
       const shown =
         settings === undefined
           ? nothingShown(noKeeperSurface)
-          : await setOutAsked(settings, target, args, away);
-      const { said } = shown;
+          : await setOutAsked(settings, target, { ...args, what: args.what }, away);
+      const line = args.say === undefined ? [] : [await lineWords(target, args.say)];
+      const said = [shown.said, ...line].join(" ");
       if (args.keep === undefined) return said;
+      const out = shown.out.filter(({ state }) => state !== "ready");
       const kept =
-        settings === undefined || shown.out.length === 0
+        settings === undefined || out.length === 0
           ? nothingKept(args.keep)
           : await keptSceneWords(
               settings,
               target,
-              { name: args.keep, panes: shown.out.map(({ id }) => id), from: undefined },
+              { name: args.keep, panes: out.map(({ id }) => id), from: undefined },
               (said) => said,
             );
       return `${said} ${kept}`;
@@ -132,10 +141,14 @@ interface Shown {
   out: readonly Setting[];
 }
 
+async function lineWords(target: ShowTarget, text: string): Promise<string> {
+  return saidWords(await target.say?.(text), text);
+}
+
 async function setOutAsked(
   settings: ShowSettings,
   target: ShowTarget,
-  args: ShowArgs,
+  args: ShowArgs & { what: NonNullable<ShowArgs["what"]> },
   away: KeeperAway | undefined,
 ): Promise<Shown> {
   const temperament = target.temperament === undefined ? undefined : await target.temperament();
@@ -156,6 +169,17 @@ async function setOutAsked(
       : [];
   const asked = proposals.filter((proposal) => !missing.includes(proposal));
   if (asked.length === 0) return nothingShown(`Not set out: ${noFileWords(missing)}`);
+  if (settings.behind()) {
+    const waiting = shape === undefined ? asked : asked.map(outsideTogether);
+    const { done, stopped } = await setOutInTurn(settings, target, waiting);
+    if (done.length === 0) return nothingShown(stopped ?? noKeeperSurface);
+    const said = [
+      readyWords(done),
+      ...filesLeftOutWords(missing),
+      ...(stopped === undefined ? [] : [stopped]),
+    ];
+    return { said: said.join(" "), out: done.map(({ setting }) => setting) };
+  }
   const [alone] = asked;
   if (proposals.length === 1 && alone !== undefined && shape === undefined) {
     const proposal = placesItself(target, alone)
@@ -224,89 +248,103 @@ const listedThingInput = z
 
 type Thing = z.infer<typeof thingInput>;
 
-const showArgs = z.strictObject(
-  {
-    what: z
-      .union([thingInput, z.array(listedThingInput).min(1).max(outsideAtOnce)])
-      .describe(
-        "The thing to set out, or a list of up to twelve set out together. Each may carry its own seat, why, weight, from, mark, tone and signal.",
-      ),
-    why: z
-      .string()
-      .trim()
-      .min(1)
-      .max(200)
-      .optional()
-      .describe("One sentence the keeper reads with it: why it matters now."),
-    where: wordInput(placeWords)
-      .optional()
-      .describe("beside (the default) keeps it by your conversation; outside gives it a window."),
-    seat: seatInput
-      .optional()
-      .describe(
-        'Its spot outside, on a 12 by 12 grid: a name (full, left-half, right-half, top-half, bottom-half, left-third, middle-third, right-third, left-two-thirds, right-two-thirds, left-quarter, right-quarter, top-left, top-right, bottom-left, bottom-right, center, top-third, bottom-third), lines such as "columns 4 to 8, rows 0 to 6", or {x, y, w, h}. Leave it out and the app chooses.',
-      ),
-    shape: wordInput(shapeWords)
-      .optional()
-      .describe(
-        "Lays out what this call sets out, in windows outside: grid, columns, rows, lead-and-cards, lead-and-stack, split or board.",
-      ),
-    weight: wordInput(weightWords)
-      .optional()
-      .describe("lead, support or aside: who gets the large spot. With from, lead drills in."),
-    mood: wordInput(moodWords)
-      .optional()
-      .describe(
-        `How it moves in, motion only: ${moodsDescribed}. Left out, it moves with the temperament you are in now, if you have one.`,
-      ),
-    mark: markSaidInput
-      .optional()
-      .describe(
-        'A word or two on it while it is out, such as "draft" or "done", or {text, tone}. arrange changes it later.',
-      ),
-    tone: toneInput.optional().describe(`The mark's tone: ${tonesDescribed}.`),
-    signal: signalInput
-      .optional()
-      .describe(
-        "needs-you (amber) when your work waits on the keeper; critical (red) only when something is broken or about to be lost, with why; null lowers it. Use it rarely.",
-      ),
-    rung: z
-      .enum(rungs)
-      .optional()
-      .describe(
-        "Beside your conversation, how much attention it asks: lantern (least), card (the default), unfold or stage (most).",
-      ),
-    size: wordInput(sizeWords)
-      .optional()
-      .describe("card, readable or working: how large it first opens."),
-    until: z
-      .string()
-      .trim()
-      .min(1)
-      .max(64)
-      .refine(namesWhenItGoes)
-      .optional()
-      .meta({ examples: ["seen", "rests", "10 minutes", "2026-11-08T10:00:00-06:00"] })
-      .describe(
-        'When it goes: seen (the default: it stays until the keeper puts it away), rests (when this conversation goes quiet), a time from now such as "10 minutes", or an ISO 8601 time.',
-      ),
-    from: settingFromInput
-      .nullable()
-      .optional()
-      .describe(
-        "Where it rises from: a place (your workshop, the porch, the storehouse, the mill, a project or folder you have worked in by name or path, another creature's workshop such as \"pip's workshop\"), or something of yours already out (by id or title), which it then grows from.",
-      ),
-    keep: sceneNameInput
-      .optional()
-      .describe(
-        "A name to keep what this call sets out under, as a scene: each thing and where it stands. arrange with scene sets it out again. Keeping a name you already keep replaces it; you keep up to twelve.",
-      ),
-  },
-  {
-    error: (issue) =>
-      issue.code === "unrecognized_keys" ? sceneWordsAside(issue.keys) : undefined,
-  },
-);
+const showArgs = z
+  .strictObject(
+    {
+      what: z
+        .union([thingInput, z.array(listedThingInput).min(1).max(outsideAtOnce)])
+        .optional()
+        .describe(
+          "The thing to set out, or a list of up to twelve set out together. Each may carry its own seat, why, weight, from, mark, tone and signal.",
+        ),
+      say: z
+        .string()
+        .trim()
+        .min(1)
+        .max(feedLineLength)
+        .optional()
+        .describe(
+          `One short line for the keeper's feed, at most ${feedLineLength} characters, such as "Tests pass; moving on to the docs". Alone it says where this work stands; with what it is the line for those things. Give it while the work is under way, when something happened that the keeper would want to know now; not for every step, and not for the result, which the feed takes from your reply when your turn ends.`,
+        ),
+      why: z
+        .string()
+        .trim()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("One sentence the keeper reads with it: why it matters now."),
+      where: wordInput(placeWords)
+        .optional()
+        .describe("beside (the default) keeps it by your conversation; outside gives it a window."),
+      seat: seatInput
+        .optional()
+        .describe(
+          'Its spot outside, on a 12 by 12 grid: a name (full, left-half, right-half, top-half, bottom-half, left-third, middle-third, right-third, left-two-thirds, right-two-thirds, left-quarter, right-quarter, top-left, top-right, bottom-left, bottom-right, center, top-third, bottom-third), lines such as "columns 4 to 8, rows 0 to 6", or {x, y, w, h}. Leave it out and the app chooses.',
+        ),
+      shape: wordInput(shapeWords)
+        .optional()
+        .describe(
+          "Lays out what this call sets out, in windows outside: grid, columns, rows, lead-and-cards, lead-and-stack, split or board.",
+        ),
+      weight: wordInput(weightWords)
+        .optional()
+        .describe("lead, support or aside: who gets the large spot. With from, lead drills in."),
+      mood: wordInput(moodWords)
+        .optional()
+        .describe(
+          `How it moves in, motion only: ${moodsDescribed}. Left out, it moves with the temperament you are in now, if you have one.`,
+        ),
+      mark: markSaidInput
+        .optional()
+        .describe(
+          'A word or two on it while it is out, such as "draft" or "done", or {text, tone}. arrange changes it later.',
+        ),
+      tone: toneInput.optional().describe(`The mark's tone: ${tonesDescribed}.`),
+      signal: signalInput
+        .optional()
+        .describe(
+          "needs-you (amber) when your work waits on the keeper; critical (red) only when something is broken or about to be lost, with why; null lowers it. Use it rarely.",
+        ),
+      rung: z
+        .enum(rungs)
+        .optional()
+        .describe(
+          "Beside your conversation, how much attention it asks: lantern (least), card (the default), unfold or stage (most).",
+        ),
+      size: wordInput(sizeWords)
+        .optional()
+        .describe("card, readable or working: how large it first opens."),
+      until: z
+        .string()
+        .trim()
+        .min(1)
+        .max(64)
+        .refine(namesWhenItGoes)
+        .optional()
+        .meta({ examples: ["seen", "rests", "10 minutes", "2026-11-08T10:00:00-06:00"] })
+        .describe(
+          'When it goes: seen (the default: it stays until the keeper puts it away), rests (when this conversation goes quiet), a time from now such as "10 minutes", or an ISO 8601 time.',
+        ),
+      from: settingFromInput
+        .nullable()
+        .optional()
+        .describe(
+          "Where it rises from: a place (your workshop, the porch, the storehouse, the mill, a project or folder you have worked in by name or path, another creature's workshop such as \"pip's workshop\"), or something of yours already out (by id or title), which it then grows from.",
+        ),
+      keep: sceneNameInput
+        .optional()
+        .describe(
+          "A name to keep what this call sets out under, as a scene: each thing and where it stands. arrange with scene sets it out again. Keeping a name you already keep replaces it; you keep up to twelve.",
+        ),
+    },
+    {
+      error: (issue) =>
+        issue.code === "unrecognized_keys" ? sceneWordsAside(issue.keys) : undefined,
+    },
+  )
+  .refine(({ what, say }) => what !== undefined || say !== undefined, {
+    message: "give what to set out, say for one short line on his feed, or both",
+  });
 
 type ShowArgs = z.infer<typeof showArgs>;
 
@@ -404,6 +442,8 @@ export async function sceneSetOutWords(
       stopped ?? `Not set out: nothing in ${quoted(scene.name)} is still there.`,
       ...gone,
     ].join(" ");
+  if (settings.behind())
+    return [readyWords(done), ...(stopped === undefined ? [] : [stopped]), ...gone].join(" ");
   const lead = `Set out the scene ${quoted(scene.name)}, ${done.length} of ${scene.things.length}`;
   const words = await severalWords(
     settings,

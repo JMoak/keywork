@@ -3,7 +3,7 @@
   "info": {
     "title": "keywork",
     "version": "0.0.0-fixture",
-    "x-keywork-contract": "1.43",
+    "x-keywork-contract": "1.44",
     "description": "The keywork workspace server: the in-process event bus over HTTP and SSE. Bound to 127.0.0.1 with a per-launch bearer token.",
     "workspace": {
       "anchor": "C:/work/anchor",
@@ -2755,7 +2755,7 @@
     "/sessions/{id}/changes": {
       "get": {
         "operationId": "readSessionChanges",
-        "summary": "Every file this session's turns touched that differs now from the checkpoint taken before the session's first change (`baseline` names it: `session start`). Files only another session or a person outside keywork changed are not listed, so two sessions on one workspace each see their own work. A file both touched shows its net change, theirs included. Each entry carries the path relative to the workspace root, the lines `added` and `deleted`, and `turn`, the 1-based ordinal of the session's turn that last touched it. A settled turn's files are the ones its `turn_facts` journal entry froze when it settled, so the list reads the same after a restart; the turn still running is measured from its own checkpoint. The list is recomputed on every call; `changes.updated` says when to call again.",
+        "summary": "Every file this session's turns touched that differs now from the checkpoint taken before the session's first change (`baseline` names it: `session start`). Files only another session or a person outside keywork changed are not listed, so two sessions on one workspace each see their own work. A file both touched shows its net change, theirs included. Each entry carries the path relative to the workspace root, the lines `added` and `deleted`, and `turn`, the 1-based ordinal of the session's turn that last touched it. A settled turn's files are the ones its `turn_facts` journal entry froze when it settled, so the list reads the same after a restart; the turn still running is measured from its own checkpoint. The list is recomputed on every call; `changes.updated` says when to call again. With `?delivery=<id>` (a delivery of `GET /creature-deliveries` made on this server) the list is instead the files of the one turn that made that delivery, as its `turn_facts` froze them, and `baseline` reads `delivery <id>` (since contract 1.44).",
         "parameters": [
           {
             "name": "id",
@@ -2771,7 +2771,7 @@
             "description": "`{ baseline, files: [{ path, added, deleted, turn? }] }`."
           },
           "404": {
-            "description": "No session has that id."
+            "description": "No session has that id. With `delivery`, also when no turn of the session made that delivery."
           },
           "409": {
             "description": "`{ error: \"no baseline\" }`: checkpoints are off for this server, so there is no session start to diff against."
@@ -2785,7 +2785,7 @@
     "/sessions/{id}/changes/file": {
       "get": {
         "operationId": "readChangedFile",
-        "summary": "Both sides of one changed file, for a client that renders the diff itself: `before` as it was at the baseline and `after` as it is in the working tree, each `null` when the file did not exist on that side (`note` says `new` or `deleted`; `unreadable` when neither side could be read). A file with a NUL byte on either side answers `note: \"binary\"` with no text. Each side is capped at 1 MiB of UTF-8, cut on a character boundary, and `truncated` says when a side was cut. `path` is the query parameter, relative to the workspace root as GET /sessions/{id}/changes lists it, and is confined to the workspace scope.",
+        "summary": "Both sides of one changed file, for a client that renders the diff itself: `before` as it was at the baseline and `after` as it is in the working tree, each `null` when the file did not exist on that side (`note` says `new` or `deleted`; `unreadable` when neither side could be read). A file with a NUL byte on either side answers `note: \"binary\"` with no text. Each side is capped at 1 MiB of UTF-8, cut on a character boundary, and `truncated` says when a side was cut. `path` is the query parameter, relative to the workspace root as GET /sessions/{id}/changes lists it, and is confined to the workspace scope. With `?delivery=<id>` the two sides are those of the one turn that made that delivery: `before` as it was at the checkpoint taken before that turn and `after` as it was at the checkpoint of the next turn, or as it is in the working tree when that turn is the last of the session (since contract 1.44). A delivery of a thread in a bound project is served by the server of that project, not this one.",
         "parameters": [
           {
             "name": "id",
@@ -2807,7 +2807,7 @@
             "description": "The path escapes the workspace scope."
           },
           "404": {
-            "description": "No session has that id."
+            "description": "No session has that id. With `delivery`, also when no turn of the session made that delivery."
           },
           "409": {
             "description": "`{ error: \"no baseline\" }`: checkpoints are off for this server, so there is no session start to diff against."
@@ -4923,7 +4923,7 @@
     "/creatures/{slug}/scenes/{name}/set-out": {
       "post": {
         "operationId": "setOutCreatureScene",
-        "summary": "Set a kept scene out now, at the keeper's press, as the creature's own panes in its conversation, each thing where it stood and rising from the place the scene belongs to. It passes the gate and the limits that setting each thing out by hand passes: each thing spends one of the creature's settings an hour and takes room among the twelve it may have outside, and the first thing refused stops the rest. A terminal or a screen acts on the keeper's machine, so it is not set out at once: the keeper is asked in the creature's conversation, as for any terminal or screen, and it is set out when they allow it. A scene the creature kept in a thread of a bound project is set out by that project's runtime, in that thread (or the creature's latest thread there when it is gone), where its files are; when that runtime does not answer nothing is set out and `stopped` says so. Answers `{ out, missing, asking, stopped }`: how many things were set out now; the titles of those that no longer exist (a file that is gone, a thread that was removed), which were left out while the rest went out; the titles waiting on the keeper's yes; and null, or the sentence saying why the rest were not set out. With `?visitor=<workspace>` a project's runtime sets out, in its own thread, a scene that creature of that workspace kept there; that form is for the creature's own server, not for display. Since contract 1.40.",
+        "summary": "Set a kept scene out now, at the keeper's press, as the creature's own panes in its conversation, each thing where it stood and rising from the place the scene belongs to. It passes the gate and the limits that setting each thing out by hand passes: each thing spends one of the creature's settings an hour and takes room among the twelve it may have outside, and the first thing refused stops the rest. It is set out at once also while the console has said the stead is behind (`PUT /show/front`, since contract 1.44): the keeper pressed it, so nothing waits ready. A terminal or a screen acts on the keeper's machine, so it is not set out at once: the keeper is asked in the creature's conversation, as for any terminal or screen, and it is set out when they allow it. A scene the creature kept in a thread of a bound project is set out by that project's runtime, in that thread (or the creature's latest thread there when it is gone), where its files are; when that runtime does not answer nothing is set out and `stopped` says so. Answers `{ out, missing, asking, stopped }`: how many things were set out now; the titles of those that no longer exist (a file that is gone, a thread that was removed), which were left out while the rest went out; the titles waiting on the keeper's yes; and null, or the sentence saying why the rest were not set out. With `?visitor=<workspace>` a project's runtime sets out, in its own thread, a scene that creature of that workspace kept there; that form is for the creature's own server, not for display. Since contract 1.40.",
         "parameters": [
           {
             "name": "slug",
@@ -5231,6 +5231,210 @@
           },
           "503": {
             "description": "This host keeps no storehouse."
+          }
+        }
+      }
+    },
+    "/feed": {
+      "get": {
+        "operationId": "listFeed",
+        "summary": "The feed: one item for each piece of work of every creature in this workspace (a turn of a creature's own conversation, a thread, a chore run, a thread in a bound project), and one for each thing that has no session (a repair question, the memory inbox waiting for review, an honour), each added once and changed in place. `{ items, gone, folded, seq, more }`: `items` are the kept items whose `seq` is above `after` (every kept item when it is absent or 0), lowest `seq` first, at most `limit` (200 unless given, at most 500); `gone` the ids of items that left the feed after `after` (folded or dropped with their creature), as far as the last 200 are remembered; `folded` how many put-away items each creature has folded out of the kept list (the memory inbox and the stead's own honours count under `\"\"`); `seq` the cursor to pass as `after` next time; `more` true when `limit` cut the answer short. An item is `{ id, seq, creature, about, title, state, line, needs, tier, held, stale, session, project, directory, delivery, files, set, at, stateAt, changedAt, settledAt, seenAt, openedAt, quietedAt, putAwayAt, aged }`, the shape `feed.item` carries and docs/events.md describes. The engine puts a settled item (`delivered`, `replied`, `stopped`, `earned`) away by itself 20 minutes after it was seen, and beyond 100 settled items on the feed it puts the oldest away, seen or not; an item never seen is not aged, an item that needs the keeper never is, and one whose set stands out waits until it is taken in. Such a put-away fires `feed.item` with `change: \"put-away\"` and `aged: true` on the item. A thread in a bound project is aged here as any item, and also when that project's runtime ages its own item for it. The server keeps the feed for the workspace under the node's state, saved on every change, so it outlives a restart; it began empty with contract 1.44 and is never rebuilt from history. A console reads it on a cold start and follows `feed.item` after that. An item of a thread in a bound project is that project's runtime's own item for the thread, carried here as that runtime answers this server's visits: its `session` and every `ref` of its set are that runtime's. With `?visitor=<workspace>` the answer is instead the items of the project threads this server runs for that workspace's creatures, in the same shape and with the same cursor; that form is for the creature's own server, not for display. For display only: an item grants, widens and implies nothing, and a question is answered where it was asked. Since contract 1.44.",
+        "responses": {
+          "200": {
+            "description": "`{ items, gone, folded, seq, more }`."
+          },
+          "400": {
+            "description": "`after` or `limit` is not a whole number of zero or more."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
+          }
+        }
+      }
+    },
+    "/feed/{id}/seen": {
+      "post": {
+        "operationId": "seeFeedItem",
+        "summary": "The item was on screen while the keeper looked at the feed: `seenAt` is set and `feed.item` fires. Seen again before its state changes answers as it is and fires nothing. A change of state clears `seenAt`. Since contract 1.44.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ item }`."
+          },
+          "404": {
+            "description": "The feed holds no item with that id."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
+          }
+        }
+      }
+    },
+    "/feed/{id}/put-away": {
+      "post": {
+        "operationId": "putAwayFeedItem",
+        "summary": "The keeper put the item away: `putAwayAt` is set and `feed.item` fires with `change: \"put-away\"` (`aged` stays false: the engine sets it only when it puts an item away by age). It comes back by itself, with `putAwayAt` null, if its state changes later. The newest 200 put-away items are kept; older ones fold into `folded`. Since contract 1.44.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ item }`."
+          },
+          "404": {
+            "description": "The feed holds no item with that id."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
+          }
+        }
+      }
+    },
+    "/feed/{id}/quiet": {
+      "post": {
+        "operationId": "quietFeedItem",
+        "summary": "The keeper quieted the item: it still changes, but its `tier` reads `log` and `held` false until its state becomes `needs-you`, which ends the quiet by itself. `quietedAt` is set and `feed.item` fires. Since contract 1.44.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ item }`."
+          },
+          "404": {
+            "description": "The feed holds no item with that id."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
+          }
+        }
+      },
+      "delete": {
+        "operationId": "unquietFeedItem",
+        "summary": "The keeper ended an item's quiet: `quietedAt` is null again and `feed.item` fires. Since contract 1.44.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ item }`."
+          },
+          "404": {
+            "description": "The feed holds no item with that id."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
+          }
+        }
+      }
+    },
+    "/feed/{id}/set-out": {
+      "post": {
+        "operationId": "setOutFeedItem",
+        "summary": "The keeper pressed the item: its whole set comes out at once. Every ready thing of the set is set out again under the id it had, and every planned thing of the engine's default set is made a setting of the creature's on the item's session; each fires `show.proposed` on that session, as the creature's own would, so `shown` tells the creature what he opened. Setting out at his press spends none of the creature's settings an hour and is not held to twelve outside at once. `openedAt` is set and `feed.item` fires. An item whose set stands out already answers as it is. An item of a thread in a bound project is set out by that project's runtime, where its session and files are: this server passes the press on, and the settings it answers with are that runtime's (its `show.proposed` fires there, not here); when that runtime does not answer, nothing is set out (409, in words). Since contract 1.44.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ item, settings }`: the item, and the settings now out for it."
+          },
+          "404": {
+            "description": "The feed holds no item with that id."
+          },
+          "409": {
+            "description": "The item has nothing to set out, or it runs in a bound project whose runtime did not answer."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
+          }
+        }
+      }
+    },
+    "/feed/{id}/take-in": {
+      "post": {
+        "operationId": "takeInFeedItem",
+        "summary": "The keeper took the item's windows back in: every thing of its set that stands out goes back to ready, with `show.settled` (`outcome: \"withdrawn\"`, `by: \"keeper\"`, `ready: true`) and then `show.ready` for each. Nothing is settled and the creature is told nothing: a later set-out brings the same ids back. `feed.item` fires. An item of a thread in a bound project is taken in by that project's runtime, as it is set out there. Since contract 1.44.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ item, settings }`: the item, and the settings now ready."
+          },
+          "404": {
+            "description": "The feed holds no item with that id."
+          },
+          "409": {
+            "description": "The item runs in a bound project whose runtime did not answer."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host keeps no feed."
           }
         }
       }
@@ -8151,6 +8355,42 @@
         }
       }
     },
+    "/show/front": {
+      "put": {
+        "operationId": "reportFront",
+        "summary": "The app tells the engine whether the stead is in front: `{ front: true }` while a console window is the system's foreground window, `{ front: false }` while the console is hidden, minimised or behind other work. While it is behind, a creature's `show` sets nothing out: what it shows waits ready on its feed item (`show.ready`, `GET /feed`) until the keeper presses the item (`POST /feed/{id}/set-out`), and the tool tells the creature it is ready and not yet opened; a thing already out that is shown again changes in place as before. Its `arrange` moves no window while it is behind and says why; marks, signals and small moves still apply. In front, and on an engine told nothing, `show` and `arrange` behave as before. The keeper's own openings are always set out. A bound project's runtime is told on its own: a console that draws a project's windows sends it there too. Kept in memory only, so an engine that restarts behaves as in front until told again; a console sends it on attach and whenever it moves to the front or behind. Fires no event. Since contract 1.44.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["front"],
+                "properties": {
+                  "front": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Noted."
+          },
+          "400": {
+            "description": "The body is not `{ front }` with a boolean."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host serves no settings."
+          }
+        }
+      }
+    },
     "/work": {
       "get": {
         "operationId": "readWork",
@@ -8241,6 +8481,7 @@
               "creature.handoff",
               "creature.ledger",
               "creature.deliveries",
+              "feed.item",
               "creature.worksites",
               "creature.honours",
               "creature.scenes",
@@ -8265,6 +8506,7 @@
               "show.changed",
               "show.settled",
               "show.arranged",
+              "show.ready",
               "workspace.changed",
               "notifications.notice",
               "notifications.quiet",

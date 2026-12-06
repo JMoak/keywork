@@ -74,7 +74,7 @@ export type SettledOutcome = SettingAnswer | "withdrawn";
 
 export type SettledBy = "keeper" | "creature" | "time";
 
-export type SettingState = "live" | "seen" | "pinned" | "dismissed" | "withdrawn";
+export type SettingState = "live" | "seen" | "pinned" | "dismissed" | "withdrawn" | "ready";
 
 export const settingSizes = ["card", "readable", "working"] as const;
 
@@ -164,6 +164,11 @@ export interface ShowSettled {
   outcome: SettledOutcome;
   by: SettledBy;
   mood?: Mood;
+  ready?: true;
+}
+
+export interface ShowReady {
+  setting: Setting;
 }
 
 export interface ShowChanged {
@@ -175,6 +180,7 @@ export interface ShowEvents {
   "show.changed": ShowChanged;
   "show.settled": ShowSettled;
   "show.arranged": ShowArranged;
+  "show.ready": ShowReady;
 }
 
 export type ShowEventType = keyof ShowEvents;

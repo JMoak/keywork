@@ -169,7 +169,7 @@ export function onlyGestures({ panes }: Pick<Arrangement, "panes">): boolean {
   return panes.length === 0;
 }
 
-function laysOut(ask: ArrangementAsk): boolean {
+export function laysOut(ask: ArrangementAsk): boolean {
   const { panes, shape, relation, seats, lead, side, over, rest, back } = ask;
   return [panes, shape, relation, seats, lead, side, over, rest, back].some(
     (asked) => asked !== undefined,

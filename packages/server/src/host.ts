@@ -21,6 +21,7 @@ import type {
   CreatureWorksitesPort,
   DailyEntry,
   EffortLevel,
+  FeedHostPort,
   FlushMark,
   InferenceBinding,
   KeeperNotifications,
@@ -183,11 +184,11 @@ export interface FileSides {
   after: string | undefined;
 }
 
-export type ChangesRefusal = "missing" | "no-baseline";
+export type ChangesRefusal = "missing" | "no-baseline" | "no-delivery";
 
 export interface ChangesPort {
-  list(id: string): Promise<ChangesReport | ChangesRefusal>;
-  file(id: string, path: string): Promise<FileSides | ChangesRefusal>;
+  list(id: string, delivery?: string): Promise<ChangesReport | ChangesRefusal>;
+  file(id: string, path: string, delivery?: string): Promise<FileSides | ChangesRefusal>;
   verdict?(id: string, verdict: ReviewVerdict): Promise<VerdictMark | "missing">;
 }
 
@@ -412,6 +413,7 @@ export interface SessionHost {
   promises?: PromisesPort;
   ledger?: CreatureLedgerPort;
   deliveries?: CreatureDeliveriesPort;
+  feed?: FeedHostPort;
   routines?: RoutineService;
   campaigns?: CampaignService;
   models?: ModelsPort;

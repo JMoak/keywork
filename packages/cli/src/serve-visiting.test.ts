@@ -6,6 +6,8 @@ import {
   type CreatureScene,
   type CreatureSummary,
   createTailnet,
+  type FeedItem,
+  type FeedPage,
   MockProvider,
   type PermissionResolver,
   type Provider,
@@ -260,6 +262,91 @@ describe("a home creature working in a bound project", () => {
       expect(await tasks()).toEqual([
         expect.objectContaining({ state: "finished", title: "Write the plan." }),
       ]);
+    } finally {
+      await stead.close();
+      await runtime.close();
+    }
+  });
+
+  it("reads true on the feed at home as each turn there goes, and its item there sets out and takes in its windows in the project", async () => {
+    const { project, home } = await steadAndProject({ repository: true });
+    const runtime = await listeningRuntime(
+      project,
+      new MockProvider([
+        textTurn("The plan has two steps. I can write it next."),
+        call("w1", "write", { path: "plan.md", content: "the plan\n" }),
+        textTurn("Wrote the plan."),
+      ]),
+      () => "ask",
+    );
+    const stead = await listeningStead(home);
+    try {
+      await stead.call("POST", "/creatures", { name: "Lark" });
+      const thread = await stead.workIn(project, "lark", "Plan the work.");
+      const item = async () =>
+        (await stead.call<FeedPage>("GET", "/feed")).items.find(
+          ({ session }) => session === thread,
+        );
+      await until(async () => (await item())?.state === "replied");
+
+      expect(await item()).toMatchObject({
+        creature: "lark",
+        about: { kind: "thread" },
+        title: "Plan the work.",
+        state: "replied",
+        line: { text: "The plan has two steps.", by: "engine" },
+        project: workspaceIdentity(project.cwd),
+        session: thread,
+        set: { by: "engine", out: false, things: [{ standing: "planned", kind: "thread" }] },
+      });
+
+      await runtime.call("POST", `/sessions/${thread}/prompt`, { text: "Write it." });
+      await until(async () => (await item())?.state === "needs-you");
+      expect(await item()).toMatchObject({
+        needs: { kind: "ask", callId: "w1", tool: "write" },
+        tier: "interrupt",
+        line: { text: "asks to write plan.md" },
+      });
+      await runtime.call("POST", "/asks/w1", { verdict: "granted", scope: "once" });
+      await until(async () => (await item())?.state === "delivered");
+      const delivered = await item();
+      expect(delivered).toMatchObject({
+        line: { text: "Wrote the plan." },
+        delivery: expect.any(String),
+      });
+      const threads = (await stead.call<FeedPage>("GET", "/feed")).items.filter(
+        ({ about }) => about.kind === "thread",
+      );
+      expect(threads.map(({ id }) => id)).toEqual([delivered?.id]);
+
+      const opened = await stead.call<{ item: FeedItem; settings: Setting[] }>(
+        "POST",
+        `/feed/${delivered?.id}/set-out`,
+      );
+      const [conversation] = opened.settings;
+      expect(runtime.proposed()).toEqual([
+        expect.objectContaining({
+          id: conversation?.id,
+          creature: "lark",
+          sessionId: thread,
+          what: expect.objectContaining({ kind: "thread", ref: thread }),
+          place: { kind: "project", creature: "lark", directory: project.cwd },
+        }),
+      ]);
+      expect(opened.item).toMatchObject({
+        id: delivered?.id,
+        openedAt: expect.any(String),
+        set: { out: true, things: [{ setting: conversation?.id, standing: "out" }] },
+      });
+
+      const taken = await stead.call<{ item: FeedItem }>("POST", `/feed/${delivered?.id}/take-in`);
+      expect(taken.item.set).toMatchObject({
+        out: false,
+        things: [{ setting: conversation?.id, standing: "ready" }],
+      });
+      expect(await runtime.call<{ settings: Setting[] }>("GET", "/show")).toMatchObject({
+        settings: [],
+      });
     } finally {
       await stead.close();
       await runtime.close();

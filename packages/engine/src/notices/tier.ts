@@ -8,7 +8,12 @@ export type NoticeSubject =
   | { kind: "chore"; need: NeedsYouKind; runHeld: boolean }
   | { kind: "run"; notify: NotifyChoice; needsKeeper: boolean }
   | { kind: "inbox" }
-  | { kind: "question" };
+  | { kind: "question" }
+  | { kind: "delivery" }
+  | { kind: "stop" }
+  | { kind: "reply" }
+  | { kind: "working" }
+  | { kind: "honour" };
 
 export function noticeTierOf(subject: NoticeSubject): NotificationTier {
   switch (subject.kind) {
@@ -20,6 +25,13 @@ export function noticeTierOf(subject: NoticeSubject): NotificationTier {
       return choreNeedTierOf(subject.need, subject.runHeld);
     case "run":
       return runTierOf(subject.notify, subject.needsKeeper);
+    case "delivery":
+    case "stop":
+      return "digest";
+    case "reply":
+    case "working":
+    case "honour":
+      return "log";
   }
 }
 

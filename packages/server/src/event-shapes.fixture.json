@@ -690,6 +690,443 @@
         "folded": "number"
       }
     ],
+    "feed.item": [
+      {
+        "change": "string",
+        "item": {
+          "about": {
+            "kind": "string",
+            "turn": "string"
+          },
+          "aged": "boolean",
+          "at": "string",
+          "changedAt": "string",
+          "creature": "string",
+          "delivery": "null",
+          "directory": "string",
+          "files": [],
+          "held": "boolean",
+          "id": "string",
+          "line": "null",
+          "needs": "null",
+          "openedAt": "null",
+          "project": "null",
+          "putAwayAt": "null",
+          "quietedAt": "null",
+          "seenAt": "null",
+          "seq": "number",
+          "session": "string",
+          "set": "null",
+          "settledAt": "null",
+          "stale": "boolean",
+          "state": "string",
+          "stateAt": "string",
+          "tier": "string",
+          "title": "string"
+        }
+      },
+      {
+        "change": "string",
+        "item": {
+          "about": {
+            "kind": "string"
+          },
+          "aged": "boolean",
+          "at": "string",
+          "changedAt": "string",
+          "creature": "string",
+          "delivery": "string",
+          "directory": "string",
+          "files": [
+            {
+              "added": "number",
+              "deleted": "number",
+              "path": "string"
+            }
+          ],
+          "held": "boolean",
+          "id": "string",
+          "line": {
+            "at": "string",
+            "by": "string",
+            "since": "string",
+            "text": "string"
+          },
+          "needs": "null",
+          "openedAt": "string",
+          "project": "null",
+          "putAwayAt": "null",
+          "quietedAt": "null",
+          "seenAt": "string",
+          "seq": "number",
+          "session": "string",
+          "set": {
+            "by": "string",
+            "out": "boolean",
+            "things": [
+              {
+                "kind": "string",
+                "ref": "string",
+                "setting": "null",
+                "standing": "string",
+                "title": "string"
+              },
+              {
+                "kind": "string",
+                "ref": "string",
+                "setting": "string",
+                "standing": "string",
+                "title": "null"
+              }
+            ]
+          },
+          "settledAt": "string",
+          "stale": "boolean",
+          "state": "string",
+          "stateAt": "string",
+          "tier": "string",
+          "title": "string"
+        }
+      },
+      {
+        "change": "string",
+        "item": {
+          "about": {
+            "kind": "string",
+            "routineId": "string",
+            "runId": "string"
+          },
+          "aged": "boolean",
+          "at": "string",
+          "changedAt": "string",
+          "creature": "string",
+          "delivery": "null",
+          "directory": "string",
+          "files": [],
+          "held": "boolean",
+          "id": "string",
+          "line": {
+            "at": "string",
+            "by": "string",
+            "since": "string",
+            "text": "string"
+          },
+          "needs": {
+            "callId": "string",
+            "kind": "string",
+            "tool": "string"
+          },
+          "openedAt": "null",
+          "project": "string",
+          "putAwayAt": "null",
+          "quietedAt": "string",
+          "seenAt": "null",
+          "seq": "number",
+          "session": "string",
+          "set": "null",
+          "settledAt": "null",
+          "stale": "boolean",
+          "state": "string",
+          "stateAt": "string",
+          "tier": "string",
+          "title": "string"
+        }
+      },
+      {
+        "change": "string",
+        "item": {
+          "about": {
+            "kind": "string",
+            "promise": "string",
+            "questionId": "string"
+          },
+          "aged": "boolean",
+          "at": "string",
+          "changedAt": "string",
+          "creature": "string",
+          "delivery": "null",
+          "directory": "null",
+          "files": [],
+          "held": "boolean",
+          "id": "string",
+          "line": "null",
+          "needs": {
+            "choices": [
+              {
+                "id": "string",
+                "label": "string"
+              }
+            ],
+            "kind": "string",
+            "questionId": "string"
+          },
+          "openedAt": "null",
+          "project": "null",
+          "putAwayAt": "null",
+          "quietedAt": "null",
+          "seenAt": "null",
+          "seq": "number",
+          "session": "null",
+          "set": "null",
+          "settledAt": "null",
+          "stale": "boolean",
+          "state": "string",
+          "stateAt": "string",
+          "tier": "string",
+          "title": "string"
+        }
+      },
+      {
+        "change": "string",
+        "item": {
+          "about": {
+            "kind": "string"
+          },
+          "aged": "boolean",
+          "at": "string",
+          "changedAt": "string",
+          "creature": "null",
+          "delivery": "null",
+          "directory": "null",
+          "files": [],
+          "held": "boolean",
+          "id": "string",
+          "line": {
+            "at": "string",
+            "by": "string",
+            "since": "string",
+            "text": "string"
+          },
+          "needs": {
+            "kind": "string",
+            "pending": "number"
+          },
+          "openedAt": "null",
+          "project": "null",
+          "putAwayAt": "string",
+          "quietedAt": "null",
+          "seenAt": "null",
+          "seq": "number",
+          "session": "null",
+          "set": "null",
+          "settledAt": "null",
+          "stale": "boolean",
+          "state": "string",
+          "stateAt": "string",
+          "tier": "string",
+          "title": "string"
+        }
+      },
+      {
+        "change": "string",
+        "item": {
+          "about": {
+            "honour": {
+              "holder": "string",
+              "kind": "string",
+              "tier": "number",
+              "with": "string"
+            },
+            "kind": "string"
+          },
+          "aged": "boolean",
+          "at": "string",
+          "changedAt": "string",
+          "creature": "string",
+          "delivery": "null",
+          "directory": "null",
+          "files": [],
+          "held": "boolean",
+          "id": "string",
+          "line": {
+            "at": "string",
+            "by": "string",
+            "since": "string",
+            "text": "string"
+          },
+          "needs": "null",
+          "openedAt": "null",
+          "project": "null",
+          "putAwayAt": "null",
+          "quietedAt": "null",
+          "seenAt": "null",
+          "seq": "number",
+          "session": "null",
+          "set": "null",
+          "settledAt": "string",
+          "stale": "boolean",
+          "state": "string",
+          "stateAt": "string",
+          "tier": "string",
+          "title": "string"
+        }
+      },
+      {
+        "change": "string",
+        "item": {
+          "about": {
+            "kind": "string",
+            "routineId": "string",
+            "runId": "null"
+          },
+          "aged": "boolean",
+          "at": "string",
+          "changedAt": "string",
+          "creature": "string",
+          "delivery": "null",
+          "directory": "string",
+          "files": [],
+          "held": "boolean",
+          "id": "string",
+          "line": "null",
+          "needs": {
+            "kind": "string",
+            "routineId": "string"
+          },
+          "openedAt": "null",
+          "project": "null",
+          "putAwayAt": "null",
+          "quietedAt": "null",
+          "seenAt": "null",
+          "seq": "number",
+          "session": "null",
+          "set": "null",
+          "settledAt": "null",
+          "stale": "boolean",
+          "state": "string",
+          "stateAt": "string",
+          "tier": "string",
+          "title": "string"
+        }
+      },
+      {
+        "change": "string",
+        "item": {
+          "about": {
+            "kind": "string",
+            "routineId": "string",
+            "runId": "string"
+          },
+          "aged": "boolean",
+          "at": "string",
+          "changedAt": "string",
+          "creature": "string",
+          "delivery": "null",
+          "directory": "string",
+          "files": [],
+          "held": "boolean",
+          "id": "string",
+          "line": "null",
+          "needs": {
+            "kind": "string",
+            "routineId": "string",
+            "runId": "string"
+          },
+          "openedAt": "null",
+          "project": "null",
+          "putAwayAt": "null",
+          "quietedAt": "null",
+          "seenAt": "null",
+          "seq": "number",
+          "session": "string",
+          "set": "null",
+          "settledAt": "null",
+          "stale": "boolean",
+          "state": "string",
+          "stateAt": "string",
+          "tier": "string",
+          "title": "string"
+        }
+      },
+      {
+        "change": "string",
+        "item": {
+          "about": {
+            "kind": "string",
+            "routineId": "string",
+            "runId": "null"
+          },
+          "aged": "boolean",
+          "at": "string",
+          "changedAt": "string",
+          "creature": "string",
+          "delivery": "null",
+          "directory": "null",
+          "files": [],
+          "held": "boolean",
+          "id": "string",
+          "line": "null",
+          "needs": {
+            "kind": "string",
+            "routineId": "string"
+          },
+          "openedAt": "null",
+          "project": "null",
+          "putAwayAt": "null",
+          "quietedAt": "null",
+          "seenAt": "null",
+          "seq": "number",
+          "session": "null",
+          "set": "null",
+          "settledAt": "null",
+          "stale": "boolean",
+          "state": "string",
+          "stateAt": "string",
+          "tier": "string",
+          "title": "string"
+        }
+      },
+      {
+        "change": "string",
+        "item": {
+          "about": {
+            "kind": "string"
+          },
+          "aged": "boolean",
+          "at": "string",
+          "changedAt": "string",
+          "creature": "string",
+          "delivery": "null",
+          "directory": "string",
+          "files": [],
+          "held": "boolean",
+          "id": "string",
+          "line": {
+            "at": "string",
+            "by": "string",
+            "since": "string",
+            "text": "string"
+          },
+          "needs": "null",
+          "openedAt": "null",
+          "project": "null",
+          "putAwayAt": "null",
+          "quietedAt": "null",
+          "seenAt": "null",
+          "seq": "number",
+          "session": "string",
+          "set": {
+            "by": "string",
+            "out": "boolean",
+            "things": [
+              {
+                "kind": "string",
+                "ref": "string",
+                "setting": "string",
+                "standing": "string",
+                "title": "string"
+              }
+            ]
+          },
+          "settledAt": "string",
+          "stale": "boolean",
+          "state": "string",
+          "stateAt": "string",
+          "tier": "string",
+          "title": "string"
+        }
+      }
+    ],
     "creature.worksites": [
       {
         "change": "string",
@@ -1419,6 +1856,12 @@
         "id": "string",
         "mood": "string",
         "outcome": "string"
+      },
+      {
+        "by": "string",
+        "id": "string",
+        "outcome": "string",
+        "ready": "boolean"
       }
     ],
     "show.arranged": [
@@ -1508,6 +1951,30 @@
         }
       }
     ],
+    "show.ready": {
+      "setting": {
+        "at": "string",
+        "creature": "string",
+        "from": "null",
+        "id": "string",
+        "origin": "string",
+        "place": {
+          "creature": "string",
+          "kind": "string"
+        },
+        "replaces": "null",
+        "rung": "string",
+        "sessionId": "string",
+        "state": "string",
+        "until": "string",
+        "what": {
+          "kind": "string",
+          "ref": "string",
+          "title": "string"
+        },
+        "why": "string"
+      }
+    },
     "workspace.changed": {
       "paths": ["string"],
       "truncated": "boolean"

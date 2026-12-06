@@ -135,6 +135,7 @@ export {
   type ShowEvents,
   type ShowEventType,
   type ShowProposed,
+  type ShowReady,
   type ShowSettled,
   type SteadPlace,
   type SteadPlaceKind,

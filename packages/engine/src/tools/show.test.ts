@@ -163,10 +163,12 @@ describe("the show tool", () => {
       { what: plan, why: "Look.", until: "tomorrow" },
       { what: plan, why: "Look.", until: "2026-11-08T10:00:00" },
       { what: plan, why: "Look.", focus: true },
+      { why: "Look." },
+      { say: "x".repeat(141) },
     ];
     for (const args of refused) await expect(tool.execute(args)).rejects.toThrow();
     expect(settings.open()).toEqual([]);
-    expect(tool.parameters).toMatchObject({ required: ["what"] });
+    expect(tool.parameters).toMatchObject({ properties: { what: {}, say: { maxLength: 140 } } });
   });
 
   it("keeps what a second showing of the same thing leaves out", async () => {

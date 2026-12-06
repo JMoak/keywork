@@ -49,6 +49,7 @@ export {
 } from "./tier.ts";
 export {
   type AskWords,
+  askLineOf,
   askNoticeTitle,
   type ChoreNeedWords,
   type ChoreRunWords,

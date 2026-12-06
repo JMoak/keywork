@@ -5,7 +5,7 @@ import {
   followMutations,
 } from "@keywork/engine";
 import type { EventLog } from "./events.ts";
-import type { ChangesPort, ChangesSummary, FileSides } from "./host.ts";
+import type { ChangesPort, ChangesRefusal, ChangesSummary, FileSides } from "./host.ts";
 
 export interface ChangesSource {
   label: string;
@@ -25,21 +25,34 @@ export interface KnownSessions {
 
 export type ChangesSourceOf = (sessionId: string) => Promise<ChangesSource | undefined>;
 
+export type DeliveryChangesOf = (
+  sessionId: string,
+  delivery: string,
+) => Promise<ChangesSource | "no-baseline" | "no-delivery">;
+
 export const changesQuietMs = 16;
 
-export function changesPortOver(sessions: KnownSessions, source: ChangesSourceOf): ChangesPort {
-  const baselineFor = async (id: string): Promise<ChangesSource | "missing" | "no-baseline"> => {
+export function changesPortOver(
+  sessions: KnownSessions,
+  source: ChangesSourceOf,
+  delivered?: DeliveryChangesOf,
+): ChangesPort {
+  const baselineFor = async (
+    id: string,
+    delivery: string | undefined,
+  ): Promise<ChangesSource | ChangesRefusal> => {
     if (!(await sessions.has(id))) return "missing";
-    return (await source(id)) ?? "no-baseline";
+    if (delivery === undefined) return (await source(id)) ?? "no-baseline";
+    return delivered === undefined ? "no-delivery" : delivered(id, delivery);
   };
   return {
-    list: async (id) => {
-      const baseline = await baselineFor(id);
+    list: async (id, delivery) => {
+      const baseline = await baselineFor(id, delivery);
       if (typeof baseline === "string") return baseline;
       return { baseline: baseline.label, files: await baseline.changes() };
     },
-    file: async (id, path) => {
-      const baseline = await baselineFor(id);
+    file: async (id, path, delivery) => {
+      const baseline = await baselineFor(id, delivery);
       if (typeof baseline === "string") return baseline;
       const after = await baseline.after(path);
       const sides: FileSides = { before: await baseline.before(path), after };

@@ -94,11 +94,12 @@ async function setOutForAVisitor(
 }
 
 async function setOutAtThePress(
-  press: ScenePress,
+  asked: ScenePress,
   scene: KeptScene,
   seat: SceneSeat,
   mood: Mood | undefined,
 ): Promise<SceneSetOutAnswer> {
+  const press = { ...asked, settings: pressedScene(asked.settings) };
   const there = ({ what }: SceneThing) => press.stillThere(what);
   const onTheMachine = scene.things.filter((thing) => machinePaneAmong([thing]) !== undefined);
   const onTheStage = scene.things.filter((thing) => !onTheMachine.includes(thing));
@@ -144,6 +145,10 @@ async function askThenSetOut(
   if (!allowed) return;
   const there = ({ what }: SceneThing) => press.stillThere(what);
   await setOutScene(press.settings, seat, { ...scene, things: [thing] }, there, mood);
+}
+
+function pressedScene(settings: ScenePress["settings"]): ScenePress["settings"] {
+  return { propose: (proposal) => settings.propose({ ...proposal, scenePressed: true }) };
 }
 
 const nobodyToAsk =

@@ -23,6 +23,7 @@ import {
   contextMeasureOf,
   conversationEndedOf,
   conversationEndedType,
+  creatureFeed,
   creatureHandoffs,
   creatureHonours,
   creatureLedger,
@@ -36,7 +37,9 @@ import {
   defaultShareLimits,
   deliveriesFileIn,
   type EffortLevel,
+  type FeedSaid,
   type FileChange,
+  feedFileIn,
   fileHeldSource,
   fileSettingsSource,
   flushMemoryNow,
@@ -225,7 +228,7 @@ import {
   unansweredCalls,
 } from "./serve-carried-asks.ts";
 import { cataloguedInventory, catalogueFileOf, openRouterCatalogue } from "./serve-catalogue.ts";
-import { sessionChanges } from "./serve-changes.ts";
+import { deliveryChanges, sessionChanges } from "./serve-changes.ts";
 import { followConnections } from "./serve-connections.ts";
 import { requireProjectModel } from "./serve-conversation-model.ts";
 import {
@@ -245,6 +248,7 @@ import {
   servedCreatures,
   workElsewhereOf,
 } from "./serve-creatures.ts";
+import { type FeedSession, feedHostPort, followFeed, visitingFeedOf } from "./serve-feed.ts";
 import { followHonours } from "./serve-honours.ts";
 import {
   askedIn,
@@ -609,6 +613,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     takeManner: (slug, temperament) => hosted.takeManner(slug, temperament),
   };
   let stagedOf: (() => readonly StagedItem[]) | undefined;
+  let feedLine: ((session: string, text: string) => FeedSaid | undefined) | undefined;
   const sessionDir = sessionDirOf(options);
   const ownsSettings = options.settings === undefined;
   const shown =
@@ -712,6 +717,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
       ),
     fileExists: fileExistsIn(options.cwd),
     away,
+    say: async (session, text) => feedLine?.(session, text),
     projectThreadOpened: ({ creature, text }, store) => {
       if (names.nameOf(creature.slug) === undefined) names.learn();
       visits.opened(creature.slug, store.header.id, store.header.cwd, text);
@@ -805,6 +811,24 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     },
     askSettled: (session, callId, answer) => visitorLedger.askSettled(session, callId, answer),
   };
+  const feed = creatureFeed({
+    file: feedFileIn(workspaceStateOf(place)),
+    quiet: () => notifications.state().quiet,
+    notice,
+  });
+  const followedFeed = followFeed({
+    feed,
+    log,
+    visitors: { ledger: visitorLedger, deliveries: visitorStorehouse },
+    sessionOf: (id) => sessions.feedSessionOf(id),
+    carried: carriedIn,
+    choreTitle: async (creature, routineId) => {
+      const view = await routines?.service.read(creature, routineId);
+      return view === undefined || typeof view === "string" ? undefined : view.routine?.title;
+    },
+    notice,
+  });
+  feedLine = (session, text) => followedFeed.said(session, text);
   const unfollowLedger = [
     followAsks(gate.asks, ledger, (id) => sessions.creatureSessionOf(id)),
     followLedgerEvents(log, ledger, notice),
@@ -814,7 +838,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
       ? []
       : tellingTheHomeOfVisits(
           log,
-          [visitorLedger, visitorStorehouse],
+          [visitorLedger, visitorStorehouse, visitingFeedOf(feed)],
           (id) => sessions.visitingSessionOf(id) !== undefined,
           tellingTheHome(place.userRoot, thisWorkspace),
         )),
@@ -876,6 +900,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
   const {
     followProjects,
     setOutInProject,
+    pressInProject,
     close: unfollowProjects,
     ...projectPorts
   } = servedCreatureProjects({
@@ -901,6 +926,10 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     },
     projectDeliveries: {
       visited: (project, delivered) => storehouse.visited(project, delivered),
+    },
+    projectFeed: {
+      visited: (project, items) => followedFeed.visited(project, items),
+      heardFrom: (project) => followedFeed.heardFrom(project),
     },
     shareProject: projectSharing({
       registry,
@@ -981,7 +1010,9 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
           ask: node.ask,
           notice,
         });
-  noticed.followQuestions(promises.book, await promises.start(await creatureSlugs()));
+  const knownPromises = await promises.start(await creatureSlugs());
+  noticed.followQuestions(promises.book, knownPromises);
+  followedFeed.knownQuestions(knownPromises);
   void hosted
     .keepManners()
     .catch((cause: unknown) => notice(`temperaments were not kept: ${toError(cause).message}`));
@@ -1070,6 +1101,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
       subscribe: (listener) => storehouse.subscribe(listener),
       visiting: async () => (await visitorStorehouse.list()).deliveries,
     },
+    feed: feedHostPort(feed, followedFeed, shown.settings, { press: pressInProject }),
     ledger: {
       ...conversingLedger(ledger, conversationSessions),
       visiting: async (_visitor, creature) =>
@@ -1117,6 +1149,8 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
       await routines?.close();
       await node.usage.flush();
       node.learning.close();
+      followedFeed.close();
+      feed.close();
       for (const unfollow of unfollowLedger) unfollow();
       ledger.close();
       visitorLedger.close();
@@ -1214,8 +1248,10 @@ function sessionVerbsHost(
       moveLeaf: (id, entryId) => onLive(id, (live) => live.moveLeaf(entryId)),
     }),
     changes: {
-      ...changesPortOver({ has: async (id) => (await sessions.bound(id)) !== undefined }, (id) =>
-        sessions.changesSource(id),
+      ...changesPortOver(
+        { has: async (id) => (await sessions.bound(id)) !== undefined },
+        (id) => sessions.changesSource(id),
+        (id, delivery) => sessions.deliveryChangesSource(id, delivery),
       ),
       verdict: (id, verdict) => onLive(id, (live) => live.verdict(verdict)),
     },
@@ -1313,6 +1349,7 @@ interface SessionSeams {
   fileExists?(ref: string): Promise<boolean>;
   projectThreadOpened?(request: ProjectWorkRequest, store: SessionStore): void;
   away?(): KeeperAway | undefined;
+  say?(session: string, text: string): Promise<FeedSaid | undefined>;
 }
 
 class LiveSessions {
@@ -1569,6 +1606,24 @@ class LiveSessions {
     return { creature: tag.creature, directory: store.header.cwd, parent };
   }
 
+  feedSessionOf(id: string): FeedSession | undefined {
+    const store = this.runningStoreOf(id);
+    if (store === undefined) return undefined;
+    const parent = store.header.spawnedBy?.sessionId ?? null;
+    const tagged = parent === null ? store : this.runningStoreOf(parent);
+    const entries = tagged?.entries() ?? [];
+    const tag = workingCreatureOf(entries);
+    if (tagged === undefined || tag === undefined) return undefined;
+    return {
+      creature: tag.creature,
+      kind: tag.kind === "child" ? "thread" : tag.kind,
+      parent,
+      directory: store.header.cwd,
+      title: tagged.name() ?? null,
+      visitor: projectThreadTag(entries)?.creature.workspace ?? null,
+    };
+  }
+
   visitingSessionOf(id: string): WorksiteSessionFacts | undefined {
     const store = this.runningStoreOf(id);
     if (store === undefined) return undefined;
@@ -1605,6 +1660,16 @@ class LiveSessions {
     const session = await this.bound(id);
     if (composition.checkpoints === undefined || session === undefined) return undefined;
     return sessionChanges(composition.checkpoints, composition.scope, session);
+  }
+
+  async deliveryChangesSource(
+    id: string,
+    delivery: string,
+  ): Promise<ChangesSource | "no-baseline" | "no-delivery"> {
+    const { composition } = await this.composed();
+    const session = await this.bound(id);
+    if (composition.checkpoints === undefined || session === undefined) return "no-baseline";
+    return deliveryChanges(composition.checkpoints, composition.scope, session, delivery);
   }
 
   async bound(id: string): Promise<ServedSession | undefined> {
@@ -1763,7 +1828,8 @@ class LiveSessions {
     const { settings, temperamentOf, places, fileExists, away } = this.seams;
     if (settings === undefined) return undefined;
     const sessionId = store.header.id;
-    const shared = { sessionId, places, fileExists, away, settings: () => settings };
+    const say = async (text: string) => this.seams.say?.(sessionId, text);
+    const shared = { sessionId, places, fileExists, away, say, settings: () => settings };
     const visiting = projectThreadTag(store.entries())?.creature;
     const seat = visiting === undefined ? undefined : this.seams.visiting?.(visiting, store);
     if (visiting !== undefined && seat !== undefined) {

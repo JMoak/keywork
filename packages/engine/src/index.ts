@@ -210,6 +210,7 @@ export {
   skillConventionDirs,
   skillTool,
 } from "./extensions/skills.ts";
+export * from "./feed/index.ts";
 export {
   type AdapterOptions,
   type CredentialMaterial,

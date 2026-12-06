@@ -23,6 +23,7 @@ export function shownTool(target: ShowTarget): Tool {
       const away = target.away?.();
       return [
         listed(settings.standingFor(target), target.creature),
+        ...readyListed(settings.readyFor(target), target.creature),
         ...scenesListedWords(target),
         ...(away === undefined ? [] : [awayShownWords(away)]),
       ].join("\n");
@@ -52,6 +53,27 @@ function headingOf(out: readonly Stood[]): string {
   const places =
     outside === 0 ? " beside this conversation" : `, ${outside} outside in windows of their own`;
   return `${lines}${places}, oldest first, one JSON object to a line:`;
+}
+
+function readyListed(ready: readonly Setting[], caller: string | null): string[] {
+  if (ready.length === 0) return [];
+  const heading =
+    ready.length === 1
+      ? "1 thing waits ready on his feed, not yet opened: he is at other work, and one press on the feed sets it out:"
+      : `${ready.length} things wait ready on his feed, not yet opened: he is at other work, and one press on the feed sets them out:`;
+  return [
+    heading,
+    ...ready.map(({ id, what, why, place, at }) =>
+      JSON.stringify({
+        id,
+        what: brieflyOf(what),
+        why,
+        state: "ready",
+        at,
+        place: placeSaid(place, caller),
+      }),
+    ),
+  ];
 }
 
 const noteWordsShown = 120;

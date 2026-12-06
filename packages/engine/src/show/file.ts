@@ -72,8 +72,12 @@ export function keptSettingsText(kept: KeptSettings): string {
 export function keptSettingsOf(text: string): KeptSettings {
   const parsed = keptFile.safeParse(JSON.parse(text));
   if (!parsed.success) throw new Error(firstIssueOf(parsed.error));
-  const { settings, spent } = parsed.data;
-  return { settings: settings.map(keptSettingOf), spent };
+  const { settings, spent, ready } = parsed.data;
+  return {
+    settings: settings.map(keptSettingOf),
+    spent,
+    ...(ready !== undefined && { ready: ready.map(keptSettingOf) }),
+  };
 }
 
 const keptVersion = 1;
@@ -109,7 +113,7 @@ const keptSetting = z.object({
   why: z.string(),
   at: z.string(),
   until: keptUntil,
-  state: z.enum(["live", "pinned"]),
+  state: z.enum(["live", "pinned", "ready"]),
   from: z.string().nullable(),
   origin: z.enum(settingOrigins),
   replaces: z.string().nullable(),
@@ -136,6 +140,7 @@ const keptFile = z.object({
   version: z.literal(keptVersion),
   settings: z.array(keptSetting),
   spent: z.array(z.object({ owner: z.string().min(1), at: z.string() })),
+  ready: z.array(keptSetting).optional(),
 });
 
 function keptSettingOf(kept: z.infer<typeof keptSetting>): Setting {

@@ -23,6 +23,9 @@ export function awayArrangeWords(away: KeeperAway): string {
   return `Not arranged: ${awayClause(away)}, so nothing moves on their screen; your windows stay where they stand, and your work is kept for their return.`;
 }
 
+export const behindArrangeWords =
+  "Not arranged: the keeper is at other work with the app behind it, so nothing moves on their screen; your windows stay where they stand, and what you show meanwhile waits ready on their feed until they press it.";
+
 export function awayShownWords(away: KeeperAway): string {
   return `${capitalized(awayClause(away))}: nothing of yours rises on their screen meanwhile, and what you set out waits beside the conversation for their return.`;
 }

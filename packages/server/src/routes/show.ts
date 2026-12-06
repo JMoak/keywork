@@ -28,8 +28,14 @@ import {
 
 export type ShowPort = Pick<
   SettingStore,
-  "open" | "answer" | "keeperOpens" | "placed" | "clearSignal"
+  "open" | "answer" | "keeperOpens" | "placed" | "clearSignal" | "inFront"
 >;
+
+const frontBody: JsonSchema = {
+  type: "object",
+  required: ["front"],
+  properties: { front: { type: "boolean" } },
+};
 
 const answerBody: JsonSchema = {
   type: "object",
@@ -112,6 +118,20 @@ export const showRoutes = [
       "503": unserved,
     },
   },
+  {
+    method: "PUT",
+    path: "/show/front",
+    operationId: "reportFront",
+    summary:
+      "The app tells the engine whether the stead is in front: `{ front: true }` while a console window is the system's foreground window, `{ front: false }` while the console is hidden, minimised or behind other work. While it is behind, a creature's `show` sets nothing out: what it shows waits ready on its feed item (`show.ready`, `GET /feed`) until the keeper presses the item (`POST /feed/{id}/set-out`), and the tool tells the creature it is ready and not yet opened; a thing already out that is shown again changes in place as before. Its `arrange` moves no window while it is behind and says why; marks, signals and small moves still apply. In front, and on an engine told nothing, `show` and `arrange` behave as before. The keeper's own openings are always set out. A bound project's runtime is told on its own: a console that draws a project's windows sends it there too. Kept in memory only, so an engine that restarts behaves as in front until told again; a console sends it on attach and whenever it moves to the front or behind. Fires no event. Since contract 1.44.",
+    authenticated: true,
+    requestBody: frontBody,
+    responses: {
+      "204": "Noted.",
+      "400": "The body is not `{ front }` with a boolean.",
+      "503": unserved,
+    },
+  },
 ] as const satisfies readonly RouteSpec[];
 
 export function showFamily(
@@ -140,6 +160,12 @@ export function showFamily(
           const refusal = await port.placed(sessionId, report);
           return refusal === undefined ? kept() : json(showRefusalStatus[refusal.refused], refusal);
         }),
+        reportFront: served(async (port, request) => {
+          const front = fieldsOf<{ front: unknown }>(await bodyOf(request))?.front;
+          if (typeof front !== "boolean") return json(400, { error: unreadableFront });
+          port.inFront(front);
+          return kept();
+        }),
       };
     },
   };
@@ -152,6 +178,8 @@ export function recordedShowEvents(log: Pick<EventLog, "record">): ShowEventSink
 
 const unreadableOpening =
   "the body is { what: { kind, ref, title? }, from, rung? } with rung unfold";
+
+const unreadableFront = "the body is { front } with true or false";
 
 const unreadableAnswer = "the body is { outcome } with seen, pinned, unpinned or dismissed";
 

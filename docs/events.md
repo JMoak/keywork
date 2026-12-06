@@ -790,7 +790,7 @@ port notifies its subscribers. Since contract 1.8.
 | Field | Type | Meaning |
 |---|---|---|
 | `slug` | `string` | The creature. |
-| `change` | `"created" | "started" | "stopped" | "removed" | "shared" | "unanswered" | "reach"` | What happened.| "updated" \| "paused" \| "resumed" \| "removed" \| "conversation" \| "threads"` | Why: `created` after `POST /creatures`; `updated` after `PATCH /creatures/{slug}` (a rename, a body or a policy change, since contract 1.14), and when the creature takes on another temperament of its range (`arrange`'s `temperament`, or `PUT /creatures/{slug}/manner` from a bound project) or settles back to its favourite after half an hour without a turn, so `manner` reads differently (since contract 1.41); `paused` and `resumed` after `POST /creatures/{slug}/pause` and `/resume` (since contract 1.14); `removed` after a confirmed `DELETE /creatures/{slug}`; `conversation` when the first `GET /creatures/{slug}` opened the conversation (a read with one idempotent side effect, kept for milestone one); `threads` when a thread was opened or finished (its summary entry reached the conversation). |
+| `change` | `"created" \| "updated" \| "paused" \| "resumed" \| "removed" \| "conversation" \| "threads"` | Why: `created` after `POST /creatures`; `updated` after `PATCH /creatures/{slug}` (a rename, a body or a policy change, since contract 1.14), and when the creature takes on another temperament of its range (`arrange`'s `temperament`, or `PUT /creatures/{slug}/manner` from a bound project) or settles back to its favourite after half an hour without a turn, so `manner` reads differently (since contract 1.41); `paused` and `resumed` after `POST /creatures/{slug}/pause` and `/resume` (since contract 1.14); `removed` after a confirmed `DELETE /creatures/{slug}`; `conversation` when the first `GET /creatures/{slug}` opened the conversation (a read with one idempotent side effect, kept for milestone one); `threads` when a thread was opened or finished (its summary entry reached the conversation). |
 
 ### creature.handoff
 
@@ -954,6 +954,62 @@ only: a delivery grants, widens and implies nothing. Server event (`sessionId` i
 | `delivery.about` | `object` | `{ kind: "conversation" }`, `{ kind: "thread" }` or `{ kind: "chore", routineId, runId }`. |
 | `delivery.openedAt` | `string \| null` | When the keeper opened it; `null` until then, kept across a restart. |
 | `folded` | `number` | How many of that creature's deliveries have folded out of the list so far. |
+
+### feed.item
+
+Fires when an item of the feed was added, changed, put away, folded out of the kept list or dropped,
+so a console that draws the feed follows it without re-fetching `GET /feed`, which serves the kept
+items for a cold start (and, with `?after=<seq>`, what changed since a cursor). The feed is where
+everything the creatures of this workspace do or need reaches the keeper: one item for each piece of
+work (a turn of a creature's own conversation, a thread, a chore run, a thread in a bound project),
+added once and changed in place, and one for each thing that has no session (a repair question, a
+chore held on its grant set or with an invalid file, the memory inbox at three waiting, an honour).
+It is built from the events and records the engine already has: turns (`turn.started`,
+`turn.completed` with its `delivery`, `turn.interrupted`, `engine.error`), `creature.ledger` (every
+question of work on this server), `creature.deliveries`, `routine.fired`, `routine.finished`,
+`routine.needs`, `creature.promises`, `memory.inbox`, `creature.honours`, and `show.*` for the
+windows that belong to each item. A conversation turn started by a thread's report makes no item
+unless it asks, delivers or stops; a turn carrying on one the engine stopped in continues that
+item; a sub-agent's work belongs to the item of the session that delegated it. A thread in a bound
+project is that project's runtime's own item: the runtime makes it from its own turns, questions,
+deliveries and windows, exactly as here, and this server carries it as it reads that runtime
+(`GET /feed?visitor=<this workspace>`, after a cursor, on the visits it already makes for the
+ledger and the storehouse), so it reads working, needs-you, delivered, replied or stopped as each
+turn there goes, with its times from there; its `session` and every `ref` of its set are that
+runtime's, and pressing it here passes the press to that runtime. When the server starts, an item of
+this server left working by a stopped server reads `stopped`, unless a question of it was carried
+through the stop; a bound project's runtime settles its own the same way when it starts, and this
+server carries that at its next visit. The
+server keeps the feed for the workspace under the node's state (`creatures/feed.json`), saved on
+every change, so it outlives a restart; it began empty with contract 1.44 and is never rebuilt from
+history. It rings nothing: ringing stays with `notifications.notice`. For display only: an item
+grants, widens and implies nothing, and a question is answered where it was asked. Server event
+(`sessionId` is `""`). Since contract 1.44.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `change` | `"added" \| "changed" \| "put-away" \| "folded" \| "dropped"` | `put-away` when the keeper (`POST /feed/{id}/put-away`) or the engine (a question answered, a need gone, or by age, with `item.aged` true) put it away; `folded` when a put-away item left the kept list (each creature keeps its newest 200 put away and counts the rest in `GET /feed`'s `folded`); `dropped` when it left with a removed creature. |
+| `item.id` | `string` | Stable for the life of the item. |
+| `item.seq` | `number` | The feed's cursor: rises with every change of any item, so `GET /feed?after=<seq>` answers what changed since. |
+| `item.creature` | `string \| null` | The creature's slug; `null` for the memory inbox and the stead's own honours. |
+| `item.about` | `object` | `{ kind: "conversation", turn }` (`turn` the prompt's entry id), `{ kind: "thread" }`, `{ kind: "chore", routineId, runId }` (`runId` null for a chore held with no run), `{ kind: "upkeep", questionId, promise }`, `{ kind: "memory" }` or `{ kind: "honour", honour: { holder, kind, tier, with } }`. |
+| `item.title` | `string` | Plain words for the work: the thread's or chore's title, the opening words of what was asked, the question's sentence, the honour. |
+| `item.state` | `"working" \| "needs-you" \| "delivered" \| "replied" \| "stopped" \| "earned"` | `needs-you` while a question of the work waits; `working` while a turn runs; then how its last turn ended: a delivery, words only, or an interruption or error. An item put away is history, whatever its state. A thread in a bound project takes its state from that project's runtime's own item for it. |
+| `item.line` | `{ text, by, at, since } \| null` | One line of at most 140 characters: the creature's own (`by: "creature"`, from `show`'s `say`) or the engine's plain words for the change (`by: "engine"`: the delivery's line, the reply's first sentence, what is asked, the error). The creature's own line says where the work stands while a turn runs; when the turn ends the line becomes the engine's for that end (delivered: the delivery's line; replied: the reply's first sentence; stopped: the error), so an ended item never reads as still under way. A thread in a bound project takes its line from that project's runtime, which does the same. A line that replaces another within two minutes keeps the earlier `since`, so a console plays a line's arrival only when `at` equals `since`. |
+| `item.needs` | `object \| null` | With `needs-you` only, the oldest thing waiting: `{ kind: "ask", callId, tool }` (answered with `POST /asks/{callId}`, on the project's server when `project` is set), `{ kind: "grants", routineId }`, `{ kind: "run", routineId, runId }`, `{ kind: "invalid", routineId }`, `{ kind: "question", questionId, choices }` (`POST /creatures/{slug}/questions/{id}`) or `{ kind: "review", pending }`. |
+| `item.tier` | `"interrupt" \| "digest" \| "log"` | By the rules `notifications.notice` uses, extended: `needs-you` takes its notice's tier, a chore run's end its run row's `notify.tier`, and otherwise `delivered` and `stopped` are `digest` and `working`, `replied` and `earned` are `log`. A quieted item reads `log`. |
+| `item.held` | `boolean` | True when its state last changed while quiet hours or do not disturb held, for a tier other than `log`; every held item turns false when quiet ends. Never true for a quieted item. |
+| `item.stale` | `boolean` | A working item with no sign of life for ten minutes (no streamed delta, tool call, line or window); it clears at the next. A thread in a bound project is stale when that runtime's item is, or when that runtime has not answered this server's visits for ten minutes. A mark, not a state. |
+| `item.session` | `string \| null` | The session the work lives in, on the project's server when `project` is set. |
+| `item.project` | `string \| null` | The bound project's id when the work runs in that project's runtime. |
+| `item.directory` | `string \| null` | The folder the work was done in. |
+| `item.delivery` | `string \| null` | The storehouse delivery it made. |
+| `item.files` | `{ path, added, deleted }[]` | That delivery's files, relative to `directory`. |
+| `item.set` | `object \| null` | The windows that belong to it: `{ by, out, things }`. `by` is `creature` when the creature showed something in that work and `engine` for the default the engine plans when it showed nothing; `out` is true while any thing stands out; each thing is `{ setting, standing, kind, ref, title }`, `standing` `out`, `ready` (kept, not out: `show.ready`) or `planned` (the engine's default, `setting` null until he presses). A delivery plans a diff per file of that delivery, at most three, the most lines changed first, with `ref` the route that serves it (`/sessions/<session>/changes/file?path=<path>&delivery=<id>`), and its conversation; needs-you, a stop and a reply plan the conversation; a chore held with no run plans the chore; the memory inbox plans the memory pane. `POST /feed/{id}/set-out` and `/take-in` move it. For a thread in a bound project every `setting` and `ref` is that project's runtime's: the diff and the conversation are served there, and the settings fire `show.*` there. |
+| `item.at`, `item.stateAt`, `item.changedAt` | `string` | When it was added, when its state last changed (a console moves and rings an item only when this moves), and when anything about it last changed. |
+| `item.settledAt` | `string \| null` | When it reached `delivered`, `replied`, `stopped` or `earned`; null while working or needing the keeper. |
+| `item.seenAt`, `item.openedAt`, `item.quietedAt`, `item.putAwayAt` | `string \| null` | When it was last seen since its state changed (`POST /feed/{id}/seen`), when the keeper last pressed it (`set-out`), when he quieted it (`POST /feed/{id}/quiet`; a quieted item changes silently until it needs him), and when it was put away (a later change of state brings it back). |
+| `item.aged` | `boolean` | True when the engine put it away by age, so a console lets it leave quietly: a settled item (`delivered`, `replied`, `stopped`, `earned`) twenty minutes after it was seen, and, beyond 100 settled items on the feed, the oldest, seen or not. An item never seen is not aged; one that needs the keeper never is; one whose set stands out waits until it is taken in. A thread in a bound project is aged here by its own `seenAt`, and also when that project's runtime ages its own item for it. The engine checks once a minute, and the bound of 100 also as each item settles. False otherwise, and again when the item comes back. |
 
 ### creature.worksites
 
@@ -1374,7 +1430,7 @@ kept, fires `shared` (since contract 1.42). A sealed workshop fires `reach` (sin
 
 | Field | Type | Meaning |
 |---|---|---|
-| `change` | `"created" \| "started" \| "stopped" \| "removed" \| "shared" \| "unanswered"` | What happened. `removed` carries the record as it was, with `state: "stopped"`. `shared`: the workshop was made again from a saved copy of its own disk with one more folder shared in (`GET /workshops/{id}` lists them in `workspace.shares`). `unanswered`: it runs but does not answer even after it was stopped and woken once. `reach`: what it may reach changed, or a question about a refused host was asked. |
+| `change` | `"created" \| "started" \| "stopped" \| "removed" \| "shared" \| "unanswered" \| "reach"` | What happened. `removed` carries the record as it was, with `state: "stopped"`. `shared`: the workshop was made again from a saved copy of its own disk with one more folder shared in (`GET /workshops/{id}` lists them in `workspace.shares`). `unanswered`: it runs but does not answer even after it was stopped and woken once. `reach`: what it may reach changed, or a question about a refused host was asked. |
 | `workshop.id` | `string` | The workshop, `<creature>-<6 hex>`. |
 | `workshop.creature` | `string` | The one creature it belongs to; two creatures never share a workshop. |
 | `workshop.substrate` | `"sbx" \| "compose" \| "host"` | `sbx` is a sealed microVM; `host` is a bare directory on the node. |
@@ -1532,7 +1588,7 @@ the computer, and it changes nothing in the world, so it asks no permission and 
 attention instead. While quiet hours or do not disturb hold (`notifications.quiet`), a creature's own
 `show` sets things out beside the conversation as cards, with no `where: "outside"`, seat or size and
 a rung no higher than `card`, and its `arrange` moves nothing, so nothing rises by itself while the
-keeper is away; what the keeper opens still rises (since contract 1.41). The record lives on the server, not in a pane
+keeper is away; what the keeper opens still rises (since contract 1.41). While the app has said the stead is behind his other work (`PUT /show/front` with `front: false`, since contract 1.44), a creature's own `show` sets out nothing new: what it shows waits ready on its feed item (`show.ready`, `GET /feed`) until the keeper presses the item, and a thing already out that is shown again changes in place as before; its `arrange` moves no window (a layout, `back`, `rest`) and says why, while marks, signals and small moves still reach the windows that are out, and a scene it sets out waits ready the same way. A bound project's runtime holds its own threads' windows by what it was told, so a console that draws a project's windows tells that runtime too. The record lives on the server, not in a pane
 (`adr.keeper-facing-items-come-from-the-wire-never-a-pane`): `GET /show` seats every setting still
 out on a cold start, and a client follows this event and `show.settled` after that. Unlike the
 process-level events above, both are scoped to a session: the envelope's `sessionId` is the thread
@@ -1667,6 +1723,23 @@ when the session named how the pane should leave. Since contract 1.27.
 | `outcome` | `"seen" \| "pinned" \| "unpinned" \| "dismissed" \| "withdrawn"` | `seen`, `unpinned` and `dismissed` take it out of the yard; `pinned` keeps it out until the keeper unpins or dismisses it; `withdrawn` takes it out without the keeper. |
 | `mood` | `"calm" \| "brisk" \| "eager" \| "playful" \| "urgent" \| "decisive" \| "tentative"`, optional | How the pane leaves, motion only, when the session took it back with `withdraw`: the mood it named, else the temperament its creature is in now (its `manner`). Absent for every other settling and for a session with no creature that named none; absent, it leaves in the mood it arrived with. Since contract 1.33. |
 | `by` | `"keeper" \| "creature" \| "time"` | `keeper` for every answer, for a live setting withdrawn because its session was removed (`DELETE /sessions/{id}`, or its creature removed), and for one a keeper's opening of the same thing replaced; `creature` when the model working the thread replaced it (a creature's, or a plain session's) or its `rests` thread came to rest (a turn ended with nothing queued); `time` when its `until` time came. |
+| `ready` | `true`, optional | Present when the keeper took the setting back into its feed item (`POST /feed/{id}/take-in`): it leaves the screen as a withdrawal does, nothing is settled and the session is told nothing, and `show.ready` follows with the setting kept ready under the same id, to come out again at his next press. Since contract 1.44. |
+
+### show.ready
+
+A setting is kept ready on its feed item and is not out: the creature set it out while the stead was
+behind (`PUT /show/front` with `front: false`), so it waits for the keeper's press, or the keeper took
+it back in. The payload is the whole setting, `state: "ready"`, under the id it keeps when it comes
+out again (`POST /feed/{id}/set-out` fires `show.proposed` with that id). `GET /show` lists only what
+is out; ready settings are reached through `GET /feed`, survive a restart beside the settings that
+are out, count against the creature's settings an hour when it made them, and never against twelve
+outside at once. The creature's `withdraw` may still take one back (`show.settled`), and showing the
+same thing again replaces it. Scoped to the setting's session, like `show.proposed`. Since contract
+1.44.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `setting` | `Setting` | The setting as it waits, with every field `show.proposed` carries and `state: "ready"`. |
 
 ### show.arranged
 

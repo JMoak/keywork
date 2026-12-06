@@ -13,11 +13,16 @@ import {
   type CreatureTemperamentFacts,
   type CreatureWorksite,
   deliveriesOf,
+  type FeedItem,
+  type FeedRefused,
+  type FeedSetOut,
+  feedItemsOf,
   isTemperament,
   ledgerEntriesOf,
   type ProjectWorkRequest,
   type SceneKeeping,
   type SceneKeepingInput,
+  type Setting,
   type VisitorWork,
   type WorkspaceSessionRef,
 } from "@keywork/engine";
@@ -29,6 +34,7 @@ import {
 } from "@keywork/server";
 import { canonicalPath, resolveAnchor, TrustStore } from "@keywork/shared";
 import { existingManagedHome, keyworkHome, managedHomeFolder, workspaceIdentity } from "./paths.ts";
+import type { FeedPress } from "./serve-feed.ts";
 import type { HomeManners, HomeScenes } from "./serve-visiting.ts";
 import { keyworkVersion } from "./version.ts";
 
@@ -45,7 +51,13 @@ export interface ServedCreatureProjectsOptions {
   projectHonours?: ProjectHonours | undefined;
   projectLedger?: ProjectLedger | undefined;
   projectDeliveries?: ProjectDeliveries | undefined;
+  projectFeed?: ProjectFeed | undefined;
   shareProject?: ((creature: string, folder: string) => Promise<void>) | undefined;
+}
+
+export interface ProjectFeed {
+  visited(project: string, items: readonly FeedItem[]): void;
+  heardFrom(project: string): void;
 }
 
 export interface ProjectDeliveries {
@@ -69,6 +81,11 @@ export interface ServedCreatureProjects {
   creatureProjects?: CreatureProjectsPort;
   creatureProjectWork?: CreatureProjectWorkPort;
   setOutInProject(project: string, slug: string, name: string): Promise<SceneSetOutAnswer>;
+  pressInProject(
+    project: string,
+    id: string,
+    press: FeedPress,
+  ): Promise<FeedSetOut | FeedRefused | undefined>;
   followProjects(creatures: readonly string[]): Promise<void>;
   close(): void;
 }
@@ -112,6 +129,7 @@ export function servedCreatureProjects(
       honours: options.projectHonours,
       ledger: options.projectLedger,
       deliveries: options.projectDeliveries,
+      feed: options.projectFeed,
       creatures,
       creaturesIn: (project, slugs) => creaturesWorkingIn(creatureProjects, project, slugs),
     });
@@ -132,6 +150,12 @@ export function servedCreatureProjects(
             : await sendJson(ticket, "POST", `${scenePath(slug, name)}/set-out${visitor}`);
         return setOutAnswerOf(answer?.body) ?? projectSilent;
       },
+      pressInProject: async (project, id, press) => {
+        const ticket = await projectTicket(project);
+        const path = `/feed/${encodeURIComponent(id)}/${press}`;
+        const answer = ticket === undefined ? undefined : await sendJson(ticket, "POST", path);
+        return answer === undefined ? undefined : pressAnswerOf(answer);
+      },
       followProjects: async (creatures) => {
         for (const project of await projectsWorkedIn(creatureProjects, creatures)) {
           watches.follow(project, false);
@@ -142,6 +166,7 @@ export function servedCreatureProjects(
   }
   return {
     setOutInProject: async () => projectSilent,
+    pressInProject: async () => undefined,
     followProjects: async () => {},
     close: () => {},
     creatureProjectWork: {
@@ -265,6 +290,7 @@ interface ProjectWatchOptions {
   honours?: ProjectHonours | undefined;
   ledger?: ProjectLedger | undefined;
   deliveries?: ProjectDeliveries | undefined;
+  feed?: ProjectFeed | undefined;
   creatures(): Promise<readonly string[]>;
   creaturesIn(project: string, slugs: readonly string[]): Promise<ReadonlySet<string>>;
 }
@@ -275,6 +301,8 @@ interface ProjectWatches {
 }
 
 const projectWatchMs = 1_000;
+
+const feedPagesAVisit = 5;
 
 function projectWatches(options: ProjectWatchOptions): ProjectWatches {
   const { worksites } = options;
@@ -296,7 +324,28 @@ function projectWatches(options: ProjectWatchOptions): ProjectWatches {
     await visitHonours(ticket, project);
     await visitLedgers(ticket, project);
     await visitDeliveries(ticket, project);
+    await visitFeed(ticket, project);
     return answer.working;
+  };
+  const feedSeen = new Map<string, number>();
+  const visitFeed = async (ticket: ServerTicket, project: string): Promise<void> => {
+    if (options.feed === undefined) return;
+    for (let pages = 0; pages < feedPagesAVisit; pages += 1) {
+      const after = feedSeen.get(project) ?? 0;
+      const page = visitedFeedOf(await readProjectJson(ticket, `/feed${visitor}&after=${after}`));
+      if (page === undefined) return;
+      if (page.seq < after) {
+        feedSeen.delete(project);
+        continue;
+      }
+      const slugs = page.items.flatMap(({ creature }) => creature ?? []);
+      const own = await options.creaturesIn(project, [...new Set(slugs)]);
+      const items = page.items.filter(({ creature }) => creature !== null && own.has(creature));
+      options.feed.visited(project, items);
+      feedSeen.set(project, page.seq);
+      if (!page.more) break;
+    }
+    options.feed.heardFrom(project);
   };
   const visitDeliveries = async (ticket: ServerTicket, project: string): Promise<void> => {
     if (options.deliveries === undefined) return;
@@ -394,6 +443,29 @@ function visitorWorksitesOf(
   const working = field(data, "working");
   if (!Array.isArray(worksites) || typeof working !== "number") return undefined;
   return { worksites: worksites.flatMap(visitedWorksiteOf), working };
+}
+
+function visitedFeedOf(
+  data: unknown,
+): { items: FeedItem[]; seq: number; more: boolean } | undefined {
+  const seq = field(data, "seq");
+  const more = field(data, "more");
+  if (typeof seq !== "number" || typeof more !== "boolean") return undefined;
+  return { items: feedItemsOf(field(data, "items")), seq, more };
+}
+
+function pressAnswerOf({ status, body }: Answered): FeedSetOut | FeedRefused | undefined {
+  const error = field(body, "error");
+  if (status === 409 && typeof error === "string") return { refused: "conflict", error };
+  if (status !== 200) return undefined;
+  const [item] = feedItemsOf([field(body, "item")]);
+  const settings = field(body, "settings");
+  if (item === undefined || !Array.isArray(settings)) return undefined;
+  return { item, settings: settings.filter(isSettingLike) };
+}
+
+function isSettingLike(value: unknown): value is Setting {
+  return typeof field(value, "id") === "string" && typeof field(value, "sessionId") === "string";
 }
 
 function visitorWorkOf(data: unknown): VisitorWork[] {

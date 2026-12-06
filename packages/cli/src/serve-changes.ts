@@ -1,13 +1,18 @@
 import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  type PathTurn,
   scopeContains,
   sessionBaseline,
   sessionFilesAt,
   type ToolScope,
+  type TurnProgress,
   type TurnSession,
   type TurnTrees,
   turnFactsOf,
+  turnProgressAlong,
+  turnsAlong,
+  workAcross,
 } from "@keywork/engine";
 import {
   type ChangesSource,
@@ -37,6 +42,52 @@ export function sessionChanges(
     },
     after,
   };
+}
+
+export function deliveryChanges(
+  trees: CheckpointTrees,
+  scope: ToolScope,
+  session: TurnSession,
+  delivery: string,
+): ChangesSource | "no-baseline" | "no-delivery" {
+  const path = session.store.activePath();
+  const turns = turnsAlong(path);
+  const at = turns.findIndex(({ facts }) => facts?.delivery === delivery);
+  const turn = turns[at];
+  if (turn?.facts === undefined) return "no-delivery";
+  const { facts } = turn;
+  const from = startOfDelivery(turns, turn, turnProgressAlong(path));
+  if (from === undefined) return "no-baseline";
+  const until = turns.slice(at + 1).find(({ prompt }) => prompt.checkpoint !== undefined)
+    ?.prompt.checkpoint;
+  return {
+    label: `delivery ${delivery}`,
+    changes: async () =>
+      (await workAcross(path, trees, facts, false)).files.map((file) => ({
+        ...file,
+        turn: turn.turn,
+      })),
+    before: (path) => trees.contentAt(from, path),
+    after: (path) =>
+      until === undefined
+        ? readWorkingFile(workingFileAt(scope, path), path)
+        : trees.contentAt(until, path),
+  };
+}
+
+function startOfDelivery(
+  turns: readonly PathTurn[],
+  delivering: PathTurn,
+  progress: ReadonlyMap<string, TurnProgress>,
+): string | undefined {
+  const carried = progress.get(delivering.prompt.id)?.carries ?? [];
+  const across = [...turns.filter(({ prompt }) => carried.includes(prompt.id)), delivering];
+  return across
+    .map(
+      ({ prompt, facts }) =>
+        prompt.checkpoint ?? progress.get(prompt.id)?.checkpoint ?? facts?.checkpoint,
+    )
+    .find((tree) => tree !== undefined);
 }
 
 export async function pathsTouchedSince(

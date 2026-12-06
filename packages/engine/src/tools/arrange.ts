@@ -4,6 +4,7 @@ import type { KeeperAway } from "../notices/quiet.ts";
 import {
   type Arrangement,
   type ArrangementAsk,
+  laysOut,
   type OwnPane,
   onlyGestures,
   outsideAtOnce,
@@ -37,7 +38,7 @@ import {
 } from "../show/vocabularies.ts";
 import { quoted, wordInput } from "../show/words.ts";
 import type { Tool } from "../tools.ts";
-import { awayArrangeWords } from "./away.ts";
+import { awayArrangeWords, behindArrangeWords } from "./away.ts";
 import { defineTool } from "./define.ts";
 import { forgottenWords, keptSceneWords, machinePaneOfScene, sceneNameInput } from "./scenes.ts";
 import { type ShowSettings, type ShowTarget, sceneSetOutWords } from "./show.ts";
@@ -82,6 +83,14 @@ export function arrangeTool(target: ShowTarget, told?: (fact: ToolFact) => void)
       const away = target.away?.();
       if (away !== undefined)
         return heldWhileAway(settings, target, away, { marks, signals, why: args.why });
+      if (settings.behind() && laysOut(ask))
+        return heldWhileBehind(
+          settings,
+          target,
+          { marks, signals, why: args.why },
+          ask.mood,
+          gestures,
+        );
       const arrangement = settings.arrange(target, { ...ask, gestures });
       if ("refused" in arrangement) return `Not arranged: ${arrangement.error}.`;
       const marked = marks.length === 0 ? [] : settings.mark(target, marks, false);
@@ -321,6 +330,25 @@ function heldWhileAway(
   const moved = awayArrangeWords(away);
   if (asked.marks.length === 0 && asked.signals.length === 0) return moved;
   return `${markedOnly(settings, target, asked)} ${moved}`;
+}
+
+function heldWhileBehind(
+  settings: ShowSettings,
+  target: ShowTarget,
+  asked: MarksAsked,
+  mood: Mood | undefined,
+  gestures: readonly Gestured[],
+): string {
+  const marked =
+    asked.marks.length === 0 && asked.signals.length === 0
+      ? []
+      : [markedOnly(settings, target, asked)];
+  const moved = gestures.length === 0 ? undefined : settings.arrange(target, { gestures, mood });
+  const moving =
+    moved === undefined
+      ? []
+      : ["refused" in moved ? `Not moved: ${moved.error}.` : gesturedWords(gestures, false)];
+  return [...marked, ...moving, behindArrangeWords].join(" ");
 }
 
 function markedOnly(

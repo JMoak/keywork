@@ -309,12 +309,13 @@
     },
     {
       "name": "show",
-      "description": "Here \"you\" is pip, the creature you work through. Set out something for the keeper, the person you work with, to see in their app: a file, a diff, a report, a thread, a chore, a link, a short markdown note, or one of the app's own panes by name (sessions, arcs, files, context, memory, needs-you, permissions, mcp, workspaces, workshop, mills, parcels, bots, campaigns, themes, posture, stead, terminal, screen). Reach for it when you have changed what the keeper asked about, or they ask to see something or be walked through it. It opens beside your conversation, or in a window of its own with where \"outside\"; seat picks its spot (\"left-half\", \"top-right\") and shape lays out several at once. keep names what this call sets out as a scene, so arrange with scene sets it out again. A terminal or a screen acts on the keeper's machine, so the keeper is asked every time, in a scene too. It rises from a place: your workshop, unless from names another (the porch, the storehouse, the mill, a project or folder you have worked in by name or path, another creature's workshop) or something of yours already out, which it grows from. Showing the same thing again changes it in place; a note with the same title is the same note. mark puts a word or two on it, with a tone; signal outlines it when your work waits on the keeper (needs-you) or something is broken (critical, with why). Every answer gives its id, for arrange and withdraw.",
+      "description": "Here \"you\" is pip, the creature you work through. Set out something for the keeper, the person you work with, to see in their app: a file, a diff, a report, a thread, a chore, a link, a short markdown note, or one of the app's own panes by name (sessions, arcs, files, context, memory, needs-you, permissions, mcp, workspaces, workshop, mills, parcels, bots, campaigns, themes, posture, stead, terminal, screen). Reach for it when you have changed what the keeper asked about, or they ask to see something or be walked through it. It opens beside your conversation, or in a window of its own with where \"outside\"; seat picks its spot (\"left-half\", \"top-right\") and shape lays out several at once. keep names what this call sets out as a scene, so arrange with scene sets it out again. A terminal or a screen acts on the keeper's machine, so the keeper is asked every time, in a scene too. It rises from a place: your workshop, unless from names another (the porch, the storehouse, the mill, a project or folder you have worked in by name or path, another creature's workshop) or something of yours already out, which it grows from. Showing the same thing again changes it in place; a note with the same title is the same note. mark puts a word or two on it, with a tone; signal outlines it when your work waits on the keeper (needs-you) or something is broken (critical, with why). Every answer gives its id, for arrange and withdraw. say puts one short line about this work on the keeper's feed, alone or as the line for what you set out. Use it while the work is under way, when something happened that the keeper would want to know now while at other work: a milestone reached, a change of plan, something they should know before you finish. Leave it out for ordinary steps, because the feed is read at a glance and a line per step buries the ones that matter, and leave it out for the result, because when your turn ends the feed takes its line from how it ended: your reply, or what you delivered.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
           "what": {
+            "description": "The thing to set out, or a list of up to twelve set out together. Each may carry its own seat, why, weight, from, mark, tone and signal.",
             "anyOf": [
               {
                 "type": "object",
@@ -518,8 +519,13 @@
                   "additionalProperties": false
                 }
               }
-            ],
-            "description": "The thing to set out, or a list of up to twelve set out together. Each may carry its own seat, why, weight, from, mark, tone and signal."
+            ]
+          },
+          "say": {
+            "description": "One short line for the keeper's feed, at most 140 characters, such as \"Tests pass; moving on to the docs\". Alone it says where this work stands; with what it is the line for those things. Give it while the work is under way, when something happened that the keeper would want to know now; not for every step, and not for the result, which the feed takes from your reply when your turn ends.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140
           },
           "why": {
             "description": "One sentence the keeper reads with it: why it matters now.",
@@ -684,7 +690,6 @@
             "maxLength": 40
           }
         },
-        "required": ["what"],
         "additionalProperties": false
       }
     },

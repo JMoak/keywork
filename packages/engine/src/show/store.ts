@@ -92,6 +92,8 @@ export interface ShowProposal {
   home?: SteadPlace | undefined;
   lastsMs?: number | undefined;
   keeps?: Keeps | undefined;
+  pressed?: boolean | undefined;
+  scenePressed?: boolean | undefined;
 }
 
 export interface Keeps {
@@ -128,6 +130,8 @@ export interface KeptSettingStoreOptions extends SettingStoreOptions {
 
 export class SettingStore {
   private readonly out = new Map<string, Setting>();
+  private readonly ready = new Map<string, Setting>();
+  private front: boolean | undefined;
   private readonly timers = new Map<string, Cancel>();
   private readonly setOutAt = new Map<string, number[]>();
   private readonly arrangedAt = new Map<string, number[]>();
@@ -160,6 +164,7 @@ export class SettingStore {
     const now = this.clock.now();
     const { lastsMs, keeps, ...named } = asked;
     const replaced = this.outWithSameWhat(named);
+    if (this.waitsReady(asked, replaced)) return this.readied(asked, now);
     const signal = signalAfter(named, replaced);
     const held = signal === "critical";
     const timed = held
@@ -179,6 +184,7 @@ export class SettingStore {
     if (refusal !== undefined) return refusal;
     if (spendsTheHour(proposal)) this.remember(ownerOf(proposal), now);
     if (replaced !== undefined) this.withdraw(replaced, proposal.origin);
+    this.dropReadySameAs(proposal);
     const { agent } = proposal;
     const shownBy =
       agent === undefined ? proposal : { ...proposal, agent: this.agents.coloured(agent) };
@@ -196,6 +202,53 @@ export class SettingStore {
     if (owner === undefined)
       return refused("missing", `no setting out and no thread has the id ${from}`);
     return this.propose({ ...owner, what, rung, why: "", until: "seen", from, origin: "keeper" });
+  }
+
+  inFront(front: boolean): void {
+    this.front = front;
+  }
+
+  behind(): boolean {
+    return this.front === false;
+  }
+
+  standingOf(id: string): "out" | "ready" | undefined {
+    if (this.out.has(id)) return "out";
+    return this.ready.has(id) ? "ready" : undefined;
+  }
+
+  readyFor(caller: SettingSeat): readonly Setting[] {
+    return [...this.ready.values()].filter((setting) => sameOwner(setting, caller));
+  }
+
+  bringOut(id: string): Setting | ShowRefusal {
+    const waiting = this.ready.get(id);
+    if (waiting === undefined) return refused("missing", `no setting is ready with the id ${id}`);
+    const now = this.clock.now();
+    this.ready.delete(id);
+    const until = endOf(waiting.until) <= now ? "seen" : waiting.until;
+    const setting: Setting = { ...waiting, state: "live", at: isoOf(now), until };
+    this.setDown(setting);
+    this.emit(setting.sessionId, "show.proposed", { setting });
+    this.keep();
+    return setting;
+  }
+
+  putBack(id: string): Setting | ShowRefusal {
+    const setting = this.out.get(id);
+    if (setting === undefined) return refused("missing", `no setting out has the id ${id}`);
+    this.takeIn(id);
+    const waiting: Setting = { ...setting, state: "ready" };
+    this.ready.set(id, waiting);
+    this.emit(setting.sessionId, "show.settled", {
+      id,
+      outcome: "withdrawn",
+      by: "keeper",
+      ready: true,
+    });
+    this.emit(setting.sessionId, "show.ready", { setting: waiting });
+    this.keep();
+    return waiting;
   }
 
   arrange(caller: SettingSeat, ask: ArrangementAsk): Arrangement | ShowRefusal {
@@ -265,6 +318,9 @@ export class SettingStore {
   }
 
   takeBack(caller: SignalCaller, id: string, mood?: Mood): Setting | ShowRefusal {
+    const waiting = this.ready.get(id);
+    if (waiting !== undefined && sameOwner(waiting, caller))
+      return this.dropReady(waiting, "creature");
     const setting = this.out.get(id);
     if (setting === undefined || !sameOwner(setting, caller))
       return refused("missing", nothingOfYoursOut(id));
@@ -345,6 +401,8 @@ export class SettingStore {
 
   removed(sessionId: string): void {
     this.withdrawLive((setting) => setting.sessionId === sessionId, "keeper");
+    for (const setting of [...this.ready.values()].filter((each) => each.sessionId === sessionId))
+      this.dropReady(setting, "keeper");
     this.outcomes.forget(sessionId);
     this.placements.forgetSession(sessionId);
     this.arrangedAt.delete(sessionId);
@@ -363,10 +421,19 @@ export class SettingStore {
     const spent = kept.spent.filter((spend) => withinTheHour(Date.parse(spend.at), now));
     const missing = await this.missingThreadsOf(kept.settings.filter(isLive));
     const back = kept.settings.filter((setting) => !withdrawnByTheStop(setting, now, missing));
+    const ready = kept.ready ?? [];
+    const missingReady = await this.missingThreadsOf(ready);
+    const waiting = ready.filter((setting) => !missingReady.has(setting.sessionId));
     for (const { owner, at } of spent) this.remember(owner, Date.parse(at));
     for (const setting of back) this.setDown(setting);
+    for (const setting of waiting) this.ready.set(setting.id, { ...setting, state: "ready" });
     this.storage = storage;
-    if (back.length < kept.settings.length || spent.length < kept.spent.length) this.keep();
+    if (
+      back.length < kept.settings.length ||
+      spent.length < kept.spent.length ||
+      waiting.length < ready.length
+    )
+      this.keep();
   }
 
   private async missingThreadsOf(settings: readonly Setting[]): Promise<ReadonlySet<string>> {
@@ -513,7 +580,56 @@ export class SettingStore {
     const spent = [...this.setOutAt].flatMap(([owner, times]) =>
       times.filter((at) => withinTheHour(at, now)).map((at) => ({ owner, at: isoOf(at) })),
     );
-    return { settings: this.open(), spent };
+    return { settings: this.open(), spent, ready: [...this.ready.values()] };
+  }
+
+  private waitsReady(asked: ShowProposal, replaced: Setting | undefined): boolean {
+    return (
+      this.front === false &&
+      asked.origin === "creature" &&
+      asked.pressed !== true &&
+      asked.scenePressed !== true &&
+      replaced === undefined
+    );
+  }
+
+  private readied(asked: ShowProposal, now: number): SetOut | ShowRefusal {
+    const { lastsMs: _lasts, keeps: _keeps, pressed: _pressed, ...named } = asked;
+    const before = this.readyWithSameWhat(named);
+    const signal = signalAfter(named, before);
+    const proposal = keptFrom(named, before, asked.keeps);
+    const refusal = this.refusalOf(proposal, {}, before, now);
+    if (refusal !== undefined) return refusal;
+    this.remember(ownerOf(proposal), now);
+    if (before !== undefined) this.ready.delete(before.id);
+    const placing = this.placingOf(proposal, undefined);
+    const arising = { placing, ...this.placeOf(proposal, before) };
+    const shownBy =
+      proposal.agent === undefined
+        ? proposal
+        : { ...proposal, agent: this.agents.coloured(proposal.agent) };
+    const made = settingOf(randomUUID(), shownBy, arising, before, isoOf(now), signal);
+    const setting: Setting = { ...made, state: "ready" };
+    this.ready.set(setting.id, setting);
+    this.emit(setting.sessionId, "show.ready", { setting });
+    this.keep();
+    return { setting, replaced: before };
+  }
+
+  private readyWithSameWhat(proposal: ShowProposal): Setting | undefined {
+    return [...this.ready.values()].find((setting) => sameThing(setting, proposal));
+  }
+
+  private dropReadySameAs(proposal: ShowProposal): void {
+    const waiting = this.readyWithSameWhat(proposal);
+    if (waiting !== undefined) this.dropReady(waiting, proposal.origin);
+  }
+
+  private dropReady(setting: Setting, by: SettledBy): Setting {
+    this.ready.delete(setting.id);
+    this.emit(setting.sessionId, "show.settled", { id: setting.id, outcome: "withdrawn", by });
+    this.keep();
+    return { ...setting, state: "withdrawn" };
   }
 
   private async ownerAt(from: string): Promise<SettingSeat | undefined> {
@@ -593,7 +709,7 @@ export class SettingStore {
     placing: Placing,
     replaced: Setting | undefined,
   ): ShowRefusal | undefined {
-    if (placing.where !== "outside" || proposal.origin !== "creature") return undefined;
+    if (placing.where !== "outside" || !spendsTheHour(proposal)) return undefined;
     const outside = this.ownPanesOf(proposal).filter(
       (pane) => pane.outside && pane.setting.id !== replaced?.id,
     ).length;
@@ -640,13 +756,7 @@ export class SettingStore {
   }
 
   private outWithSameWhat(proposal: ShowProposal): Setting | undefined {
-    const { what } = proposal;
-    return [...this.out.values()].find(
-      (setting) =>
-        sameOwner(setting, proposal) &&
-        setting.what.kind === what.kind &&
-        (setting.what.ref === what.ref || sameNote(setting.what, what)),
-    );
+    return [...this.out.values()].find((setting) => sameThing(setting, proposal));
   }
 
   private withdrawAtItsTime(setting: Setting): void {
@@ -711,8 +821,17 @@ const keeperMoves: Readonly<
 
 const noThreads: ThreadLookup = async () => undefined;
 
-function spendsTheHour({ origin }: ShowProposal): boolean {
-  return origin === "creature";
+function spendsTheHour({ origin, pressed }: ShowProposal): boolean {
+  return origin === "creature" && pressed !== true;
+}
+
+function sameThing(setting: Setting, proposal: ShowProposal): boolean {
+  const { what } = proposal;
+  return (
+    sameOwner(setting, proposal) &&
+    setting.what.kind === what.kind &&
+    (setting.what.ref === what.ref || sameNote(setting.what, what))
+  );
 }
 
 function limitWords(creature: string | null, limit: number): string {

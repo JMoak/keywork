@@ -9,6 +9,7 @@ import type {
   CreatureWorksiteChange,
   EngineEvents,
   EventBus,
+  FeedChange,
   HonourChange,
   NotificationEvents,
   RoutineChecked,
@@ -18,6 +19,7 @@ import type {
   ShowArranged,
   ShowChanged,
   ShowProposed,
+  ShowReady,
   ShowSettled,
   WorkshopChange,
   WorkshopRaise,
@@ -59,6 +61,7 @@ export interface ServerEvents extends NotificationEvents {
   "creature.handoff": CreatureHandoffChange;
   "creature.ledger": CreatureLedgerChange;
   "creature.deliveries": CreatureDeliveryChange;
+  "feed.item": FeedChange;
   "creature.worksites": CreatureWorksiteChange;
   "creature.honours": HonourChange;
   "creature.scenes": CreatureSceneChange;
@@ -83,6 +86,7 @@ export interface ServerEvents extends NotificationEvents {
   "show.changed": ShowChanged;
   "show.settled": ShowSettled;
   "show.arranged": ShowArranged;
+  "show.ready": ShowReady;
   "workspace.changed": WorkspaceChanged;
 }
 
@@ -99,6 +103,7 @@ export const serverEventTypes = [
   "creature.handoff",
   "creature.ledger",
   "creature.deliveries",
+  "feed.item",
   "creature.worksites",
   "creature.honours",
   "creature.scenes",
@@ -123,6 +128,7 @@ export const serverEventTypes = [
   "show.changed",
   "show.settled",
   "show.arranged",
+  "show.ready",
   "workspace.changed",
   "notifications.notice",
   "notifications.quiet",

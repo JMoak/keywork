@@ -289,6 +289,32 @@ describe("the arrange tool", () => {
     );
   });
 
+  it("moves no window while the keeper is at other work and says why, while a mark and a small move still reach the window", async () => {
+    const { tool, settings, arranged, setOut } = staged();
+    const plan = setOut({ where: "outside" });
+    const held =
+      "Not arranged: the keeper is at other work with the app behind it, so nothing moves on their screen; your windows stay where they stand, and what you show meanwhile waits ready on their feed until they press it.";
+    settings.inFront(false);
+
+    expect(await tool.execute({ shape: "grid" })).toBe(held);
+    expect(await tool.execute({ back: true })).toBe(held);
+    expect(
+      await tool.execute({
+        seats: { "The plan": "center" },
+        mark: { "The plan": "draft" },
+        gesture: { "The plan": "nod" },
+      }),
+    ).toBe(
+      `Marked: the keeper reads "draft" on "The plan". Asked for a small move: "The plan" to nod. The app plays it unless the keeper is working in that window, so it may go unseen. ${held}`,
+    );
+    expect(arranged).toEqual([
+      expect.objectContaining({ panes: [], gestures: [{ id: plan.id, name: "nod" }] }),
+    ]);
+    expect(settings.open().map(({ id, mark, seat }) => ({ id, mark, seat }))).toEqual([
+      { id: plan.id, mark: "draft", seat: undefined },
+    ]);
+  });
+
   it("signals in the same call that arranges, and says when the signal was refused", async () => {
     const { tool, setOut, answers } = staged();
     const plan = setOut({ where: "outside" });

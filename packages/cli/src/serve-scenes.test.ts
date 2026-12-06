@@ -119,6 +119,28 @@ describe("scenes under keywork serve", () => {
       await stead.close();
     }
   });
+
+  it("sets a kept scene out at the keeper's press while the stead is behind, where the creature's own show would wait ready", async () => {
+    const fix = { kind: "note", ref: "The fixed range.", title: "Fix" };
+    const stead = await steadAt(
+      new MockProvider([calls(["show", { what: fix, keep: "review" }]), textTurn("Done.")]),
+    );
+    try {
+      await stead.call("POST", "/creatures", { name: "Lark" });
+      await stead.workOnce("lark", "Put the fix out and keep that as review.");
+      await stead.until(async () => stead.answers().length === 1);
+      for (const { id } of await stead.out())
+        await stead.call("POST", `/show/${id}/answer`, { outcome: "dismissed" });
+      await stead.inFront(false);
+
+      const pressed = await stead.call("POST", "/creatures/lark/scenes/review/set-out");
+
+      expect(pressed).toEqual({ out: 1, missing: [], asking: [], stopped: null });
+      expect((await stead.out()).map(({ what }) => what.ref)).toEqual([fix.ref]);
+    } finally {
+      await stead.close();
+    }
+  });
 });
 
 type Call = [name: string, args: Record<string, unknown>];
@@ -177,6 +199,16 @@ async function steadAt(provider: MockProvider) {
   return {
     call,
     out: async () => (await call<{ settings: Setting[] }>("GET", "/show")).settings,
+    inFront: async (front: boolean) => {
+      const response = await server.fetch(
+        new Request("http://keywork.test/show/front", {
+          method: "PUT",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ front }),
+        }),
+      );
+      expect(response.status).toBe(204);
+    },
     answers: () =>
       log
         .since(0)

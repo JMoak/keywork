@@ -251,6 +251,8 @@ function forAnother(settings: ShowSettings, { made, raised }: Witnessed): ShowSe
   const tookBack: string[] = [];
   const setOut: string[] = [];
   return {
+    behind: () => settings.behind(),
+    readyFor: (caller) => settings.readyFor(caller),
     propose: (proposal) => {
       const outcome = settings.propose(proposal);
       if ("refused" in outcome) return outcome;

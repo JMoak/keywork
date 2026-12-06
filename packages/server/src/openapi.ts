@@ -16,6 +16,7 @@ import type {
   RouteSpec,
   WorkspaceInfo,
 } from "./routes/family.ts";
+import { feedFamily } from "./routes/feed.ts";
 import { fileFamily } from "./routes/files.ts";
 import { flushFamily } from "./routes/flush.ts";
 import { forgetFamily } from "./routes/forget.ts";
@@ -80,6 +81,7 @@ export const routeFamilies = [
   sceneFamily,
   ledgerFamily,
   deliveryFamily,
+  feedFamily,
   promiseFamily,
   creatureMcpFamily((host) => host.creatureMcp),
   registerRoutineRoutes(({ host }) => host.routines),
