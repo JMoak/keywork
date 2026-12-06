@@ -129,6 +129,16 @@ export const settingSignals = ["needs-you", "critical"] as const;
 
 export type SettingSignal = (typeof settingSignals)[number];
 
+export const twinTheme = "twin";
+
+export const ownTheme = "own";
+
+export const themeNameLength = 64;
+
+export const themeChoosers = ["creature", "keeper"] as const;
+
+export type ThemeChooser = (typeof themeChoosers)[number];
+
 export interface Setting {
   id: string;
   creature: string | null;
@@ -153,6 +163,8 @@ export interface Setting {
   mark?: string;
   markTone?: MarkColour;
   signal?: SettingSignal;
+  theme?: string;
+  themeBy?: ThemeChooser;
 }
 
 export interface ShowProposed {

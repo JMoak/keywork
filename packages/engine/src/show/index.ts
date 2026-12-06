@@ -32,6 +32,7 @@ export {
   outcomesPerNote,
   type PlacedNote,
   type SettledNote,
+  type ThemeNote,
 } from "./heard.ts";
 export { type KeeperOpening, keeperOpeningJsonSchema, keeperOpeningOf } from "./input.ts";
 export {
@@ -113,6 +114,7 @@ export {
   markLength,
   markTones,
   moods,
+  ownTheme,
   type PlaceChosen,
   placeChoices,
   type Rung,
@@ -147,6 +149,10 @@ export {
   settingSizes,
   settingWeights,
   steadPlaceKinds,
+  type ThemeChooser,
+  themeChoosers,
+  themeNameLength,
+  twinTheme,
 } from "./setting.ts";
 export type { StandingPicture, Stood } from "./standing.ts";
 export {
@@ -162,4 +168,6 @@ export {
   type Signalling,
   settingsPerHour,
   showRefusalStatus,
+  type ThemeAsk,
+  type Themed,
 } from "./store.ts";

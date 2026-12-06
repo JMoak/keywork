@@ -21,7 +21,11 @@ import {
   settingSignals,
   settingSizes,
   settingWeights,
+  type ThemeChooser,
+  themeChoosers,
+  themeNameLength,
 } from "./setting.ts";
+import type { ThemeChoice } from "./theme.ts";
 
 export type SettingDisk = Pick<
   typeof fs,
@@ -134,6 +138,8 @@ const keptSetting = z.object({
   mark: z.string().min(1).max(markLength).optional(),
   markTone: z.enum(markTones).exclude(["neutral"]).optional(),
   signal: z.enum(settingSignals).optional(),
+  theme: z.string().min(1).max(themeNameLength).optional(),
+  themeBy: z.enum(themeChoosers).optional(),
 });
 
 const keptFile = z.object({
@@ -156,6 +162,8 @@ function keptSettingOf(kept: z.infer<typeof keptSetting>): Setting {
     mark,
     markTone,
     signal,
+    theme,
+    themeBy,
     ...setting
   } = kept;
   const { kind, ref, title } = setting.what;
@@ -173,7 +181,13 @@ function keptSettingOf(kept: z.infer<typeof keptSetting>): Setting {
     ...(mark !== undefined && { mark }),
     ...(mark !== undefined && markTone !== undefined && { markTone }),
     ...(signal !== undefined && { signal }),
+    ...keptThemeOf(theme, themeBy),
   };
+}
+
+function keptThemeOf(theme: string | undefined, themeBy: ThemeChooser | undefined): ThemeChoice {
+  if (themeBy === "keeper") return { themeBy };
+  return theme === undefined ? {} : { theme, themeBy: "creature" };
 }
 
 function keptAgentOf({ name, color }: NonNullable<z.infer<typeof keptSetting>["agent"]>) {

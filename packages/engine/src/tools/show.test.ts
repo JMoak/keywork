@@ -223,6 +223,67 @@ describe("the show tool", () => {
     expect(proposed.at(-1)).not.toHaveProperty("signal");
   });
 
+  it("gives the things it sets out another theme and leaves the app's own panes in the keeper's", async () => {
+    const { tool, proposed } = seated();
+    const results = { kind: "note", ref: "Results: 3 of 4 pass.", title: "Results" };
+
+    const said = await tool.execute({
+      what: [results, { kind: "pane", ref: "the stead" }, { kind: "pane", ref: "theme" }],
+      theme: "twin",
+    });
+
+    expect(said).toContain('Another theme: "Results" in twin.');
+    expect(said).toMatch(
+      /"stead" and "themes" are the app's own panes, which keep the keeper's theme, so yours was not applied to them[.]$/,
+    );
+    expect(proposed.map(({ what, theme }) => [what.ref, theme])).toEqual([
+      [results.ref, "twin"],
+      ["stead", undefined],
+      ["themes", undefined],
+    ]);
+  });
+
+  it("gives what it sets out another theme, keeps it through a replacement, and sets out past a theme it does not serve", async () => {
+    const proposed: Setting[] = [];
+    const settings = new SettingStore({
+      clock: new FakeClock(t0),
+      emit: (_sessionId, type, payload) => {
+        if (type === "show.proposed" && "setting" in payload) proposed.push(payload.setting);
+      },
+    });
+    const tool = showTool({
+      creature: "wren",
+      sessionId: "s1",
+      settings: () => settings,
+      themes: async () => ["nord-light"],
+    });
+    const setOut =
+      "Set out as a pane beside the conversation; the app decides whether it unfolds. It stays until the keeper has seen it.";
+    const replaced = "It replaces what you set out for this before.";
+
+    expect(await tool.execute({ what: plan, theme: "twin" })).toBe(
+      `${setOut} Its theme is twin. ${growsFrom(proposed.at(-1))}`,
+    );
+    expect(await tool.execute({ what: plan, why: "Changed again." })).toBe(
+      `${setOut} ${replaced} Its theme is twin. ${growsFrom(proposed.at(-1))}`,
+    );
+    expect(proposed.at(-1)).toMatchObject({ theme: "twin", themeBy: "creature" });
+    expect(
+      await tool.execute({ what: { kind: "note", ref: "Three things." }, theme: "solarized" }),
+    ).toBe(
+      `${setOut} ${growsFrom(proposed.at(-1))} No theme here is called "solarized", so its theme did not change; theme takes twin or one of nord-light.`,
+    );
+    expect(proposed.at(-1)).not.toHaveProperty("theme");
+
+    settings.clearTheme(proposed.at(-2)?.id ?? "");
+
+    expect(await tool.execute({ what: plan, theme: "nord-light" })).toBe(
+      `${setOut} ${replaced} The keeper chose the theme of "docs/plan.md", so yours was not applied to it. ${growsFrom(proposed.at(-1))}`,
+    );
+    expect(proposed.at(-1)).toMatchObject({ themeBy: "keeper" });
+    expect(proposed.at(-1)).not.toHaveProperty("theme");
+  });
+
   it("raises critical only with a reason, holds it past a time, and allows one at a time", async () => {
     const { tool, proposed } = seated();
     const deploy = { kind: "note", ref: "Deploy to prod stopped at step 3.", title: "Deploy" };

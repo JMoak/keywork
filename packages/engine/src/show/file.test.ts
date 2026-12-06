@@ -92,6 +92,22 @@ describe("the kept settings text", () => {
     expect(() => keptSettingsOf(text.replace('"critical"', '"red"'))).toThrow(/not kept settings/);
   });
 
+  it("reads back a setting's theme and who chose it, key for key", () => {
+    const themed: KeptSettings = {
+      settings: [
+        { ...plan, theme: "twin", themeBy: "creature" },
+        { ...opening, origin: "creature", themeBy: "keeper" },
+      ],
+      spent: [],
+      ready: [{ ...plan, state: "ready", theme: "nord-light", themeBy: "creature" }],
+    };
+    const text = keptSettingsText(themed);
+
+    expect(JSON.stringify(keptSettingsOf(text))).toBe(JSON.stringify(themed));
+    expect(keptSettingsOf(keptSettingsText(kept)).settings[0]).not.toHaveProperty("themeBy");
+    expect(() => keptSettingsOf(text.replace('"keeper"', '"app"'))).toThrow(/not kept settings/);
+  });
+
   it("refuses a size that is not one", () => {
     const text = keptSettingsText({ settings: [{ ...plan, size: "working" }], spent: [] });
     expect(() => keptSettingsOf(text.replace('"working"', '"huge"'))).toThrow(/not kept settings/);

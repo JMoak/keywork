@@ -15,7 +15,7 @@ export function shownTool(target: ShowTarget): Tool {
   return defineTool({
     name: shownToolName,
     description:
-      'List what is open for the keeper, whoever opened it, one JSON line each: id, what, place (where in the stead it rose from), from (the id of what it grew from, or null), where it stands now (beside your conversation, outside in its own window with its seat such as "left-half", or inside the app), by (who put it there last: you, the keeper or the app), mark, tone, signal, state and when it goes. origin keeper means the keeper opened it; agent names an agent that set it out through you. A line says how much room your windows have outside, and a last line names the scenes you keep. It changes nothing. Use the ids with from, arrange and withdraw, and the scene names with arrange.',
+      'List what is open for the keeper, whoever opened it, one JSON line each: id, what, place (where in the stead it rose from), from (the id of what it grew from, or null), where it stands now (beside your conversation, outside in its own window with its seat such as "left-half", or inside the app), by (who put it there last: you, the keeper or the app), mark, tone, signal, theme (the theme you gave it) or themeBy keeper (the keeper chose its theme, and yours no longer changes it), state and when it goes. origin keeper means the keeper opened it; agent names an agent that set it out through you. A line says how much room your windows have outside, and a last line names the scenes you keep. It changes nothing. Use the ids with from, arrange and withdraw, and the scene names with arrange.',
     schema: z.object({}).strict(),
     run: async () => {
       const settings = target.settings();
@@ -86,7 +86,7 @@ function brieflyOf(what: Setting["what"]): Setting["what"] {
 function rowOf({ setting, where, seat, by, note }: Stood, caller: string | null): string {
   const { id, what, rung, size, weight, why, state, at, until, from, origin, agent, mark } =
     setting;
-  const { markTone, signal, place } = setting;
+  const { markTone, signal, theme, themeBy, place } = setting;
   return JSON.stringify({
     id,
     what: brieflyOf(what),
@@ -107,6 +107,8 @@ function rowOf({ setting, where, seat, by, note }: Stood, caller: string | null)
     ...(mark !== undefined && { mark }),
     ...(markTone !== undefined && { tone: markTone }),
     ...(signal !== undefined && { signal }),
+    ...(theme !== undefined && { theme }),
+    ...(themeBy === "keeper" && { themeBy }),
     ...(agent !== undefined && { agent: agent.name ?? "an agent" }),
     ...(agent?.color !== undefined && { square: agent.color }),
   });

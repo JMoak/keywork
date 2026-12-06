@@ -41,11 +41,17 @@ export interface ClearedNote {
   signal: SettingSignal;
 }
 
+export interface ThemeNote {
+  id: string;
+  what: SettingWhat;
+}
+
 export interface Heard {
   told: readonly SettledNote[];
   earlier: number;
   placed?: readonly PlacedNote[];
   cleared?: readonly ClearedNote[];
+  themed?: readonly ThemeNote[];
 }
 
 export class HeardOutcomes {
@@ -65,15 +71,23 @@ export class HeardOutcomes {
     pending.cleared.set(setting.id, { id: setting.id, what: setting.what, signal });
   }
 
+  themeChosen(setting: Setting): void {
+    if (setting.origin !== "creature") return;
+    const pending = this.pendingFor(setting.sessionId);
+    pending.themed.set(setting.id, { id: setting.id, what: setting.what });
+  }
+
   take(sessionId: string): Heard | undefined {
     const pending = this.pending.get(sessionId);
     if (pending === undefined) return undefined;
     this.pending.delete(sessionId);
     const cleared = [...pending.cleared.values()];
+    const themed = [...pending.themed.values()];
     return {
       told: [...pending.told.values()],
       earlier: pending.earlier,
       ...(cleared.length > 0 && { cleared }),
+      ...(themed.length > 0 && { themed }),
     };
   }
 
@@ -84,18 +98,25 @@ export class HeardOutcomes {
   private pendingFor(sessionId: string): Pending {
     const existing = this.pending.get(sessionId);
     if (existing !== undefined) return existing;
-    const fresh: Pending = { told: new Map(), earlier: 0, cleared: new Map() };
+    const fresh: Pending = { told: new Map(), earlier: 0, cleared: new Map(), themed: new Map() };
     this.pending.set(sessionId, fresh);
     return fresh;
   }
 }
 
-export function outcomeNoteOf({ told, earlier, placed = [], cleared = [] }: Heard): string {
+export function outcomeNoteOf({
+  told,
+  earlier,
+  placed = [],
+  cleared = [],
+  themed = [],
+}: Heard): string {
   return [
     placed.length === 0 ? noteHeading : noteHeadingWithPlacings,
     ...told.map(lineOf),
     ...earlierLine(earlier),
     ...cleared.map(clearedLine),
+    ...themed.map(themedLine),
     ...placedLine(placed),
   ].join("\n");
 }
@@ -114,6 +135,7 @@ interface Pending {
   told: Map<string, SettledNote>;
   earlier: number;
   cleared: Map<string, ClearedNote>;
+  themed: Map<string, ThemeNote>;
 }
 
 const noteHeading =
@@ -139,6 +161,10 @@ function lineOf({ id, what, outcome, by }: SettledNote): string {
 
 function clearedLine({ id, what, signal }: ClearedNote): string {
   return `- ${id} (${what.kind} ${quotedNameOf(what)}): the keeper cleared its ${signal} signal, and it is still out.`;
+}
+
+function themedLine({ id, what }: ThemeNote): string {
+  return `- ${id} (${what.kind} ${quotedNameOf(what)}): the keeper chose its theme, and it is still out; a theme you give it is no longer applied.`;
 }
 
 function earlierLine(earlier: number): string[] {

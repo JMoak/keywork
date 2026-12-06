@@ -298,7 +298,7 @@ import {
 } from "./serve-show.ts";
 import { loggedCostNanos, SpendLedger } from "./serve-spend.ts";
 import { type CompletedTurn, followDeliveries } from "./serve-storehouse.ts";
-import { type ServedSession, surfacePorts } from "./serve-surfaces.ts";
+import { type ServedSession, servedThemeNames, surfacePorts } from "./serve-surfaces.ts";
 import { followCreatureTalking, withTalking } from "./serve-talking.ts";
 import { servedTree } from "./serve-tree.ts";
 import {
@@ -718,6 +718,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     fileExists: fileExistsIn(options.cwd),
     away,
     say: async (session, text) => feedLine?.(session, text),
+    themes: async () => servedThemeNames(),
     projectThreadOpened: ({ creature, text }, store) => {
       if (names.nameOf(creature.slug) === undefined) names.learn();
       visits.opened(creature.slug, store.header.id, store.header.cwd, text);
@@ -1116,6 +1117,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
       scenes,
       asksTheKeeper: keeperAskOver(gate.asks, log),
       away,
+      themes: async () => servedThemeNames(),
     }),
     ...(routines !== undefined && { routines: routines.service }),
     notifications,
@@ -1350,6 +1352,7 @@ interface SessionSeams {
   projectThreadOpened?(request: ProjectWorkRequest, store: SessionStore): void;
   away?(): KeeperAway | undefined;
   say?(session: string, text: string): Promise<FeedSaid | undefined>;
+  themes?(): Promise<readonly string[]>;
 }
 
 class LiveSessions {
@@ -1825,11 +1828,11 @@ class LiveSessions {
   }
 
   private showTargetOf(store: SessionStore): ShowTarget | undefined {
-    const { settings, temperamentOf, places, fileExists, away } = this.seams;
+    const { settings, temperamentOf, places, fileExists, away, themes } = this.seams;
     if (settings === undefined) return undefined;
     const sessionId = store.header.id;
     const say = async (text: string) => this.seams.say?.(sessionId, text);
-    const shared = { sessionId, places, fileExists, away, say, settings: () => settings };
+    const shared = { sessionId, places, fileExists, away, say, themes, settings: () => settings };
     const visiting = projectThreadTag(store.entries())?.creature;
     const seat = visiting === undefined ? undefined : this.seams.visiting?.(visiting, store);
     if (visiting !== undefined && seat !== undefined) {

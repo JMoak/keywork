@@ -28,13 +28,26 @@ import {
 
 export type ShowPort = Pick<
   SettingStore,
-  "open" | "answer" | "keeperOpens" | "placed" | "clearSignal" | "inFront"
+  | "open"
+  | "answer"
+  | "keeperOpens"
+  | "placed"
+  | "clearSignal"
+  | "clearTheme"
+  | "inFront"
+  | "honourTheme"
 >;
 
 const frontBody: JsonSchema = {
   type: "object",
   required: ["front"],
   properties: { front: { type: "boolean" } },
+};
+
+const honouredBody: JsonSchema = {
+  type: "object",
+  required: ["honoured"],
+  properties: { honoured: { type: "boolean" } },
 };
 
 const answerBody: JsonSchema = {
@@ -44,7 +57,7 @@ const answerBody: JsonSchema = {
 };
 
 const settingRow =
-  "`{ id, creature, sessionId, what: { kind, ref, title }, rung, why, at, until, state, from, origin, replaces, place, size, where, seat, weight, mood, agent, mark, markTone, signal }`";
+  "`{ id, creature, sessionId, what: { kind, ref, title }, rung, why, at, until, state, from, origin, replaces, place, size, where, seat, weight, mood, agent, mark, markTone, signal, theme, themeBy }`";
 
 const unserved = "This host serves no settings.";
 
@@ -53,7 +66,7 @@ export const showRoutes = [
     method: "GET",
     path: "/show",
     operationId: "listSettings",
-    summary: `Every setting still out for the keeper, oldest first: \`{ settings }\`, each ${settingRow}. A setting is one thing set out for the keeper to see: by the model working a session, with the \`show\` tool every served session carries (a plain conversation, a creature's conversation, a child, a chore run), or by the keeper's own hand, opening something from inside a setting or a thread (\`POST /show\`). It is IDE control: it arranges the console's own space, never the computer, so it asks no permission. \`creature\` is the creature's slug, or null for a session with no creature. \`what.kind\` is \`file\`, \`diff\`, \`report\`, \`thread\`, \`chore\`, \`url\` or \`note\`, and \`what.ref\` the workspace path, change-set id, report id, session id, chore id, url or the note's own words; \`title\` is absent when none was given. \`rung\` is what was proposed (\`lantern\`, \`card\`, \`unfold\` or \`stage\`); the console decides the rung it uses, through its yard. \`why\` is the one sentence for the card (empty for the keeper's own openings and when the session gave none), \`at\` when it was set out, \`until\` when it goes (\`seen\`, \`rests\` or an ISO time) and \`state\` \`live\` or \`pinned\`. \`from\` is the id of the setting or the session it grew from, or null for one that starts a trail of its own; withdrawing or answering a setting never touches the settings that grew from it, so a console that folds them does so itself. \`origin\` is \`creature\` for what the model working a session set out, with or without a creature, and \`keeper\` for the keeper's own openings. \`replaces\` is the id of the setting this one replaced and withdrew (the same owner and the same thing, whoever set either out), or null, so a console moves what grew from the old id onto the new one. \`size\` is the size the session proposed it opens at, \`card\`, \`readable\` or \`working\`, and is absent when none was named; a console honours it the first time the setting opens and may still show less, a replacement keeps it unless it names another, and the keeper's own openings carry none. A console seats these on a cold start, as \`GET /sessions\` seats threads, then follows \`show.proposed\` and \`show.settled\` on the event stream. The server keeps them for the workspace under the node's state, saved on every change, so they outlive a console reconnecting, a server restart and a workspace re-trust exactly as they were, ids, times and lineage included; nothing settled is kept. When the server starts, a live setting whose time passed while it was stopped, a live \`rests\` setting (a stopped server is a rested thread) and a live setting whose session no longer exists are withdrawn with no \`show.settled\`, a pinned setting always comes back, and the hourly limit still counts what was set out before the stop. Since contract 1.27; \`from\`, \`origin\` and \`replaces\` since 1.28, and a console reading an older server takes their absence as \`from: null\`, \`origin: "creature"\` and \`replaces: null\`; \`size\` since 1.29, and an older server sends none. \`where\` is \`beside\` (beside the conversation, which is also what its absence means) or \`outside\` (a pane of its own outside the console window); \`seat\` is \`{ x, y, w, h }\`, a rectangle on the 12 by 12 lattice of the stage the console gives a session's panes, present only with \`outside\` and absent when the console chooses; \`weight\` is \`lead\`, \`support\` or \`aside\`; \`mood\` is \`calm\`, \`brisk\`, \`eager\`, \`playful\`, \`urgent\`, \`decisive\` or \`tentative\`, how it arrives. The four are what the session last asked, through \`show\` or an arrangement (\`show.arranged\`), never where the keeper has since put the pane, which the console reports through \`PUT /sessions/{sessionId}/settings/placements\`. The four, and \`card\` as a size, since 1.33; an older server sends none of them. \`agent\` is \`{ name?, color? }\`, present when an agent outside the session set the thing out through a creature's MCP server, with the name its client gave when it gave one and the colour the engine keeps for that agent (\`cyan\`, \`magenta\`, \`green\`, \`yellow\` or \`blue\`, never the red of an error); the setting stays the creature's, and a console marks it as the agent's with a square of that colour. \`mark\` is a word or two, at most 24 characters, that the session asked the keeper to read on the setting while it is out, absent when it has none; \`show.changed\` follows a change to it (both since 1.33). \`signal\` is \`needs-you\` or \`critical\`, absent when it has none: how much the setting wants the keeper, which a console draws as an outline (amber while it needs them, red when it is critical, and nothing else in its chrome red). The session raises and lowers it with \`show\` and \`arrange\`; \`critical\` comes with a \`why\` the session had to give, at most one at a time for the creature or thread and for each agent, and holds the setting out until the keeper has seen it (its \`until\` becomes \`seen\`); only the one who set the setting out, or the keeper through \`DELETE /show/{id}/signal\`, lowers it. A replacement keeps it unless it names another, and \`show.changed\` follows a change (since 1.35; an older server sends none). \`place\` is where in the stead the setting rises from and goes back to: \`{ kind: "workshop", creature }\`, \`{ kind: "porch" }\`, \`{ kind: "store" }\`, \`{ kind: "mill" }\` or \`{ kind: "project", creature, directory }\`; the creature's own workshop unless the session named another, the porch for a session with no creature and for an agent over a creature's MCP server. \`placeChosen\` says why it is that place: \`named\` when the session named it, \`belongs\` when the engine found the thing's own place (a file inside a project the creature works in, anything a chore's run sets out and any chore, the mills pane, and everything a thread in a bound project's runtime sets out), carried to what grows from it and to a replacement that names no place, and absent when \`place\` is only the default (since 1.43). \`markTone\` is \`good\`, \`caution\` or \`bad\` when the mark has a tone, absent when it is neutral. A \`pane\` may also be \`workshop\`, \`mills\`, \`parcels\`, \`bots\`, \`campaigns\`, \`themes\`, \`posture\`, \`stead\`, \`terminal\` or \`screen\`, and a session's \`show\` of a terminal or a screen asks the keeper every time (both since 1.38; an older server sends no \`place\`, which a console reads as the creature's workshop).`,
+    summary: `Every setting still out for the keeper, oldest first: \`{ settings }\`, each ${settingRow}. A setting is one thing set out for the keeper to see: by the model working a session, with the \`show\` tool every served session carries (a plain conversation, a creature's conversation, a child, a chore run), or by the keeper's own hand, opening something from inside a setting or a thread (\`POST /show\`). It is IDE control: it arranges the console's own space, never the computer, so it asks no permission. \`creature\` is the creature's slug, or null for a session with no creature. \`what.kind\` is \`file\`, \`diff\`, \`report\`, \`thread\`, \`chore\`, \`url\` or \`note\`, and \`what.ref\` the workspace path, change-set id, report id, session id, chore id, url or the note's own words; \`title\` is absent when none was given. \`rung\` is what was proposed (\`lantern\`, \`card\`, \`unfold\` or \`stage\`); the console decides the rung it uses, through its yard. \`why\` is the one sentence for the card (empty for the keeper's own openings and when the session gave none), \`at\` when it was set out, \`until\` when it goes (\`seen\`, \`rests\` or an ISO time) and \`state\` \`live\` or \`pinned\`. \`from\` is the id of the setting or the session it grew from, or null for one that starts a trail of its own; withdrawing or answering a setting never touches the settings that grew from it, so a console that folds them does so itself. \`origin\` is \`creature\` for what the model working a session set out, with or without a creature, and \`keeper\` for the keeper's own openings. \`replaces\` is the id of the setting this one replaced and withdrew (the same owner and the same thing, whoever set either out), or null, so a console moves what grew from the old id onto the new one. \`size\` is the size the session proposed it opens at, \`card\`, \`readable\` or \`working\`, and is absent when none was named; a console honours it the first time the setting opens and may still show less, a replacement keeps it unless it names another, and the keeper's own openings carry none. A console seats these on a cold start, as \`GET /sessions\` seats threads, then follows \`show.proposed\` and \`show.settled\` on the event stream. The server keeps them for the workspace under the node's state, saved on every change, so they outlive a console reconnecting, a server restart and a workspace re-trust exactly as they were, ids, times and lineage included; nothing settled is kept. When the server starts, a live setting whose time passed while it was stopped, a live \`rests\` setting (a stopped server is a rested thread) and a live setting whose session no longer exists are withdrawn with no \`show.settled\`, a pinned setting always comes back, and the hourly limit still counts what was set out before the stop. Since contract 1.27; \`from\`, \`origin\` and \`replaces\` since 1.28, and a console reading an older server takes their absence as \`from: null\`, \`origin: "creature"\` and \`replaces: null\`; \`size\` since 1.29, and an older server sends none. \`where\` is \`beside\` (beside the conversation, which is also what its absence means) or \`outside\` (a pane of its own outside the console window); \`seat\` is \`{ x, y, w, h }\`, a rectangle on the 12 by 12 lattice of the stage the console gives a session's panes, present only with \`outside\` and absent when the console chooses; \`weight\` is \`lead\`, \`support\` or \`aside\`; \`mood\` is \`calm\`, \`brisk\`, \`eager\`, \`playful\`, \`urgent\`, \`decisive\` or \`tentative\`, how it arrives. The four are what the session last asked, through \`show\` or an arrangement (\`show.arranged\`), never where the keeper has since put the pane, which the console reports through \`PUT /sessions/{sessionId}/settings/placements\`. The four, and \`card\` as a size, since 1.33; an older server sends none of them. \`agent\` is \`{ name?, color? }\`, present when an agent outside the session set the thing out through a creature's MCP server, with the name its client gave when it gave one and the colour the engine keeps for that agent (\`cyan\`, \`magenta\`, \`green\`, \`yellow\` or \`blue\`, never the red of an error); the setting stays the creature's, and a console marks it as the agent's with a square of that colour. \`mark\` is a word or two, at most 24 characters, that the session asked the keeper to read on the setting while it is out, absent when it has none; \`show.changed\` follows a change to it (both since 1.33). \`signal\` is \`needs-you\` or \`critical\`, absent when it has none: how much the setting wants the keeper, which a console draws as an outline (amber while it needs them, red when it is critical, and nothing else in its chrome red). The session raises and lowers it with \`show\` and \`arrange\`; \`critical\` comes with a \`why\` the session had to give, at most one at a time for the creature or thread and for each agent, and holds the setting out until the keeper has seen it (its \`until\` becomes \`seen\`); only the one who set the setting out, or the keeper through \`DELETE /show/{id}/signal\`, lowers it. A replacement keeps it unless it names another, and \`show.changed\` follows a change (since 1.35; an older server sends none). \`place\` is where in the stead the setting rises from and goes back to: \`{ kind: "workshop", creature }\`, \`{ kind: "porch" }\`, \`{ kind: "store" }\`, \`{ kind: "mill" }\` or \`{ kind: "project", creature, directory }\`; the creature's own workshop unless the session named another, the porch for a session with no creature and for an agent over a creature's MCP server. \`placeChosen\` says why it is that place: \`named\` when the session named it, \`belongs\` when the engine found the thing's own place (a file inside a project the creature works in, anything a chore's run sets out and any chore, the mills pane, and everything a thread in a bound project's runtime sets out), carried to what grows from it and to a replacement that names no place, and absent when \`place\` is only the default (since 1.43). \`markTone\` is \`good\`, \`caution\` or \`bad\` when the mark has a tone, absent when it is neutral. \`theme\` is the theme the session gave the setting, other than the keeper's own: \`twin\`, the light or dark counterpart of the theme the setting would otherwise have (that theme's \`pair\` in \`GET /themes\`), or the name of a theme \`GET /themes\` serves; absent when it has the keeper's own theme. \`themeBy\` is \`creature\` with a \`theme\`, and \`keeper\`, with no \`theme\`, once the keeper has chosen its theme (\`DELETE /show/{id}/theme\`): from then on the session's \`theme\` on that setting, by \`arrange\` or by a replacing \`show\`, is not applied, and its tool says so. Both are absent when nobody chose one. The session gives a setting a theme with \`show\` and \`arrange\`, and gives it back the keeper's own with \`arrange\` (\`own\`). Only the things a session sets out take one (a \`file\`, \`diff\`, \`report\`, \`thread\`, \`chore\`, \`url\` or \`note\`): a \`pane\`, one of the app's own, keeps the keeper's theme and never carries \`theme\`, and the tool says so. A replacement keeps both unless the session names another \`theme\`, a setting taken back into its feed item keeps both, a kept scene keeps neither (as it keeps no \`mark\` or \`signal\`), the keeper's own openings carry neither, and a thing set out anew starts with neither; \`show.changed\` follows a change. A console shows a creature's \`theme\` as the keeper allows (\`PUT /show/theme\`). Both since 1.45; an older server sends neither, which a console reads as the keeper's own theme. A \`pane\` may also be \`workshop\`, \`mills\`, \`parcels\`, \`bots\`, \`campaigns\`, \`themes\`, \`posture\`, \`stead\`, \`terminal\` or \`screen\`, and a session's \`show\` of a terminal or a screen asks the keeper every time (both since 1.38; an older server sends no \`place\`, which a console reads as the creature's workshop).`,
     authenticated: true,
     responses: { "200": "`{ settings }`.", "503": unserved },
   },
@@ -99,6 +112,33 @@ export const showRoutes = [
       "200": "`{ setting }` as it stands after the signal was cleared.",
       "404": "No setting still out has that id.",
       "409": "The setting carries no signal.",
+      "503": unserved,
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/show/{id}/theme",
+    operationId: "clearTheme",
+    summary:
+      "The keeper chose a setting's theme: they took off the theme the session gave it, or gave it one themselves. The setting stays out exactly as it was, with no `theme` and `themeBy: \"keeper\"`, and `show.changed` fires on the thread that set it out with the setting as it now stands. From then on the session's `theme` on that setting, by `arrange` or by a replacing `show`, is not applied and its tool says in one sentence that the keeper chose its theme; `shown` says so; a thing set out anew starts with neither field. When the session had given it a theme, the session hears at the start of its next request that the keeper chose its theme. A console sends it whenever the keeper turns over a window a session set out or gives it a theme, and keeps what they chose itself; the engine records only that they chose. Asking again changes nothing and fires nothing. Since contract 1.45.",
+    authenticated: true,
+    responses: {
+      "200": "`{ setting }` as it stands after the keeper chose its theme.",
+      "404": "No setting still out has that id.",
+      "503": unserved,
+    },
+  },
+  {
+    method: "PUT",
+    path: "/show/theme",
+    operationId: "reportTheme",
+    summary:
+      "The app tells the engine whether it shows the theme a creature gives a window: `{ honoured: true }` (what an engine told nothing assumes) while a session's `theme` shows, `{ honoured: false }` while the keeper has the app keep every window in their own theme. While it is false a session's `theme` is still recorded on the setting, exactly as before, and the tool tells the session in one sentence that it does not show. A bound project's runtime is told on its own: a console that draws a project's windows sends it there too. Kept in memory only, so an engine that restarts honours `theme` until told again; a console sends it on attach and whenever the keeper changes it. Fires no event. Since contract 1.45.",
+    authenticated: true,
+    requestBody: honouredBody,
+    responses: {
+      "204": "Noted.",
+      "400": "The body is not `{ honoured }` with a boolean.",
       "503": unserved,
     },
   },
@@ -154,6 +194,13 @@ export function showFamily(
           return answered(port.answer(id, outcome));
         }),
         clearSignal: served(async (port, _request, { id = "" }) => answered(port.clearSignal(id))),
+        clearTheme: served(async (port, _request, { id = "" }) => answered(port.clearTheme(id))),
+        reportTheme: served(async (port, request) => {
+          const honoured = fieldsOf<{ honoured: unknown }>(await bodyOf(request))?.honoured;
+          if (typeof honoured !== "boolean") return json(400, { error: unreadableHonoured });
+          port.honourTheme(honoured);
+          return kept();
+        }),
         reportPlacements: served(async (port, request, { sessionId = "" }) => {
           const report = placementsReportOf(await bodyOf(request));
           if (report === undefined) return json(400, { error: unreadableReport });
@@ -180,6 +227,8 @@ const unreadableOpening =
   "the body is { what: { kind, ref, title? }, from, rung? } with rung unfold";
 
 const unreadableFront = "the body is { front } with true or false";
+
+const unreadableHonoured = "the body is { honoured } with true or false";
 
 const unreadableAnswer = "the body is { outcome } with seen, pinned, unpinned or dismissed";
 

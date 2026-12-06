@@ -13,14 +13,30 @@ import {
   type SeatedPane,
   sharedNameWords,
 } from "../show/arrangement.ts";
-import { type MarkSaid, markOf, markSaidInput, toneSaidOf } from "../show/input.ts";
+import { type MarkSaid, markOf, markSaidInput, themeSaidInput, toneSaidOf } from "../show/input.ts";
 import { quotedNameOf, saidOnOneLine } from "../show/naming.ts";
 import type { PlacementsReport } from "../show/placements.ts";
 import { Reading } from "../show/reading.ts";
 import { seatWrittenInput } from "../show/seat.ts";
-import type { Mood, Setting, SettingSignal, SettingWhat } from "../show/setting.ts";
+import {
+  type Mood,
+  ownTheme,
+  type Setting,
+  type SettingSignal,
+  type SettingWhat,
+} from "../show/setting.ts";
 import { overlapWords, standingWords } from "../show/standing.ts";
 import type { Marking, Signalled, Signalling } from "../show/store.ts";
+import {
+  appPanesWords,
+  keeperChoseWords,
+  type ThemeAsk,
+  type Themed,
+  takesATheme,
+  themeRead,
+  unhonouredWords,
+  unservedThemeWords,
+} from "../show/theme.ts";
 import {
   gesturesDescribed,
   gestureWords,
@@ -41,7 +57,7 @@ import type { Tool } from "../tools.ts";
 import { awayArrangeWords, behindArrangeWords } from "./away.ts";
 import { defineTool } from "./define.ts";
 import { forgottenWords, keptSceneWords, machinePaneOfScene, sceneNameInput } from "./scenes.ts";
-import { type ShowSettings, type ShowTarget, sceneSetOutWords } from "./show.ts";
+import { type ShowSettings, type ShowTarget, sceneSetOutWords, servedThemes } from "./show.ts";
 import { temperamentAlone, temperamentTakenWords } from "./temperament.ts";
 
 export const arrangeToolName = "arrange";
@@ -50,7 +66,7 @@ export function arrangeTool(target: ShowTarget, told?: (fact: ToolFact) => void)
   return defineTool({
     name: arrangeToolName,
     description:
-      'Lay out your windows outside, at any sizes in any combination. Give a shape (grid, columns, rows, lead-and-cards, lead-and-stack, split, board), how the things relate (sequence, alternatives, tasks, notes), or a spot for each, {seats: {"<id or title>": "left-two-thirds"}}; with none of them the app chooses. lead names the one that gets the large spot and side where it stands. panes picks which things: all your windows outside when left out, and "all" also brings out what sits beside your conversation. {back: true} undoes your last arrangement. mark changes the word on a window, {mark: {"<id>": "done"}} or {mark: {"<id>": {text: "done", tone: "good"}}}, and signal raises or lowers its outline; either can go alone. gesture asks for one small move on a window, {gesture: {"<id or title>": "nod"}}, alone or with an arrangement; the app already makes these moves when you mark a window (a good mark nods, a bad one shakes), raise needs-you (it breathes) or show something again (it nudges), so name one only for a moment none of those covers. {keep: "<name>"} keeps what you have out, and where each thing stands, as a scene by that name (up to twelve); {scene: "<name>"} sets a kept scene out again, and {forget: "<name>"} lets one go. {temperament: "<word>"} takes on another of your temperaments until you settle back. It moves only the app\'s own windows, never takes focus, and leaves alone what the keeper placed. The answer says where everything now stands.',
+      'Lay out your windows outside, at any sizes in any combination. Give a shape (grid, columns, rows, lead-and-cards, lead-and-stack, split, board), how the things relate (sequence, alternatives, tasks, notes), or a spot for each, {seats: {"<id or title>": "left-two-thirds"}}; with none of them the app chooses. lead names the one that gets the large spot and side where it stands. panes picks which things: all your windows outside when left out, and "all" also brings out what sits beside your conversation. {back: true} undoes your last arrangement. mark changes the word on a window, {mark: {"<id>": "done"}} or {mark: {"<id>": {text: "done", tone: "good"}}}, signal raises or lowers its outline, and theme, rarely, gives it another theme or the keeper\'s own again; each can go alone. gesture asks for one small move on a window, {gesture: {"<id or title>": "nod"}}, alone or with an arrangement; the app already makes these moves when you mark a window (a good mark nods, a bad one shakes), raise needs-you (it breathes) or show something again (it nudges), so name one only for a moment none of those covers. {keep: "<name>"} keeps what you have out, and where each thing stands, as a scene by that name (up to twelve); {scene: "<name>"} sets a kept scene out again, and {forget: "<name>"} lets one go. {temperament: "<word>"} takes on another of your temperaments until you settle back. It moves only the app\'s own windows, never takes focus, and leaves alone what the keeper placed. The answer says where everything now stands.',
     schema: arrangeArgs,
     alwaysAsks: (args) => machinePaneOfScene(target, recordOf(args).scene) !== undefined,
     run: async (args) => {
@@ -76,37 +92,34 @@ export function arrangeTool(target: ShowTarget, told?: (fact: ToolFact) => void)
       const gestures = gesturesOf(args.gesture, settings, target, reading);
       if (reading.problem !== undefined) return `Not arranged: ${reading.problem}.`;
       if (typeof gestures === "string") return `Not arranged: ${gestures}.`;
+      const themes =
+        args.theme === undefined ? noThemes : await themesOf(args.theme, settings, target);
+      if (typeof themes === "string") return `Not arranged: ${themes}.`;
       if (args.why !== undefined && !signals.some(({ signal }) => signal !== undefined))
         return whyWithoutASignal;
-      if ((marks.length > 0 || signals.length > 0) && onlyMarks(args))
-        return markedOnly(settings, target, { marks, signals, why: args.why });
+      const asked = { marks, signals, why: args.why, themes };
+      if (looksAsked(asked) && onlyMarks(args)) return markedOnly(settings, target, asked);
       const away = target.away?.();
-      if (away !== undefined)
-        return heldWhileAway(settings, target, away, { marks, signals, why: args.why });
+      if (away !== undefined) return heldWhileAway(settings, target, away, asked);
       if (settings.behind() && laysOut(ask))
-        return heldWhileBehind(
-          settings,
-          target,
-          { marks, signals, why: args.why },
-          ask.mood,
-          gestures,
-        );
+        return heldWhileBehind(settings, target, asked, ask.mood, gestures);
       const arrangement = settings.arrange(target, { ...ask, gestures });
       if ("refused" in arrangement) return `Not arranged: ${arrangement.error}.`;
       const marked = marks.length === 0 ? [] : settings.mark(target, marks, false);
       const marking = "refused" in marked || marked.length === 0 ? [] : [markedWords(marked)];
       const signalling = signalledAlongside(settings, target, signals, args.why);
+      const theming = themedAlongside(settings, target, themes);
       const alone = onlyGestures(arrangement);
       const moving = gestures.length === 0 ? [] : [gesturedWords(gestures, alone)];
-      if (alone) return [...marking, ...signalling, ...moving].join(" ");
+      const alongside = [...marking, ...signalling, ...theming, ...moving];
+      if (alone) return alongside.join(" ");
       const report = await settings.reportNaming(
         (heard) => heard.arrangement?.id === arrangement.id,
       );
-      if (report === undefined)
-        return [askedWords(arrangement), ...marking, ...signalling, ...moving].join(" ");
+      if (report === undefined) return [askedWords(arrangement), ...alongside].join(" ");
       const how = { back: ask.back === true, moodSaid: args.mood };
       const arranged = arrangedWords(arrangement, report, nowStanding(settings, target), how);
-      return [arranged, ...marking, ...signalling, ...moving].join(" ");
+      return [arranged, ...alongside].join(" ");
     },
   });
 }
@@ -171,6 +184,12 @@ const arrangeArgs = z
       .optional()
       .describe(
         "With signal, the one sentence the keeper reads on the pane you raise: what you need from them, or what is wrong. Critical needs it.",
+      ),
+    theme: z
+      .record(paneInput, themeSaidInput)
+      .optional()
+      .describe(
+        'Another theme for a window, by its id or title: {"<id>": "twin"} for the light or dark counterpart of the theme it would otherwise have, a theme\'s name, or "own" to give it back the keeper\'s own theme. It applies to the things you set out (a file, a diff, a report, a thread, a chore, a link, a note), not the app\'s own panes. Leave it out almost always, as with show\'s theme: the keeper chose their own theme, and a window in another draws the eye. Give it only when one thing should read apart from the rest, and prefer twin. It moves nothing, and goes alone or with any arrangement. Once the keeper has chosen a window\'s theme, yours no longer changes it.',
       ),
     gesture: z
       .record(paneInput, wordInput(gestureWords))
@@ -304,7 +323,13 @@ const wordsForBack: ReadonlySet<string> = new Set([
   "as it was",
 ]);
 
-function onlyMarks({ mark: _marks, signal: _signals, why: _why, ...rest }: ArrangeArgs): boolean {
+function onlyMarks({
+  mark: _marks,
+  signal: _signals,
+  why: _why,
+  theme: _theme,
+  ...rest
+}: ArrangeArgs): boolean {
   return Object.values(rest).every((asked) => asked === undefined);
 }
 
@@ -319,6 +344,11 @@ interface MarksAsked {
   marks: readonly Marking[];
   signals: readonly SignalAsked[];
   why: string | undefined;
+  themes: ThemesAsked;
+}
+
+function looksAsked({ marks, signals, themes }: MarksAsked): boolean {
+  return marks.length > 0 || signals.length > 0 || themesAsked(themes);
 }
 
 function heldWhileAway(
@@ -328,7 +358,7 @@ function heldWhileAway(
   asked: MarksAsked,
 ): string {
   const moved = awayArrangeWords(away);
-  if (asked.marks.length === 0 && asked.signals.length === 0) return moved;
+  if (!looksAsked(asked)) return moved;
   return `${markedOnly(settings, target, asked)} ${moved}`;
 }
 
@@ -339,10 +369,7 @@ function heldWhileBehind(
   mood: Mood | undefined,
   gestures: readonly Gestured[],
 ): string {
-  const marked =
-    asked.marks.length === 0 && asked.signals.length === 0
-      ? []
-      : [markedOnly(settings, target, asked)];
+  const marked = looksAsked(asked) ? [markedOnly(settings, target, asked)] : [];
   const moved = gestures.length === 0 ? undefined : settings.arrange(target, { gestures, mood });
   const moving =
     moved === undefined
@@ -354,17 +381,102 @@ function heldWhileBehind(
 function markedOnly(
   settings: ShowSettings,
   target: ShowTarget,
-  { marks, signals, why }: MarksAsked,
+  { marks, signals, why, themes }: MarksAsked,
 ): string {
   const signalled = signals.length === 0 ? [] : settings.signal(target, signals, why, true);
   if ("refused" in signalled) return `Not arranged: ${signalled.error}.`;
   const marked = marks.length === 0 ? [] : settings.mark(target, marks, signals.length === 0);
   if ("refused" in marked) return `Not arranged: ${marked.error}.`;
+  const spends = marks.length === 0 && signals.length === 0;
+  const themed = themes.asks.length === 0 ? [] : settings.theme(target, themes.asks, spends);
+  if ("refused" in themed) return `Not arranged: ${themed.error}.`;
   return [
     ...(marks.length === 0 ? [] : [markedWords(marked)]),
     ...signalledWords(signalled, signals),
+    ...themedWords(themed, settings.themeHonoured()),
+    ...themeNotesOf(themes),
     ...(signals.length === 0 ? [] : [movedWords(signalled)]),
   ].join(" ");
+}
+
+interface ThemesAsked {
+  asks: readonly ThemeAsk[];
+  unknown: readonly string[];
+  served: readonly string[];
+  panes: readonly SettingWhat[];
+}
+
+const noThemes: ThemesAsked = { asks: [], unknown: [], served: [], panes: [] };
+
+function themesAsked({ asks, unknown, panes }: ThemesAsked): boolean {
+  return asks.length > 0 || unknown.length > 0 || panes.length > 0;
+}
+
+async function themesOf(
+  asked: NonNullable<ArrangeArgs["theme"]>,
+  settings: ShowSettings,
+  target: ShowTarget,
+): Promise<ThemesAsked | string> {
+  const mine = ownPanes(settings, target);
+  const said = Object.entries(asked);
+  const served = said.some(([, theme]) => typeof theme === "string")
+    ? await servedThemes(target)
+    : [];
+  const asks: ThemeAsk[] = [];
+  const unknown: string[] = [];
+  const panes: SettingWhat[] = [];
+  for (const [named, theme] of said) {
+    const id = paneCalled(named, mine);
+    const setting = mine.find((pane) => pane.setting.id === id)?.setting;
+    if (setting === undefined)
+      return (
+        sharedNameWords(named, mine) ??
+        `theme names ${quoted(named)}, and nothing you set out is out as that; shown lists what is out`
+      );
+    const read = themeRead(theme, served);
+    const own = "theme" in read && read.theme === ownTheme;
+    if (!takesATheme(setting.what)) {
+      if (!own) panes.push(setting.what);
+    } else if ("theme" in read) asks.push({ id: setting.id, theme: own ? undefined : read.theme });
+    else if (!unknown.includes(read.unknown)) unknown.push(read.unknown);
+  }
+  return { asks, unknown, served, panes };
+}
+
+function themedAlongside(
+  settings: ShowSettings,
+  target: ShowTarget,
+  themes: ThemesAsked,
+): string[] {
+  if (themes.asks.length === 0) return themeNotesOf(themes);
+  const themed = settings.theme(target, themes.asks, false);
+  if ("refused" in themed) return [`Theme not changed: ${themed.error}.`, ...themeNotesOf(themes)];
+  return [...themedWords(themed, settings.themeHonoured()), ...themeNotesOf(themes)];
+}
+
+function themeNotesOf({ unknown, served, panes }: ThemesAsked): string[] {
+  return [
+    ...(panes.length === 0 ? [] : [appPanesWords(panes)]),
+    ...(unknown.length === 0 ? [] : [unservedThemeWords(unknown, served, "arrange")]),
+  ];
+}
+
+function themedWords(themed: readonly Themed[], honoured: boolean): string[] {
+  const held = themed.filter(({ held }) => held).map(({ setting }) => setting);
+  const changed = themed.filter(({ held }) => !held).map((one) => themeChangeWords(one, honoured));
+  return [...changed, ...(held.length === 0 ? [] : [keeperChoseWords(held)])];
+}
+
+function themeChangeWords({ setting, before }: Themed, honoured: boolean): string {
+  const name = quotedNameOf(setting.what);
+  const after = setting.theme;
+  if (after === undefined)
+    return before === undefined
+      ? `${name} has the keeper's own theme already, so there was nothing to change.`
+      : `${name} has the keeper's own theme again.`;
+  const subject = `The theme of ${name}`;
+  if (!honoured) return unhonouredWords(subject, after);
+  return after === before ? `${subject} is ${after} already.` : `${subject} is ${after} now.`;
 }
 
 function signalsOf(

@@ -14,7 +14,7 @@
   "tools": [
     {
       "name": "arrange",
-      "description": "Here \"you\" is pip, the creature you work through. Lay out your windows outside, at any sizes in any combination. Give a shape (grid, columns, rows, lead-and-cards, lead-and-stack, split, board), how the things relate (sequence, alternatives, tasks, notes), or a spot for each, {seats: {\"<id or title>\": \"left-two-thirds\"}}; with none of them the app chooses. lead names the one that gets the large spot and side where it stands. panes picks which things: all your windows outside when left out, and \"all\" also brings out what sits beside your conversation. {back: true} undoes your last arrangement. mark changes the word on a window, {mark: {\"<id>\": \"done\"}} or {mark: {\"<id>\": {text: \"done\", tone: \"good\"}}}, and signal raises or lowers its outline; either can go alone. gesture asks for one small move on a window, {gesture: {\"<id or title>\": \"nod\"}}, alone or with an arrangement; the app already makes these moves when you mark a window (a good mark nods, a bad one shakes), raise needs-you (it breathes) or show something again (it nudges), so name one only for a moment none of those covers. {keep: \"<name>\"} keeps what you have out, and where each thing stands, as a scene by that name (up to twelve); {scene: \"<name>\"} sets a kept scene out again, and {forget: \"<name>\"} lets one go. {temperament: \"<word>\"} takes on another of your temperaments until you settle back. It moves only the app's own windows, never takes focus, and leaves alone what the keeper placed. The answer says where everything now stands.",
+      "description": "Here \"you\" is pip, the creature you work through. Lay out your windows outside, at any sizes in any combination. Give a shape (grid, columns, rows, lead-and-cards, lead-and-stack, split, board), how the things relate (sequence, alternatives, tasks, notes), or a spot for each, {seats: {\"<id or title>\": \"left-two-thirds\"}}; with none of them the app chooses. lead names the one that gets the large spot and side where it stands. panes picks which things: all your windows outside when left out, and \"all\" also brings out what sits beside your conversation. {back: true} undoes your last arrangement. mark changes the word on a window, {mark: {\"<id>\": \"done\"}} or {mark: {\"<id>\": {text: \"done\", tone: \"good\"}}}, signal raises or lowers its outline, and theme, rarely, gives it another theme or the keeper's own again; each can go alone. gesture asks for one small move on a window, {gesture: {\"<id or title>\": \"nod\"}}, alone or with an arrangement; the app already makes these moves when you mark a window (a good mark nods, a bad one shakes), raise needs-you (it breathes) or show something again (it nudges), so name one only for a moment none of those covers. {keep: \"<name>\"} keeps what you have out, and where each thing stands, as a scene by that name (up to twelve); {scene: \"<name>\"} sets a kept scene out again, and {forget: \"<name>\"} lets one go. {temperament: \"<word>\"} takes on another of your temperaments until you settle back. It moves only the app's own windows, never takes focus, and leaves alone what the keeper placed. The answer says where everything now stands.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -192,6 +192,28 @@
             "minLength": 1,
             "maxLength": 200
           },
+          "theme": {
+            "description": "Another theme for a window, by its id or title: {\"<id>\": \"twin\"} for the light or dark counterpart of the theme it would otherwise have, a theme's name, or \"own\" to give it back the keeper's own theme. It applies to the things you set out (a file, a diff, a report, a thread, a chore, a link, a note), not the app's own panes. Leave it out almost always, as with show's theme: the keeper chose their own theme, and a window in another draws the eye. Give it only when one thing should read apart from the rest, and prefer twin. It moves nothing, and goes alone or with any arrangement. Once the keeper has chosen a window's theme, yours no longer changes it.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "examples": ["twin"]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
           "gesture": {
             "description": "One small move on a window, by its id or title: {\"<id>\": \"nod\"}. The moves are nudge (look here), nod (yes, that is right), shake (no, that is wrong), hop (a lively hello), lean (toward what it grew from), settle (done, at rest) or breathe (a soft call for the keeper's eye). It moves nothing else, and goes alone or with any arrangement.",
             "type": "object",
@@ -309,13 +331,13 @@
     },
     {
       "name": "show",
-      "description": "Here \"you\" is pip, the creature you work through. Set out something for the keeper, the person you work with, to see in their app: a file, a diff, a report, a thread, a chore, a link, a short markdown note, or one of the app's own panes by name (sessions, arcs, files, context, memory, needs-you, permissions, mcp, workspaces, workshop, mills, parcels, bots, campaigns, themes, posture, stead, terminal, screen). Reach for it when you have changed what the keeper asked about, or they ask to see something or be walked through it. It opens beside your conversation, or in a window of its own with where \"outside\"; seat picks its spot (\"left-half\", \"top-right\") and shape lays out several at once. keep names what this call sets out as a scene, so arrange with scene sets it out again. A terminal or a screen acts on the keeper's machine, so the keeper is asked every time, in a scene too. It rises from a place: your workshop, unless from names another (the porch, the storehouse, the mill, a project or folder you have worked in by name or path, another creature's workshop) or something of yours already out, which it grows from. Showing the same thing again changes it in place; a note with the same title is the same note. mark puts a word or two on it, with a tone; signal outlines it when your work waits on the keeper (needs-you) or something is broken (critical, with why). Every answer gives its id, for arrange and withdraw. say puts one short line about this work on the keeper's feed, alone or as the line for what you set out. Use it while the work is under way, when something happened that the keeper would want to know now while at other work: a milestone reached, a change of plan, something they should know before you finish. Leave it out for ordinary steps, because the feed is read at a glance and a line per step buries the ones that matter, and leave it out for the result, because when your turn ends the feed takes its line from how it ended: your reply, or what you delivered.",
+      "description": "Here \"you\" is pip, the creature you work through. Set out something for the keeper, the person you work with, to see in their app: a file, a diff, a report, a thread, a chore, a link, a short markdown note, or one of the app's own panes by name (sessions, arcs, files, context, memory, needs-you, permissions, mcp, workspaces, workshop, mills, parcels, bots, campaigns, themes, posture, stead, terminal, screen). Reach for it when you have changed what the keeper asked about, or they ask to see something or be walked through it. It opens beside your conversation, or in a window of its own with where \"outside\"; seat picks its spot (\"left-half\", \"top-right\") and shape lays out several at once. keep names what this call sets out as a scene, so arrange with scene sets it out again. A terminal or a screen acts on the keeper's machine, so the keeper is asked every time, in a scene too. It rises from a place: your workshop, unless from names another (the porch, the storehouse, the mill, a project or folder you have worked in by name or path, another creature's workshop) or something of yours already out, which it grows from. Showing the same thing again changes it in place; a note with the same title is the same note. mark puts a word or two on it, with a tone; signal outlines it when your work waits on the keeper (needs-you) or something is broken (critical, with why). theme gives it another theme, such as twin; leave it out almost always, since the keeper chose their own theme and a window in another draws the eye. Every answer gives its id, for arrange and withdraw. say puts one short line about this work on the keeper's feed, alone or as the line for what you set out. Use it while the work is under way, when something happened that the keeper would want to know now while at other work: a milestone reached, a change of plan, something they should know before you finish. Leave it out for ordinary steps, because the feed is read at a glance and a line per step buries the ones that matter, and leave it out for the result, because when your turn ends the feed takes its line from how it ended: your reply, or what you delivered.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
           "what": {
-            "description": "The thing to set out, or a list of up to twelve set out together. Each may carry its own seat, why, weight, from, mark, tone and signal.",
+            "description": "The thing to set out, or a list of up to twelve set out together. Each may carry its own seat, why, weight, from, mark, tone, signal and theme.",
             "anyOf": [
               {
                 "type": "object",
@@ -407,6 +429,19 @@
                         "minLength": 1,
                         "maxLength": 80,
                         "enum": ["needs-you", "critical", "none"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "theme": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "examples": ["twin"]
                       },
                       {
                         "type": "null"
@@ -508,6 +543,19 @@
                           "minLength": 1,
                           "maxLength": 80,
                           "enum": ["needs-you", "critical", "none"]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "theme": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "examples": ["twin"]
                         },
                         {
                           "type": "null"
@@ -651,6 +699,20 @@
               }
             ]
           },
+          "theme": {
+            "description": "Another theme for what this call sets out: twin, the light or dark counterpart of the theme it would otherwise have, or a theme's name. It applies to the things you set out (a file, a diff, a report, a thread, a chore, a link, a note), not the app's own panes, which keep the keeper's theme. Leave it out almost always: the keeper chose their own theme, and a window in another draws the eye, so it only means something while it is rare. Give it when one thing should read apart from what stands around it, such as a page to read closely among working windows, or a result that must not be mistaken for them. Prefer twin: twins are made as pairs, so it always sits well with the rest. It is how a thing looks, not how much it wants the keeper; signal says that, and the two can go together. Once the keeper has chosen a thing's theme, yours no longer changes it.",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "examples": ["twin"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rung": {
             "description": "Beside your conversation, how much attention it asks: lantern (least), card (the default), unfold or stage (most).",
             "type": "string",
@@ -695,7 +757,7 @@
     },
     {
       "name": "shown",
-      "description": "Here \"you\" is pip, the creature you work through. List what is open for the keeper, whoever opened it, one JSON line each: id, what, place (where in the stead it rose from), from (the id of what it grew from, or null), where it stands now (beside your conversation, outside in its own window with its seat such as \"left-half\", or inside the app), by (who put it there last: you, the keeper or the app), mark, tone, signal, state and when it goes. origin keeper means the keeper opened it; agent names an agent that set it out through you. A line says how much room your windows have outside, and a last line names the scenes you keep. It changes nothing. Use the ids with from, arrange and withdraw, and the scene names with arrange.",
+      "description": "Here \"you\" is pip, the creature you work through. List what is open for the keeper, whoever opened it, one JSON line each: id, what, place (where in the stead it rose from), from (the id of what it grew from, or null), where it stands now (beside your conversation, outside in its own window with its seat such as \"left-half\", or inside the app), by (who put it there last: you, the keeper or the app), mark, tone, signal, theme (the theme you gave it) or themeBy keeper (the keeper chose its theme, and yours no longer changes it), state and when it goes. origin keeper means the keeper opened it; agent names an agent that set it out through you. A line says how much room your windows have outside, and a last line names the scenes you keep. It changes nothing. Use the ids with from, arrange and withdraw, and the scene names with arrange.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",

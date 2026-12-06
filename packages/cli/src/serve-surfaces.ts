@@ -184,6 +184,10 @@ export function surfacePorts(options: SurfacePortsOptions): SurfacePorts {
   };
 }
 
+export function servedThemeNames(): string[] {
+  return wardrobe().map(({ name }) => name);
+}
+
 function workspaceReport(
   options: SurfacePortsOptions,
   trustStore: TrustStore,

@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { markLength, type SettingWhat, settingKinds, settingPanes } from "./setting.ts";
+import {
+  markLength,
+  type SettingWhat,
+  settingKinds,
+  settingPanes,
+  themeNameLength,
+  twinTheme,
+} from "./setting.ts";
 import { toneWords } from "./vocabularies.ts";
 import { wordInput } from "./words.ts";
 
@@ -30,6 +37,14 @@ export const markSaidInput = z.union([
 ]);
 
 export type MarkSaid = z.infer<typeof markSaidInput>;
+
+export const themeSaidInput = z
+  .string()
+  .trim()
+  .min(1)
+  .max(themeNameLength)
+  .meta({ examples: [twinTheme] })
+  .nullable();
 
 export function markOf(said: MarkSaid | null | undefined): string | undefined {
   const text = typeof said === "string" ? said : said?.text;

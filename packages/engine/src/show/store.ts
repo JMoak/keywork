@@ -64,10 +64,19 @@ import {
   severalCriticals,
 } from "./signals.ts";
 import { askedOf, type StandingPicture, type Stood, stoodOf } from "./standing.ts";
+import {
+  sameTheme,
+  type ThemeAsk,
+  type Themed,
+  takesATheme,
+  themeAfter,
+  themedAs,
+} from "./theme.ts";
 import { noSignal, type SignalSaid } from "./vocabularies.ts";
 
 export { type ShowRefusal, type ShowRefusalKind, showRefusalStatus } from "./refusal.ts";
 export type { SignalCaller, Signalled, Signalling } from "./signals.ts";
+export type { ThemeAsk, Themed } from "./theme.ts";
 
 export interface ShowProposal {
   creature: string | null;
@@ -87,6 +96,7 @@ export interface ShowProposal {
   mark?: string | undefined;
   markTone?: MarkTone | undefined;
   signal?: SignalSaid | undefined;
+  theme?: string | undefined;
   place?: SteadPlace | undefined;
   belongs?: SteadPlace | undefined;
   home?: SteadPlace | undefined;
@@ -132,6 +142,7 @@ export class SettingStore {
   private readonly out = new Map<string, Setting>();
   private readonly ready = new Map<string, Setting>();
   private front: boolean | undefined;
+  private themesShow = true;
   private readonly timers = new Map<string, Cancel>();
   private readonly setOutAt = new Map<string, number[]>();
   private readonly arrangedAt = new Map<string, number[]>();
@@ -210,6 +221,14 @@ export class SettingStore {
 
   behind(): boolean {
     return this.front === false;
+  }
+
+  honourTheme(honoured: boolean): void {
+    this.themesShow = honoured;
+  }
+
+  themeHonoured(): boolean {
+    return this.themesShow;
   }
 
   standingOf(id: string): "out" | "ready" | undefined {
@@ -383,6 +402,37 @@ export class SettingStore {
     const marked = marks.flatMap(({ id, mark, tone }) => this.markedAs(id, mark, colourOf(tone)));
     if (marked.length > 0) this.keep();
     return marks.flatMap(({ id }) => this.out.get(id) ?? []);
+  }
+
+  theme(
+    caller: SettingSeat,
+    asks: readonly ThemeAsk[],
+    spends: boolean,
+  ): readonly Themed[] | ShowRefusal {
+    const now = this.clock.now();
+    const recent = this.arrangedWithinTheMinute(caller.sessionId, now);
+    if (spends && recent.length >= arrangementsPerMinute)
+      return refused("limited", arrangementLimitWords(recent, now));
+    const named = asks.map(({ id }) => this.out.get(id));
+    const stranger = asks.find((_, at) => !ownedByTheCreature(named[at], caller));
+    if (stranger !== undefined) return refused("missing", nothingOfYoursOut(stranger.id));
+    if (spends) this.arrangedAt.set(caller.sessionId, [...recent, now]);
+    const themed = asks.flatMap(({ id, theme }) => this.themedTo(id, theme) ?? []);
+    if (themed.some(({ setting }, at) => setting !== named[at])) this.keep();
+    return themed;
+  }
+
+  clearTheme(id: string): Setting | ShowRefusal {
+    const setting = this.out.get(id);
+    if (setting === undefined) return refused("missing", `no setting out has the id ${id}`);
+    const chosen = { themeBy: "keeper" } as const;
+    if (sameTheme(setting, chosen)) return setting;
+    const changed = themedAs(setting, chosen);
+    this.out.set(id, changed);
+    this.emit(changed.sessionId, "show.changed", { setting: changed });
+    if (setting.theme !== undefined) this.outcomes.themeChosen(changed);
+    this.keep();
+    return changed;
   }
 
   takeHeardBy(sessionId: string): Heard | undefined {
@@ -563,6 +613,22 @@ export class SettingStore {
     this.out.set(id, changed);
     this.emit(changed.sessionId, "show.changed", { setting: changed });
     return [changed];
+  }
+
+  private themedTo(id: string, theme: string | undefined): Themed | undefined {
+    const setting = this.out.get(id);
+    if (setting === undefined) return undefined;
+    const before = setting.theme;
+    if (setting.themeBy === "keeper") return { setting, before, held: true };
+    const choice =
+      theme === undefined || !takesATheme(setting.what)
+        ? {}
+        : ({ theme, themeBy: "creature" } as const);
+    if (sameTheme(setting, choice)) return { setting, before, held: false };
+    const changed = themedAs(setting, choice);
+    this.out.set(id, changed);
+    this.emit(changed.sessionId, "show.changed", { setting: changed });
+    return { setting: changed, before, held: false };
   }
 
   private setDown(setting: Setting): void {
@@ -821,6 +887,10 @@ const keeperMoves: Readonly<
 
 const noThreads: ThreadLookup = async () => undefined;
 
+function ownedByTheCreature(setting: Setting | undefined, caller: SettingSeat): boolean {
+  return setting !== undefined && sameOwner(setting, caller) && setting.origin === "creature";
+}
+
 function spendsTheHour({ origin, pressed }: ShowProposal): boolean {
   return origin === "creature" && pressed !== true;
 }
@@ -901,6 +971,7 @@ function settingOf(
   const weight = keptByAReplacement(proposal.weight, replaced?.weight, origin);
   const mark = keptByAReplacement(proposal.mark, replaced?.mark, origin);
   const markTone = mark === undefined ? undefined : toneAfter(proposal, replaced);
+  const choice = themeAfter(proposal, replaced);
   return {
     id,
     creature,
@@ -922,6 +993,7 @@ function settingOf(
     ...(mark !== undefined && { mark }),
     ...(markTone !== undefined && { markTone }),
     ...(signal !== undefined && { signal }),
+    ...choice,
   };
 }
 

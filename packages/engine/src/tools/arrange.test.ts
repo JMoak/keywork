@@ -187,6 +187,47 @@ describe("the arrange tool", () => {
     expect(arranged).toEqual([]);
   });
 
+  it("gives a window another theme, gives it back the keeper's own, and leaves one alone once the keeper chose", async () => {
+    const { tool, settings, arranged, setOut } = staged({
+      themes: async () => ["nord", "nord-light"],
+    });
+    const plan = setOut({ where: "outside" });
+    const themes = () => settings.open().map(({ theme, themeBy }) => ({ theme, themeBy }));
+
+    expect(await tool.execute({ theme: { "The plan": "twin" } })).toBe(
+      'The theme of "The plan" is twin now.',
+    );
+    expect(themes()).toEqual([{ theme: "twin", themeBy: "creature" }]);
+    expect(await tool.execute({ theme: { [plan.id]: "Nord Light" } })).toBe(
+      'The theme of "The plan" is nord-light now.',
+    );
+    expect(await tool.execute({ theme: { "The plan": "own" } })).toBe(
+      `"The plan" has the keeper's own theme again.`,
+    );
+    expect(themes()).toEqual([{ theme: undefined, themeBy: undefined }]);
+    expect(
+      await tool.execute({ theme: { "The plan": "solarized" }, mark: { "The plan": "draft" } }),
+    ).toBe(
+      'Marked: the keeper reads "draft" on "The plan". No theme here is called "solarized", so its theme did not change; theme takes twin, own or one of nord or nord-light.',
+    );
+    expect(themes()).toEqual([{ theme: undefined, themeBy: undefined }]);
+
+    settings.clearTheme(plan.id);
+
+    expect(await tool.execute({ theme: { "The plan": "twin" } })).toBe(
+      'The keeper chose the theme of "The plan", so yours was not applied to it.',
+    );
+    expect(themes()).toEqual([{ theme: undefined, themeBy: "keeper" }]);
+
+    const stead = setOut({ what: { kind: "pane", ref: "stead" }, where: "outside" });
+
+    expect(await tool.execute({ theme: { [stead.id]: "twin" } })).toBe(
+      `"stead" is one of the app's own panes, which keep the keeper's theme, so yours was not applied to it.`,
+    );
+    expect(settings.open().find(({ id }) => id === stead.id)).not.toHaveProperty("theme");
+    expect(arranged).toEqual([]);
+  });
+
   it("asks for a small move on a window named by its title or its id, re-seating nothing", async () => {
     const { tool, settings, arranged, setOut, unanswered } = staged();
     const plan = setOut({ where: "outside" });

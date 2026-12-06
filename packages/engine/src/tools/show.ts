@@ -16,6 +16,7 @@ import {
   settingFromInput,
   settingWhatInput,
   settingWhatOf,
+  themeSaidInput,
   toneInput,
   toneSaidOf,
 } from "../show/input.ts";
@@ -28,6 +29,7 @@ import {
   type MachinePane,
   type Mood,
   machinePanes,
+  ownTheme,
   type Rung,
   rungs,
   type Setting,
@@ -40,6 +42,16 @@ import {
 } from "../show/setting.ts";
 import { overlapWords, type Stood, standingWords } from "../show/standing.ts";
 import type { SetOut, SettingStore, ShowProposal, ShowRefusal } from "../show/store.ts";
+import {
+  appPanesWords,
+  keeperChoseWords,
+  ownThemeAgainWords,
+  takesATheme,
+  themedListedWords,
+  themeRead,
+  unhonouredWords,
+  unservedThemeWords,
+} from "../show/theme.ts";
 import {
   mannerOf,
   moodsDescribed,
@@ -79,6 +91,8 @@ export type ShowSettings = Pick<
   | "arrange"
   | "mark"
   | "signal"
+  | "theme"
+  | "themeHonoured"
   | "standingFor"
   | "reportNaming"
   | "behind"
@@ -98,6 +112,7 @@ export interface ShowTarget {
   temperaments?: TemperamentSeat | undefined;
   fileExists?: ((ref: string) => Promise<boolean>) | undefined;
   say?: ((text: string) => Promise<FeedSaid | undefined>) | undefined;
+  themes?: (() => Promise<readonly string[]>) | undefined;
   settings(): ShowSettings | undefined;
 }
 
@@ -106,7 +121,7 @@ export const showToolName = "show";
 export function showTool(target: ShowTarget): Tool {
   return defineTool({
     name: showToolName,
-    description: `Set out something for the keeper, the person you work with, to see in their app: a file, a diff, a report, a thread, a chore, a link, a short markdown note, or one of the app's own panes by name (${settingPanes.join(", ")}). Reach for it when you have changed what the keeper asked about, or they ask to see something or be walked through it. It opens beside your conversation, or in a window of its own with where "outside"; seat picks its spot ("left-half", "top-right") and shape lays out several at once. keep names what this call sets out as a scene, so arrange with scene sets it out again. A terminal or a screen acts on the keeper's machine, so the keeper is asked every time, in a scene too. It rises from a place: your workshop, unless from names another (the porch, the storehouse, the mill, a project or folder you have worked in by name or path, another creature's workshop) or something of yours already out, which it grows from. Showing the same thing again changes it in place; a note with the same title is the same note. mark puts a word or two on it, with a tone; signal outlines it when your work waits on the keeper (needs-you) or something is broken (critical, with why). Every answer gives its id, for arrange and withdraw. say puts one short line about this work on the keeper's feed, alone or as the line for what you set out. Use it while the work is under way, when something happened that the keeper would want to know now while at other work: a milestone reached, a change of plan, something they should know before you finish. Leave it out for ordinary steps, because the feed is read at a glance and a line per step buries the ones that matter, and leave it out for the result, because when your turn ends the feed takes its line from how it ended: your reply, or what you delivered.`,
+    description: `Set out something for the keeper, the person you work with, to see in their app: a file, a diff, a report, a thread, a chore, a link, a short markdown note, or one of the app's own panes by name (${settingPanes.join(", ")}). Reach for it when you have changed what the keeper asked about, or they ask to see something or be walked through it. It opens beside your conversation, or in a window of its own with where "outside"; seat picks its spot ("left-half", "top-right") and shape lays out several at once. keep names what this call sets out as a scene, so arrange with scene sets it out again. A terminal or a screen acts on the keeper's machine, so the keeper is asked every time, in a scene too. It rises from a place: your workshop, unless from names another (the porch, the storehouse, the mill, a project or folder you have worked in by name or path, another creature's workshop) or something of yours already out, which it grows from. Showing the same thing again changes it in place; a note with the same title is the same note. mark puts a word or two on it, with a tone; signal outlines it when your work waits on the keeper (needs-you) or something is broken (critical, with why). theme gives it another theme, such as twin; leave it out almost always, since the keeper chose their own theme and a window in another draws the eye. Every answer gives its id, for arrange and withdraw. say puts one short line about this work on the keeper's feed, alone or as the line for what you set out. Use it while the work is under way, when something happened that the keeper would want to know now while at other work: a milestone reached, a change of plan, something they should know before you finish. Leave it out for ordinary steps, because the feed is read at a glance and a line per step buries the ones that matter, and leave it out for the result, because when your turn ends the feed takes its line from how it ended: your reply, or what you delivered.`,
     schema: showArgs,
     alwaysAsks: (args) => machinePaneAsked(target, args) !== undefined,
     run: async (args) => {
@@ -114,12 +129,13 @@ export function showTool(target: ShowTarget): Tool {
         return args.say === undefined ? noLineWords : await lineWords(target, args.say);
       const settings = target.settings();
       const away = target.away?.();
+      const theming = namesATheme(args) ? await themeAskedOf(target) : noThemeAsked();
       const shown =
         settings === undefined
           ? nothingShown(noKeeperSurface)
-          : await setOutAsked(settings, target, { ...args, what: args.what }, away);
+          : await setOutAsked(settings, target, { ...args, what: args.what }, away, theming);
       const line = args.say === undefined ? [] : [await lineWords(target, args.say)];
-      const said = [shown.said, ...line].join(" ");
+      const said = [shown.said, ...themeNotesOf(theming), ...line].join(" ");
       if (args.keep === undefined) return said;
       const out = shown.out.filter(({ state }) => state !== "ready");
       const kept =
@@ -145,17 +161,68 @@ async function lineWords(target: ShowTarget, text: string): Promise<string> {
   return saidWords(await target.say?.(text), text);
 }
 
+export async function servedThemes(target: Pick<ShowTarget, "themes">): Promise<readonly string[]> {
+  return (await target.themes?.()) ?? [];
+}
+
+interface ThemeAsked {
+  served: readonly string[];
+  unknown: string[];
+  panes: SettingWhat[];
+}
+
+function namesATheme({ what, theme }: ShowArgs): boolean {
+  const things = what === undefined ? [] : Array.isArray(what) ? what : [what];
+  return [theme, ...things.map((thing) => thing.theme)].some((said) => typeof said === "string");
+}
+
+async function themeAskedOf(target: ShowTarget): Promise<ThemeAsked> {
+  return { served: await servedThemes(target), unknown: [], panes: [] };
+}
+
+function noThemeAsked(): ThemeAsked {
+  return { served: [], unknown: [], panes: [] };
+}
+
+function themeOf(
+  what: SettingWhat,
+  thing: Thing,
+  args: ShowArgs,
+  asked: ThemeAsked,
+): string | undefined {
+  const said = thing.theme !== undefined ? thing.theme : args.theme;
+  if (said === undefined) return undefined;
+  const read = themeRead(said, asked.served);
+  if (!takesATheme(what)) {
+    if (!("theme" in read && read.theme === ownTheme)) asked.panes.push(what);
+    return undefined;
+  }
+  if ("theme" in read) return read.theme;
+  if (!asked.unknown.includes(read.unknown)) asked.unknown.push(read.unknown);
+  return undefined;
+}
+
+function themeNotesOf({ unknown, served, panes }: ThemeAsked): string[] {
+  return [
+    ...(panes.length === 0 ? [] : [appPanesWords(panes)]),
+    ...(unknown.length === 0 ? [] : [unservedThemeWords(unknown, served, "show")]),
+  ];
+}
+
 async function setOutAsked(
   settings: ShowSettings,
   target: ShowTarget,
   args: ShowArgs & { what: NonNullable<ShowArgs["what"]> },
   away: KeeperAway | undefined,
+  theming: ThemeAsked,
 ): Promise<Shown> {
   const temperament = target.temperament === undefined ? undefined : await target.temperament();
   const things = Array.isArray(args.what) ? args.what : [args.what];
   if (things.length > 1 && args.seat !== undefined) return nothingShown(oneSeatForSeveral);
   const reading = new Reading();
-  const wanted = things.map((thing) => proposalOf(target, args, thing, reading, temperament));
+  const wanted = things.map((thing) =>
+    proposalOf(target, args, thing, reading, { temperament, theming }),
+  );
   const proposals = away === undefined ? wanted : wanted.map(besideWhileAway);
   const shapeSaid = reading.word("shape", shapeWords, args.shape);
   const shape = away === undefined ? shapeSaid : undefined;
@@ -175,6 +242,7 @@ async function setOutAsked(
     if (done.length === 0) return nothingShown(stopped ?? noKeeperSurface);
     const said = [
       readyWords(done),
+      ...keeperThemeWords(done, waiting),
       ...filesLeftOutWords(missing),
       ...(stopped === undefined ? [] : [stopped]),
     ];
@@ -196,6 +264,8 @@ async function setOutAsked(
       first,
       signalSaid: things[0] === undefined ? undefined : signalAsked(things[0], args),
       timeAsked: args.until !== undefined,
+      themeAsked: proposal.theme !== undefined,
+      honoured: settings.themeHonoured(),
       placeNamed: proposal.place !== undefined && !samePlace(proposal.place, target.home),
       caller: target.creature,
       away,
@@ -208,11 +278,48 @@ async function setOutAsked(
   if (done.length === 0) return nothingShown([stopped ?? noKeeperSurface, ...leftOut].join(" "));
   const arranged =
     shape === undefined ? undefined : arrangedTogether(settings, target, done, shape);
-  const several = { done, stopped, asked: asked.length, arranged };
+  const several = { done, stopped, asked: asked.length, arranged, themeAsks: laidOut };
   const said = [await severalWords(settings, target, several, { ...args, away }), ...leftOut].join(
     " ",
   );
   return { said, out: done.map(({ setting }) => setting) };
+}
+
+function keeperThemeWords(done: readonly SetOut[], asked: readonly ShowProposal[]): string[] {
+  const held = done
+    .filter(({ setting }, at) => setting.themeBy === "keeper" && asked[at]?.theme !== undefined)
+    .map(({ setting }) => setting);
+  return held.length === 0 ? [] : [keeperChoseWords(held)];
+}
+
+function severalThemeWords(
+  done: readonly SetOut[],
+  asked: readonly ShowProposal[],
+  honoured: boolean,
+): string[] {
+  const themed = done.flatMap(({ setting }) => (setting.theme === undefined ? [] : [setting]));
+  const ownAgain = done.flatMap(({ setting, replaced }) =>
+    setting.theme === undefined && setting.themeBy === undefined && replaced?.theme !== undefined
+      ? [setting]
+      : [],
+  );
+  return [
+    ...(themed.length === 0 ? [] : [themedListedWords(themed, honoured)]),
+    ...(ownAgain.length === 0 ? [] : [ownThemeAgainWords(ownAgain)]),
+    ...keeperThemeWords(done, asked),
+  ];
+}
+
+function themedWords(
+  { setting, replaced }: SetOut,
+  { themeAsked, honoured }: Pick<Said, "themeAsked" | "honoured">,
+): string[] {
+  if (setting.themeBy === "keeper") return themeAsked ? [keeperChoseWords([setting])] : [];
+  if (setting.theme === undefined)
+    return replaced?.theme === undefined ? [] : ["It has the keeper's own theme again."];
+  return [
+    honoured ? `Its theme is ${setting.theme}.` : unhonouredWords("Its theme", setting.theme),
+  ];
 }
 
 function nothingShown(said: string): Shown {
@@ -233,6 +340,7 @@ const ownPlacing = {
   mark: markSaidInput.optional(),
   tone: toneInput.optional(),
   signal: signalInput.optional(),
+  theme: themeSaidInput.optional(),
 };
 
 const thingInput = z.object({ ...settingWhatInput.shape, ...ownPlacing }).strict();
@@ -255,7 +363,7 @@ const showArgs = z
         .union([thingInput, z.array(listedThingInput).min(1).max(outsideAtOnce)])
         .optional()
         .describe(
-          "The thing to set out, or a list of up to twelve set out together. Each may carry its own seat, why, weight, from, mark, tone and signal.",
+          "The thing to set out, or a list of up to twelve set out together. Each may carry its own seat, why, weight, from, mark, tone, signal and theme.",
         ),
       say: z
         .string()
@@ -304,6 +412,11 @@ const showArgs = z
         .optional()
         .describe(
           "needs-you (amber) when your work waits on the keeper; critical (red) only when something is broken or about to be lost, with why; null lowers it. Use it rarely.",
+        ),
+      theme: themeSaidInput
+        .optional()
+        .describe(
+          "Another theme for what this call sets out: twin, the light or dark counterpart of the theme it would otherwise have, or a theme's name. It applies to the things you set out (a file, a diff, a report, a thread, a chore, a link, a note), not the app's own panes, which keep the keeper's theme. Leave it out almost always: the keeper chose their own theme, and a window in another draws the eye, so it only means something while it is rare. Give it when one thing should read apart from what stands around it, such as a page to read closely among working windows, or a result that must not be mistaken for them. Prefer twin: twins are made as pairs, so it always sits well with the rest. It is how a thing looks, not how much it wants the keeper; signal says that, and the two can go together. Once the keeper has chosen a thing's theme, yours no longer changes it.",
         ),
       rung: z
         .enum(rungs)
@@ -448,7 +561,13 @@ export async function sceneSetOutWords(
   const words = await severalWords(
     settings,
     target,
-    { done, stopped, asked: scene.things.length - missing.length, arranged: undefined },
+    {
+      done,
+      stopped,
+      asked: scene.things.length - missing.length,
+      arranged: undefined,
+      themeAsks: [],
+    },
     { mood: moodSaid, until: undefined, away },
     lead,
   );
@@ -551,12 +670,17 @@ function whatOf(thing: Thing, reading: Reading): SettingWhat {
   return pane === undefined ? what : { ...what, ref: pane };
 }
 
+interface Disposition {
+  temperament: Mood | undefined;
+  theming: ThemeAsked;
+}
+
 function proposalOf(
   target: ShowTarget,
   args: ShowArgs,
   thing: Thing,
   reading: Reading,
-  temperament: Mood | undefined,
+  { temperament, theming }: Disposition,
 ): ShowProposal {
   const lasting = untilOf(args.until);
   const markSaid = thing.mark ?? args.mark;
@@ -564,10 +688,12 @@ function proposalOf(
   const toneSaid = thing.tone ?? toneSaidOf(thing.mark) ?? args.tone ?? toneSaidOf(args.mark);
   const markTone = reading.word("tone", toneWords, toneSaid);
   const signal = reading.word("signal", signalWords, signalAsked(thing, args));
+  const what = whatOf(thing, reading);
+  const theme = themeOf(what, thing, args, theming);
   return {
     creature: target.creature,
     sessionId: target.sessionId,
-    what: whatOf(thing, reading),
+    what,
     rung: args.rung ?? "card",
     size: reading.word("size", sizeWords, args.size),
     where: reading.word("where", placeWords, args.where),
@@ -586,6 +712,7 @@ function proposalOf(
     ...(mark !== undefined && { mark }),
     ...(markTone !== undefined && { markTone }),
     ...(signal !== undefined && { signal }),
+    ...(theme !== undefined && { theme }),
     ...(target.agent !== undefined && { agent: target.agent }),
     ...(target.home !== undefined && { home: target.home }),
   };
@@ -720,6 +847,8 @@ interface Said {
   first: boolean;
   signalSaid: string | undefined;
   timeAsked: boolean;
+  themeAsked: boolean;
+  honoured: boolean;
   placeNamed: boolean;
   caller: string | null;
   away: KeeperAway | undefined;
@@ -728,8 +857,9 @@ interface Said {
 function sentenceOf(
   { setting, replaced }: SetOut,
   outside: StandingOutside | undefined,
-  { lasting, first, signalSaid, timeAsked, placeNamed, caller, away }: Said,
+  said: Said,
 ): string {
+  const { lasting, first, signalSaid, timeAsked, placeNamed, caller, away } = said;
   const saidAlready = outside?.arrived.startsWith(replacedInPlace) === true;
   const arrived = away === undefined ? placedAs[setting.rung] : awaySetOutWords(away, 1);
   return [
@@ -741,6 +871,7 @@ function sentenceOf(
       : ["It replaces what you set out for this before."]),
     ...markedWords([setting]),
     ...signalledWords(setting, replaced, { said: signalSaid, timeAsked }),
+    ...themedWords({ setting, replaced }, said),
     ...(first ? squareWords(setting) : []),
     `To set out what grows from it, name ${setting.id} as from.`,
     ...(outside?.others === undefined ? [] : [outside.others]),
@@ -838,12 +969,13 @@ interface Several {
   stopped: string | undefined;
   asked: number;
   arranged: Arrangement | ShowRefusal | undefined;
+  themeAsks: readonly ShowProposal[];
 }
 
 async function severalWords(
   settings: ShowSettings,
   target: ShowTarget,
-  { done, stopped, asked, arranged }: Several,
+  { done, stopped, asked, arranged, themeAsks }: Several,
   args: Pick<ShowArgs, "mood" | "until"> & { away: KeeperAway | undefined },
   lead?: string,
 ): Promise<string> {
@@ -878,6 +1010,7 @@ async function severalWords(
     ...(replaced === 0 ? [] : [`${replaced} of them replaced what you set out before.`]),
     ...markedWords(mine),
     ...severalSignalledWords(mine),
+    ...severalThemeWords(done, themeAsks, settings.themeHonoured()),
     ...(first === undefined || !onlyOnesOut(settings, target, mine) ? [] : squareWords(first)).map(
       (words) => words.replace("sees it marked", "sees each marked"),
     ),

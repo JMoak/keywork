@@ -42,6 +42,7 @@ export interface ServedCreatureMcpOptions {
   scenes?: SceneShelf | undefined;
   asksTheKeeper?: KeeperAsker | undefined;
   away?: (() => KeeperAway | undefined) | undefined;
+  themes?: (() => Promise<readonly string[]>) | undefined;
   now?: (() => number) | undefined;
 }
 
@@ -52,7 +53,7 @@ export function servedCreatureMcp(options: ServedCreatureMcpOptions): {
   if (mesh === undefined) return {};
   const now = options.now ?? Date.now;
   const own = { guard: messageGuard(defaultMessageLimits, now), limits: defaultMessageLimits };
-  const { places, asksTheKeeper, scenes, away } = options;
+  const { places, asksTheKeeper, scenes, away, themes } = options;
   const temperamentOf = async (slug: string) => (await options.creatures.read(slug))?.manner;
   const temperamentsOf = (slug: string) => temperamentSeatOf(options.creatures, slug);
   const yard =
@@ -66,6 +67,7 @@ export function servedCreatureMcp(options: ServedCreatureMcpOptions): {
           temperamentOf,
           temperamentsOf,
           away,
+          themes,
         });
   return {
     creatureMcp: {

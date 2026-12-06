@@ -175,6 +175,63 @@ describe("DELETE /show/{id}/signal", () => {
   });
 });
 
+describe("DELETE /show/{id}/theme", () => {
+  const choose = (handlers: ReturnType<typeof served>["handlers"], id: string) =>
+    call(handlers.clearTheme, "DELETE", `/show/${id}/theme`, { id });
+
+  it("takes the creature's theme off, keeps the keeper's choice through a replacement, and fires show.changed once", async () => {
+    const { handlers, propose, log, settings } = served();
+    const setting = propose({ sessionId: "s7", theme: "twin" });
+    const { theme: _theme, themeBy: _by, ...plain } = setting;
+    const chosen = { ...plain, themeBy: "keeper" };
+
+    expect(setting).toMatchObject({ theme: "twin", themeBy: "creature" });
+    expect(await choose(handlers, setting.id)).toEqual({ status: 200, body: { setting: chosen } });
+    expect(await choose(handlers, setting.id)).toEqual({ status: 200, body: { setting: chosen } });
+    expect(await choose(handlers, "nope")).toEqual({
+      status: 404,
+      body: { refused: "missing", error: "no setting out has the id nope" },
+    });
+    expect(
+      log.since(0).map(({ sessionId, type, payload }) => ({ sessionId, type, payload })),
+    ).toEqual([
+      { sessionId: "s7", type: "show.proposed", payload: { setting } },
+      { sessionId: "s7", type: "show.changed", payload: { setting: chosen } },
+    ]);
+    expect(settings.takeHeardBy("s7")?.themed).toEqual([{ id: setting.id, what: setting.what }]);
+    expect(propose({ sessionId: "s7", theme: "nord-light" })).toMatchObject({ themeBy: "keeper" });
+    expect(settings.open()[0]).not.toHaveProperty("theme");
+    expect(
+      propose({ sessionId: "s7", what: { kind: "diff", ref: "c2" }, theme: "twin" }),
+    ).toMatchObject({ theme: "twin", themeBy: "creature" });
+  });
+
+  it("is told whether the app shows the theme a creature gives, and refuses a body that says neither", async () => {
+    const { handlers, settings } = served();
+    const report = async (body: unknown) => {
+      const response = await handlers.reportTheme(
+        new Request(`${origin}/show/theme`, {
+          method: "PUT",
+          body: JSON.stringify(body),
+          headers: { "content-type": "application/json" },
+        }),
+        {},
+      );
+      return { status: response.status, body: await response.text() };
+    };
+
+    expect(settings.themeHonoured()).toBe(true);
+    expect(await report({ honoured: false })).toEqual({ status: 204, body: "" });
+    expect(settings.themeHonoured()).toBe(false);
+    const refused = await report({ honoured: "no" });
+    expect(refused.status).toBe(400);
+    expect(JSON.parse(refused.body)).toEqual({
+      error: "the body is { honoured } with true or false",
+    });
+    expect(settings.themeHonoured()).toBe(false);
+  });
+});
+
 describe("POST /show", () => {
   const plan = { kind: "file", ref: "docs/plan.md" };
   const open = (handlers: ReturnType<typeof served>["handlers"], body: unknown) =>

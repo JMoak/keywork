@@ -35,6 +35,7 @@ export interface CreatureYard {
   temperamentOf?: ((slug: string) => Promise<Mood | undefined>) | undefined;
   temperamentsOf?: ((slug: string) => TemperamentSeat) | undefined;
   away?: (() => KeeperAway | undefined) | undefined;
+  themes?: (() => Promise<readonly string[]>) | undefined;
 }
 
 export type KeeperAsker = (conversation: string, call: ToolCallPart) => Promise<boolean>;
@@ -47,6 +48,7 @@ export interface CreatureYardSeams {
   temperamentOf?: ((slug: string) => Promise<Mood | undefined>) | undefined;
   temperamentsOf?: ((slug: string) => TemperamentSeat) | undefined;
   away?: (() => KeeperAway | undefined) | undefined;
+  themes?: (() => Promise<readonly string[]>) | undefined;
 }
 
 export interface YardListing {
@@ -70,6 +72,7 @@ export function creatureYard(settings: ShowSettings, seams: CreatureYardSeams = 
     temperamentOf,
     temperamentsOf,
     away,
+    themes,
   } = seams;
   return {
     settings,
@@ -81,6 +84,7 @@ export function creatureYard(settings: ShowSettings, seams: CreatureYardSeams = 
     temperamentOf,
     temperamentsOf,
     away,
+    themes,
   };
 }
 
@@ -233,6 +237,7 @@ function seatOf(
     temperament: async () => yard.temperamentOf?.(slug),
     temperaments: yard.temperamentsOf?.(slug),
     away: yard.away,
+    themes: yard.themes,
     settings: () => settings,
   };
 }
@@ -292,6 +297,12 @@ function forAnother(settings: ShowSettings, { made, raised }: Witnessed): ShowSe
         if (setting.signal === "critical" && before !== "critical") raised.push(setting);
       return signalled;
     },
+    theme: (caller, asks, spends) => {
+      const themed = settings.theme(caller, asks, spends);
+      if (!("refused" in themed)) made.themed = themed.map(({ setting }) => setting.id);
+      return themed;
+    },
+    themeHonoured: () => settings.themeHonoured(),
     canGrowFrom: (caller, from) => settings.canGrowFrom(caller, from),
     takeHeardBy: () => undefined,
     standingFor: (caller) => settings.standingFor(caller, "another"),

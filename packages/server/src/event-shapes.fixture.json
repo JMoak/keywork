@@ -1814,37 +1814,66 @@
         }
       }
     ],
-    "show.changed": {
-      "setting": {
-        "agent": {
-          "color": "string",
-          "name": "string"
-        },
-        "at": "string",
-        "creature": "string",
-        "from": "null",
-        "id": "string",
-        "mark": "string",
-        "markTone": "string",
-        "origin": "string",
-        "place": {
-          "kind": "string"
-        },
-        "replaces": "null",
-        "rung": "string",
-        "sessionId": "string",
-        "signal": "string",
-        "state": "string",
-        "until": "string",
-        "what": {
-          "kind": "string",
-          "ref": "string",
-          "title": "string"
-        },
-        "where": "string",
-        "why": "string"
+    "show.changed": [
+      {
+        "setting": {
+          "agent": {
+            "color": "string",
+            "name": "string"
+          },
+          "at": "string",
+          "creature": "string",
+          "from": "null",
+          "id": "string",
+          "mark": "string",
+          "markTone": "string",
+          "origin": "string",
+          "place": {
+            "kind": "string"
+          },
+          "replaces": "null",
+          "rung": "string",
+          "sessionId": "string",
+          "signal": "string",
+          "state": "string",
+          "theme": "string",
+          "themeBy": "string",
+          "until": "string",
+          "what": {
+            "kind": "string",
+            "ref": "string",
+            "title": "string"
+          },
+          "where": "string",
+          "why": "string"
+        }
+      },
+      {
+        "setting": {
+          "at": "string",
+          "creature": "string",
+          "from": "null",
+          "id": "string",
+          "origin": "string",
+          "place": {
+            "kind": "string"
+          },
+          "replaces": "null",
+          "rung": "string",
+          "sessionId": "string",
+          "state": "string",
+          "themeBy": "string",
+          "until": "string",
+          "what": {
+            "kind": "string",
+            "ref": "string",
+            "title": "string"
+          },
+          "where": "string",
+          "why": "string"
+        }
       }
-    },
+    ],
     "show.settled": [
       {
         "by": "string",
