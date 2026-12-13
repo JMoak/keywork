@@ -31,7 +31,7 @@ import {
   withRules,
   writeReach,
 } from "./reach.ts";
-import { everydayIn, workshopKitDir } from "./sbx.ts";
+import { everydayIn } from "./sbx.ts";
 import {
   defaultShareLimits,
   insidePathOf,
@@ -749,7 +749,7 @@ export class Workshops {
 
   private async everydayOf(kind: SubstrateKind): Promise<readonly EverydayHost[]> {
     if (kind === "host") return [];
-    return (await this.options.everyday?.()) ?? everydayIn(workshopKitDir);
+    return (await this.options.everyday?.()) ?? everydayIn();
   }
 
   async trouble(id: string): Promise<WorkshopTrouble | undefined> {

@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
-import { fileURLToPath } from "node:url";
 import { CommandMissingError } from "@keywork/shared";
 import { z } from "zod";
 import { brokerEgress, brokersNamed, type CredentialBroker } from "./brokers.ts";
@@ -14,6 +13,7 @@ import {
   planSbxEgress,
   ruleKey,
 } from "./egress.ts";
+import { everydayText, withWorkshopKit } from "./kit.ts";
 import type { CliRunner, Invocation, Outcome } from "./runner.ts";
 import {
   allowedFor,
@@ -67,7 +67,7 @@ export const qualifiedSbxVersion = "0.54.1";
 export const qualifiedTemplate =
   "docker/sandbox-templates@sha256:da4458d89a5f739df50a2a334c08a3d15f15e11f0024bf47b37c88ad348a4644";
 
-export const workshopKitDir = fileURLToPath(new URL("../../../../agentbox/sbx/", import.meta.url));
+export { workshopKitDir } from "./kit.ts";
 
 export const remakeKitFolder = "again";
 
@@ -112,7 +112,6 @@ export class SbxCommandFailed extends Error {
 
 export function sbxSubstrate(options: SbxSubstrateOptions): WorkshopSubstrate {
   const sbx = sbxCli(options.run);
-  const kitDir = options.kitDir ?? workshopKitDir;
   const brokers = options.brokers ?? [];
   const pause = options.pause ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)));
   const newId = options.newId ?? workshopId;
@@ -126,7 +125,7 @@ export function sbxSubstrate(options: SbxSubstrateOptions): WorkshopSubstrate {
   const shareLimits = options.shareLimits ?? defaultShareLimits(options.stateDir);
   let everyday: Promise<EverydayHost[]> | undefined;
   const everydayHosts = (): Promise<EverydayHost[]> => {
-    everyday ??= everydayIn(kitDir);
+    everyday ??= everydayIn(options.kitDir);
     return everyday;
   };
   let qualification: Promise<void> | undefined;
@@ -134,7 +133,9 @@ export function sbxSubstrate(options: SbxSubstrateOptions): WorkshopSubstrate {
     const check = async (): Promise<SelfCheckResult> => {
       progress?.("qualifying");
       const template = qualifiedTemplate;
-      return checkSeal(sbx.run, { kitDir, template, kitHosts: await kitAllowances(kitDir) });
+      return withWorkshopKit(options.kitDir, async (kitDir) =>
+        checkSeal(sbx.run, { kitDir, template, kitHosts: await kitAllowances(kitDir) }),
+      );
     };
     qualification ??= qualify(sbx, options.stateDir, check).catch((cause: unknown) => {
       qualification = undefined;
@@ -274,65 +275,73 @@ export function sbxSubstrate(options: SbxSubstrateOptions): WorkshopSubstrate {
 
   return {
     kind: "sbx",
-    create: async (spec, place, progress) => {
-      await qualified(progress);
-      const handed = handedFor(spec);
-      const share = place === undefined ? undefined : shareOf(place.workspace, shareLimits);
-      const workshop = sbxWorkshop(
-        newId(spec.creature),
-        spec,
-        handed.map(({ broker }) => broker.name),
-        secretService,
-        share,
-      );
-      const plan = await egressPlanFor(workshop, spec, await kitAllowances(kitDir));
-      const template = spec.template ?? qualifiedTemplate;
-      progress?.((await templateHeld(sbx, template)) ? "building" : "downloading");
-      await sbx.must(createArgs(workshop, spec, kitDir, handed, sharedArgsOf(workshop)), {
-        env: diskSizes(spec),
-        timeoutMs: sbxTimeouts.create,
-      });
-      progress?.("sealing");
-      await removedUnlessSealed(sbx, workshop, async () => {
-        await measures.keep(workshop, await sealedAfterMaking(workshop, handed, plan));
-        await rest(workshop);
-      });
-      return workshop;
-    },
-    share: async (workshop, spec, folders) => {
-      await qualified();
-      const handed = handedFor(spec);
-      const remade = remadeWorkshop(workshop, folders);
-      const plan = await egressPlanFor(remade, spec, []);
-      const before = await lastWritesMeasured(workshop);
-      const carried = (await measures.read(workshop))?.carriedBytes ?? 0;
-      await sbx.must(["stop", workshop.handle]);
-      await sbx.must(["template", "save", workshop.handle, remade.template ?? ""], {
-        timeoutMs: sbxTimeouts.create,
-      });
-      const madeAgain = await sbx.run({
-        args: remakeArgs(remade, spec, join(kitDir, remakeKitFolder), handed, sharedArgsOf(remade)),
-        env: diskSizes(spec),
-        timeoutMs: sbxTimeouts.create,
-      });
-      if (madeAgain.code !== 0) {
-        await sbx.run({ args: ["template", "rm", remade.template ?? "", "--force"] });
-        throw new SbxCommandFailed(madeAgain.args, madeAgain);
-      }
-      const baseline = await removedUnlessSealed(sbx, remade, () =>
-        sealedAfterMaking(remade, handed, plan),
-      );
-      await sbx.must(["stop", remade.handle]);
-      await Promise.all([
-        sbx.run({ args: ["rm", "--force", workshop.handle] }),
-        workshop.template === undefined
-          ? undefined
-          : sbx.run({ args: ["template", "rm", workshop.template, "--force"] }),
-      ]);
-      const written = (before?.disk.usedBytes ?? 0) - (baseline?.disk.usedBytes ?? 0);
-      await measures.keep(remade, baseline, carried + Math.max(0, written));
-      return remade;
-    },
+    create: (spec, place, progress) =>
+      withWorkshopKit(options.kitDir, async (kitDir) => {
+        await qualified(progress);
+        const handed = handedFor(spec);
+        const share = place === undefined ? undefined : shareOf(place.workspace, shareLimits);
+        const workshop = sbxWorkshop(
+          newId(spec.creature),
+          spec,
+          handed.map(({ broker }) => broker.name),
+          secretService,
+          share,
+        );
+        const plan = await egressPlanFor(workshop, spec, await kitAllowances(kitDir));
+        const template = spec.template ?? qualifiedTemplate;
+        progress?.((await templateHeld(sbx, template)) ? "building" : "downloading");
+        await sbx.must(createArgs(workshop, spec, kitDir, handed, sharedArgsOf(workshop)), {
+          env: diskSizes(spec),
+          timeoutMs: sbxTimeouts.create,
+        });
+        progress?.("sealing");
+        await removedUnlessSealed(sbx, workshop, async () => {
+          await measures.keep(workshop, await sealedAfterMaking(workshop, handed, plan));
+          await rest(workshop);
+        });
+        return workshop;
+      }),
+    share: (workshop, spec, folders) =>
+      withWorkshopKit(options.kitDir, async (kitDir) => {
+        await qualified();
+        const handed = handedFor(spec);
+        const remade = remadeWorkshop(workshop, folders);
+        const plan = await egressPlanFor(remade, spec, []);
+        const before = await lastWritesMeasured(workshop);
+        const carried = (await measures.read(workshop))?.carriedBytes ?? 0;
+        await sbx.must(["stop", workshop.handle]);
+        await sbx.must(["template", "save", workshop.handle, remade.template ?? ""], {
+          timeoutMs: sbxTimeouts.create,
+        });
+        const madeAgain = await sbx.run({
+          args: remakeArgs(
+            remade,
+            spec,
+            join(kitDir, remakeKitFolder),
+            handed,
+            sharedArgsOf(remade),
+          ),
+          env: diskSizes(spec),
+          timeoutMs: sbxTimeouts.create,
+        });
+        if (madeAgain.code !== 0) {
+          await sbx.run({ args: ["template", "rm", remade.template ?? "", "--force"] });
+          throw new SbxCommandFailed(madeAgain.args, madeAgain);
+        }
+        const baseline = await removedUnlessSealed(sbx, remade, () =>
+          sealedAfterMaking(remade, handed, plan),
+        );
+        await sbx.must(["stop", remade.handle]);
+        await Promise.all([
+          sbx.run({ args: ["rm", "--force", workshop.handle] }),
+          workshop.template === undefined
+            ? undefined
+            : sbx.run({ args: ["template", "rm", workshop.template, "--force"] }),
+        ]);
+        const written = (before?.disk.usedBytes ?? 0) - (baseline?.disk.usedBytes ?? 0);
+        await measures.keep(remade, baseline, carried + Math.max(0, written));
+        return remade;
+      }),
     reach: async (workshop, spec): Promise<ReachApplied> => {
       const listed = await rulesListed(sbx, workshop);
       const before = await ownedIn(workshop, listed);
@@ -982,8 +991,8 @@ const everydayFile = z.object({
   hosts: z.array(z.object({ host: z.string(), for: z.string() })),
 });
 
-export async function everydayIn(kitDir: string): Promise<EverydayHost[]> {
-  const text = await readFile(join(kitDir, "everyday.json"), "utf8").catch(() => undefined);
+export async function everydayIn(kitDir?: string): Promise<EverydayHost[]> {
+  const text = await everydayText(kitDir);
   if (text === undefined) return [];
   return everydayFile.parse(JSON.parse(text)).hosts;
 }

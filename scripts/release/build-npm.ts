@@ -11,7 +11,7 @@ import {
   resolveBuildVersion,
 } from "./build-inputs.ts";
 import { npmBinPath, npmManifestFor } from "./npm-manifest.ts";
-import { buildVersionDefine } from "./targets.ts";
+import { buildDefines } from "./targets.ts";
 
 const entrypoint = "packages/cli/src/main.ts";
 const cliManifestPath = "packages/cli/package.json";
@@ -49,7 +49,7 @@ const build = Bun.spawnSync(
     "build",
     "--target",
     "bun",
-    ...buildVersionDefine(version),
+    ...buildDefines(version),
     "--external",
     "@opentui/core",
     "--external",

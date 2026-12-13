@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 export type ReleaseOs = "linux" | "windows" | "darwin";
 export type ReleaseArch = "x64" | "arm64";
 
@@ -48,8 +50,20 @@ export function tagMatchesVersion(tag: string, version: string): boolean {
   return versionFromTag(tag) === version;
 }
 
-export function buildVersionDefine(version: string): readonly string[] {
-  return ["--define", `KEYWORK_BUILD_VERSION=${JSON.stringify(version)}`];
+export function buildDefines(version: string): readonly string[] {
+  const kit = new URL("../../agentbox/sbx/", import.meta.url);
+  const read = (name: string) => readFileSync(new URL(name, kit), "utf8");
+  const contents = {
+    spec: read("spec.yaml"),
+    remake: read("again/spec.yaml"),
+    everyday: read("everyday.json"),
+  };
+  return [
+    "--define",
+    `KEYWORK_BUILD_VERSION=${JSON.stringify(version)}`,
+    "--define",
+    `KEYWORK_WORKSHOP_KIT=${JSON.stringify(contents)}`,
+  ];
 }
 
 const releaseVersionGrammar = String.raw`\d+\.\d+\.\d+(?:-[\w.]+)?`;
