@@ -77,6 +77,38 @@ describe("a question that waits through a stop", () => {
     }
   });
 
+  it("still waits after a stop that winds the work down first, the way the server stops", async () => {
+    const cwd = await tempDir();
+    await mkdir(join(cwd, ".keywork", "memory"), { recursive: true });
+    await writeFile(join(cwd, ".keywork", "workspace.json"), JSON.stringify({ name: "wound" }));
+    const options: ServedHostOptions = {
+      cwd,
+      sessionDir: await tempDir(),
+      userRoot: await tempDir(),
+      projectTrusted: true,
+      provider: planWriter,
+      tailnet: recordedTailnet(),
+      permissions: () => "ask",
+      checkpoints: "off",
+      log: new EventLog(),
+    };
+    const before = await servedHost(options);
+    const { id } = await before.create();
+    await before.prompt(id, "Write the plan.", "queue");
+    await vi.waitFor(async () => expect(await before.asks()).toHaveLength(1), underLoad);
+    await before.work?.windDown();
+    await before.close?.();
+
+    const after = await servedHost(options);
+    try {
+      expect(await after.asks()).toEqual([
+        expect.objectContaining({ callId: "w1", carried: true }),
+      ]);
+    } finally {
+      await after.close?.();
+    }
+  });
+
   it("keeps what a turn did when the engine is killed partway, so the answered question carries on from there and delivers every file", async () => {
     const cwd = await tempDir();
     const sessionDir = await tempDir();
@@ -319,6 +351,81 @@ describe("a question that waits through a stop", () => {
   });
 });
 
+describe("a question whose turn the keeper stops", () => {
+  it("ends the turn at once, closes the question as not now, and an Allow that comes later writes nothing", async () => {
+    const { host, log, cwd } = await waitingOnThePlan();
+    try {
+      const { id } = await host.create();
+      await host.prompt(id, "Write the plan.", "queue");
+      await vi.waitFor(async () => expect(await host.asks()).toHaveLength(1), underLoad);
+
+      expect(await host.abort(id)).toBe("aborted");
+
+      await vi.waitFor(
+        () => expect(payloadsIn(log, id, "turn.interrupted")).toHaveLength(1),
+        underLoad,
+      );
+      expect(await host.asks()).toEqual([]);
+      expect(payloadsIn(log, id, "gate.permission")).toEqual([
+        {
+          decision: expect.objectContaining({
+            callId: "w1",
+            verdict: "denied",
+            gate: "user",
+            reason: "not-now",
+          }),
+        },
+      ]);
+      expect(await host.answerAsk("w1", "granted")).toBe("already-settled");
+      expect(existsSync(join(cwd, "plan.md"))).toBe(false);
+    } finally {
+      await host.close?.();
+    }
+  });
+
+  it("lets a redirect through: the waiting turn ends and the new message starts its own", async () => {
+    const { host, log, cwd } = await waitingOnThePlan();
+    try {
+      const { id } = await host.create();
+      await host.prompt(id, "Write the plan.", "queue");
+      await vi.waitFor(async () => expect(await host.asks()).toHaveLength(1), underLoad);
+
+      await host.prompt(id, "No, wait for the keeper.", "steer");
+
+      await vi.waitFor(
+        () => expect(payloadsIn(log, id, "turn.completed")).toHaveLength(1),
+        underLoad,
+      );
+      expect(typesIn(log, id).filter((type) => type.startsWith("turn."))).toEqual(
+        expect.arrayContaining(["turn.interrupted", "turn.completed"]),
+      );
+      expect(await host.asks()).toEqual([]);
+      expect(existsSync(join(cwd, "plan.md"))).toBe(false);
+    } finally {
+      await host.close?.();
+    }
+  });
+});
+
+async function waitingOnThePlan() {
+  const cwd = await tempDir();
+  await mkdir(join(cwd, ".keywork", "memory"), { recursive: true });
+  await writeFile(join(cwd, ".keywork", "workspace.json"), JSON.stringify({ name: "stopped" }));
+  const log = new EventLog();
+  const host = await servedHost({
+    cwd,
+    sessionDir: await tempDir(),
+    userRoot: await tempDir(),
+    projectTrusted: true,
+    provider: planWriter,
+    tailnet: recordedTailnet(),
+    permissions: () => "ask",
+    checkpoints: "off",
+    log,
+  });
+  return { host, log, cwd };
+}
+
 const plan = { path: "plan.md", content: "the plan\n" };
 
 const planWriter: Provider = {
@@ -336,6 +443,8 @@ function replyTo(messages: readonly Message[]) {
     toolCallTurn({ type: "tool-call", callId, name: "write", arguments: plan });
   if (last?.role === "user" && said.includes("answered the question that waited"))
     return write("w2");
+  if (last?.role === "user" && said.includes("wait for the keeper"))
+    return textTurn("I will wait for the keeper.");
   if (last?.role === "user") return write("w1");
   if (said.includes('"callId":"w2"')) return write("w3");
   return textTurn("I will wait for the keeper.");
@@ -412,6 +521,13 @@ function payloadsIn(log: EventLog, session: string, type: string): unknown[] {
     .since(0)
     .filter((envelope) => envelope.sessionId === session && envelope.type === type)
     .map((envelope) => envelope.payload);
+}
+
+function typesIn(log: EventLog, session: string): string[] {
+  return log
+    .since(0)
+    .filter((envelope) => envelope.sessionId === session)
+    .map((envelope) => envelope.type);
 }
 
 function deliveredIn(log: EventLog, session: string): string[] {

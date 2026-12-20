@@ -305,7 +305,11 @@ function bedrockRegion(inputs: InferenceInputs): string {
 }
 
 function reportedModels(name: string, observations: ObservationMap | undefined): ModelSpec[] {
-  return (observations?.[name]?.models ?? []).map((id) => ({ id, origin: "reported" as const }));
+  const observation = observations?.[name];
+  const cannotTalk = new Set(observation?.cannotTalk);
+  return (observation?.models ?? [])
+    .filter((id) => !cannotTalk.has(id))
+    .map((id) => ({ id, origin: "reported" as const }));
 }
 
 function mergedModels(declared: readonly string[], reported: readonly ModelSpec[]): ModelSpec[] {

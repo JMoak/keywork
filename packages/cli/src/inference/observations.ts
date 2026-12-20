@@ -6,6 +6,7 @@ export interface ConnectionObservation {
   verifiedAt?: string;
   modelsReportedAt?: string;
   models?: readonly string[];
+  cannotTalk?: readonly string[];
   lastFailure?: ConnectionFailure;
 }
 
@@ -70,6 +71,8 @@ function observationOf(fields: ObservationPatch): ConnectionObservation {
     ...(fields.verifiedAt !== undefined && { verifiedAt: fields.verifiedAt }),
     ...(fields.modelsReportedAt !== undefined && { modelsReportedAt: fields.modelsReportedAt }),
     ...(fields.models !== undefined && { models: fields.models }),
+    ...(fields.cannotTalk !== undefined &&
+      fields.cannotTalk.length > 0 && { cannotTalk: fields.cannotTalk }),
     ...(fields.lastFailure !== undefined && { lastFailure: fields.lastFailure }),
   };
 }
@@ -81,6 +84,7 @@ function asObservation(value: unknown): ConnectionObservation | undefined {
     verifiedAt: asString(fields.verifiedAt),
     modelsReportedAt: asString(fields.modelsReportedAt),
     models: Array.isArray(fields.models) ? fields.models.filter(isString) : undefined,
+    cannotTalk: Array.isArray(fields.cannotTalk) ? fields.cannotTalk.filter(isString) : undefined,
     lastFailure: asFailure(fields.lastFailure),
   });
 }

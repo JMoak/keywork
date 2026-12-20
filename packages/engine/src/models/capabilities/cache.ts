@@ -25,12 +25,17 @@ export interface CapabilityLearning {
   rejections: Readonly<Record<string, readonly RejectedField[]>>;
 }
 
+export type Recognized = ServerFingerprint | "listed-only";
+
+export const recognitionMemoryMs = 5 * 60_000;
+
 export class CapabilityCache {
   readonly toolChecks: ToolCallChecks;
   private readonly servers = new Map<string, ServerFingerprint>();
   private readonly records = new Map<string, CapabilityRecord>();
   private readonly rejections = new Map<string, RejectedField[]>();
   private readonly learned = new Map<string, LearnedFacts>();
+  private readonly recognitions = new Map<string, { recognized: Recognized; at: number }>();
   private readonly listeners = new Set<() => void>();
 
   constructor(private readonly now: () => Date = () => new Date()) {
@@ -63,6 +68,21 @@ export class CapabilityCache {
 
   kindOf(root: string): ServerKind | undefined {
     return this.servers.get(root)?.kind;
+  }
+
+  recognized(root: string): Recognized | undefined {
+    const kept = this.recognitions.get(root);
+    if (kept === undefined || this.now().getTime() - kept.at >= recognitionMemoryMs)
+      return undefined;
+    return kept.recognized;
+  }
+
+  recognize(root: string, recognized: Recognized): void {
+    this.recognitions.set(root, { recognized, at: this.now().getTime() });
+  }
+
+  forgetRecognition(root: string): void {
+    this.recognitions.delete(root);
   }
 
   store(record: CapabilityRecord): void {

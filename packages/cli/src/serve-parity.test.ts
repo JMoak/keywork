@@ -37,7 +37,7 @@ import {
 } from "@keywork/server";
 import { type SseFrame, type SseReader, sseReader } from "@keywork/server/testing";
 import { scratchDirs } from "@keywork/shared/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { waitingOnAnswer } from "../../engine/src/routines/scheduler.ts";
 import { heldOnGrants, parkedRun } from "../../engine/src/routines/testing.ts";
 import { openWorkspaceMemory } from "./memory.ts";
@@ -199,6 +199,37 @@ describe("serve parity: bot binding rebuilds the live agent", () => {
       await world.post(`/sessions/${id}/abort`);
       await until(reader, (frame) => frame.event === "turn.interrupted");
       await reader.close();
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("counts what a creature spent on a reply the keeper stopped partway, and keeps it with the reply", async () => {
+    const world = await servedWorld(reportsThenStalls(meteredAt(0.004)));
+    try {
+      await world.json("/creatures", { name: "Pip" }, 201);
+      const { conversation } = await world.json<CreatureDetail>("/creatures/pip");
+      const reader = await world.events();
+      await world.post(`/sessions/${conversation}/prompt`, { text: "Look into it." });
+      await until(reader, (frame) => frame.event === "turn.delta");
+      await world.post(`/sessions/${conversation}/abort`);
+      await until(reader, (frame) => frame.event === "turn.interrupted");
+      await reader.close();
+
+      const pip = await world.json<CreatureDetail>("/creatures/pip");
+      expect(pip.usage).toEqual({
+        date: new Date().toISOString().slice(0, 10),
+        sessions: 1,
+        costNanos: 4_000_000,
+      });
+      await vi.waitFor(async () => {
+        const { entries } = await world.json<{ entries: SessionEntry[] }>(
+          `/sessions/${conversation}/entries`,
+        );
+        expect(
+          entries.filter((entry) => entry.type === "message" && entry.message.role === "assistant"),
+        ).toEqual([expect.objectContaining({ usage: meteredAt(0.004) })]);
+      });
     } finally {
       await world.close();
     }
@@ -625,6 +656,22 @@ function parityProvider(turns: TurnDelta[][], options: ParityProviderOptions = {
       } else {
         yield* inner.stream(request);
       }
+    },
+  };
+}
+
+function reportsThenStalls(usage: Usage): Provider {
+  const stalling = stallingProvider();
+  return {
+    name: stalling.name,
+    async *stream(request): AsyncIterable<TurnDelta> {
+      const last = request.messages.at(-1);
+      if (last?.role === "user" && isMemoryFlushPrompt(messageText(last))) {
+        yield* textTurn("NO_REPLY");
+        return;
+      }
+      request.onUsage?.(usage);
+      yield* stalling.stream(request);
     },
   };
 }

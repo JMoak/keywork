@@ -192,6 +192,87 @@ and model feature mapping are unchanged.
   reports no violations; guardrail patterns are unchanged.
 - [ ] **Live smoke.** Not run; this change makes no paid requests and adds no Anthropic wire behavior.
 
+## Re-run 2026-12-17 (cut replies counted, reply timing, silence limits)
+
+Diff scope: `packages/engine/src/providers/anthropic.ts` passes the usage it reads at
+`message_start` and `message_delta` to the request's optional `onUsage` as it arrives, and times
+the reply from its first content block through the engine's own `ReplyWatch`;
+`packages/engine/src/inference/adapters.ts` gives every transport without a local adapter,
+Anthropic included, a fetch that ends a reply after three minutes with no bytes or five minutes
+of silence (`watchedFetch`). The request body, endpoint, headers and key handling are unchanged.
+
+- [x] **Zero OAuth code paths.** The G1 scan over `anthropic.ts`, `messages-wire.ts`, and
+  `claude-models.ts` returns no matches.
+- [x] **Zero subscription endpoints or client-ID spoofing.** No host, path or credential changed;
+  the watched fetch passes the provider's URL and init through and adds only an abort signal.
+- [x] **No headers imitating Claude Code.** Header construction and feature betas are unchanged;
+  the diff touches no line that builds a header.
+- [x] **Key handling is never logged.** No new code reads credentials; the timeout sentence names
+  the connection and the model only, and the 401 redaction test still passes.
+- [x] **Credential precedence, `/connect`, user docs, influencer code.** Unchanged; `NOTICE`
+  untouched. The work is original.
+- [x] **Focused validation.** `anthropic.test.ts`, `adapters.test.ts` and `health.test.ts` pass,
+  including usage reported before a `max_tokens` cut and a reply that never answers ending in the
+  engine's sentence after three attempts. `bun run check:guardrails` reports no violations;
+  guardrail patterns are unchanged.
+- [ ] **Live smoke.** Not run; this change adds no Anthropic wire behavior.
+
+## Re-run 2026-12-17 (keys saved without a terminal: `POST /models/connections`, `PUT /models/starting`, `GET /models`)
+
+Diff scope: `packages/server/src/routes/models.ts` adds `POST /models/connections` (contract 1.46),
+which takes an optional provider key, Anthropic's included, over the authenticated local API, and
+`PUT /models/starting`; `packages/cli/src/serve-connect.ts` serves both through the same
+`connectionsPort` (`packages/cli/src/inference/connections.ts`) that `keywork connect` uses: the
+same draft checks, the same verification request, the same `persistDraft` into the credential
+store. `GET /models` and `POST /models/probe` change only for local servers and listed facts
+(modalities, the server recognition memory, the tool probe for models that can hold a
+conversation). This part changes nothing in `anthropic.ts`, `messages-wire.ts`, `claude-models.ts`,
+`adapters.ts` or the guardrail patterns. It corrects the scope of the entry above, which covered
+the provider diff alone: "no new code reads credentials" held for that diff, not for the change set
+it belongs to.
+
+- [x] **Zero OAuth code paths.** The G1 scan over `serve-connect.ts`, `routes/models.ts`,
+  `anthropic.ts`, `messages-wire.ts` and `claude-models.ts` returns no matches. The route offers
+  only the API-key built-ins (`builtInTargets` skips every provider whose auth is not `api-key`),
+  takes only `key`, and saves it as `{ type: "api_key" }`; it accepts no token, starts no sign-in
+  and listens for no callback, and `target: "chatgpt"` is refused as no provider it connects.
+- [x] **Zero subscription endpoints or client-ID spoofing.** Anthropic's address is fixed for the
+  route as for `keywork connect` (`endpointEditable: false`); a request that sends an `endpoint` for
+  a built-in is refused (`refused: target`, `field: endpoint`). The host scan still lists only
+  `api.anthropic.com/v1` and `platform.claude.com/settings/keys` outside tests.
+- [x] **No headers imitating Claude Code.** The route builds no header; verification goes through
+  the unchanged `authHeaders`. Evidence: `serve-connect.test.ts` "connects Anthropic by its API key
+  alone, sent as x-api-key and never as a bearer token" asserts every request went to
+  `https://api.anthropic.com/v1/` with `x-api-key` and `anthropic-version: 2023-06-01` and no
+  `authorization` header. `connections.test.ts`'s anthropic verification test still passes.
+- [x] **Key handling is never logged.** A key sent to the route lives in the draft, goes into the
+  verification headers, and is stored by `saveCredential` under the connection's name (the system
+  credential store unless `secretStore: plaintext`); `keywork.json` gets at most a custom
+  connection's address and credential source, and nothing for a built-in, never the key. A verification failure is scrubbed by `withoutKey` before
+  `rememberFailure` writes it, and again by `keptOutOf` before the route answers; a thrown error is
+  rethrown with the key replaced, so the server's fault notice (which prints the stack) and its
+  `500` never hold it. The server logs no request body. Evidence: `serve-connect.test.ts` asserts
+  the key is absent from the answer on success (custom and Anthropic), and that a server echoing
+  the key in a 401 body yields `Bearer …` in the refusal and nothing saved. The thrown-error path
+  is checked by reading, not by a test.
+- [x] **Credential precedence.** Unchanged: the route writes the same saved-key slot
+  `keywork connect` writes, so `KEYWORK_ANTHROPIC_API_KEY` still outranks it and ambient
+  `ANTHROPIC_API_KEY` still ranks below it (`runtime.test.ts` "registers anthropic from an API key
+  only" passes). With no `key`, the route uses the saved key or the environment as `/connect` does.
+- [x] **`/connect` verifies with the same headers the provider sends.** The route calls the same
+  `connectionsPort.verify`; see the header evidence above.
+- [x] **`GET /models` reads no Anthropic key and makes no Anthropic request.** Its market rows
+  still come from the registry's state; the new probing work (`probe.ts`, `cache.ts`,
+  `eligibility.ts`) reaches only local model servers.
+- [x] **User docs, influencer code.** The route's OpenAPI summary and `docs/events.md` say where a
+  key is kept and that it never appears in an answer, error, event or log; the API-key-only policy
+  text is unchanged. The work is original; `NOTICE` untouched.
+- [x] **Focused validation.** `serve-connect.test.ts`, `routes/models.test.ts`,
+  `inference/connections.test.ts`, `inference/runtime.test.ts` and `setup.test.ts` pass.
+  `bun run check:guardrails` reports no violations; guardrail patterns are unchanged.
+- [ ] **Live smoke.** Not run; the route's only Anthropic request is the existing `GET /v1/models`
+  check, and it makes no paid request.
+
 ## Deviation of record
 
 The overlay named the official `@anthropic-ai/sdk`. The landed provider uses keywork's own

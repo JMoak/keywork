@@ -3,14 +3,18 @@ export {
   type CapabilityCacheSnapshot,
   type CapabilityLearning,
   type LearnedFacts,
+  type Recognized,
+  recognitionMemoryMs,
 } from "./cache.ts";
 export {
   agentContextFloor,
   decidesThroughBuiltin,
   eligibilityOrder,
   eligibleClasses,
+  holdsAConversation,
   loopDecodeFloor,
   type MissingCapability,
+  mayHoldAConversation,
   measurementOf,
   missingFor,
   strongContextFloor,

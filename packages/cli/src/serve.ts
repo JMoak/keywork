@@ -229,6 +229,7 @@ import {
 } from "./serve-carried-asks.ts";
 import { cataloguedInventory, catalogueFileOf, openRouterCatalogue } from "./serve-catalogue.ts";
 import { deliveryChanges, sessionChanges } from "./serve-changes.ts";
+import { connectingModels, type ModelConnecting } from "./serve-connect.ts";
 import { followConnections } from "./serve-connections.ts";
 import { requireProjectModel } from "./serve-conversation-model.ts";
 import {
@@ -364,6 +365,7 @@ export interface HostOptions {
   provider: Provider;
   currentProvider?: (() => Provider) | undefined;
   refreshInference?: (() => Promise<void>) | undefined;
+  connecting?: ModelConnecting | undefined;
   permissions: PermissionResolver;
   keeperRules?: (() => readonly PermissionRule[]) | undefined;
   inference?: SessionInference | undefined;
@@ -435,12 +437,13 @@ async function serveOwned(options: ServeOptions): Promise<number> {
     );
     return alreadyServingExit;
   }
-  const log = new EventLog();
+  const notice = (text: string) => options.printError(`keywork serve: ${text}`);
+  const log = new EventLog({ notice });
   const settings = await servedSettings({
     log,
     file: workspaceSettingsFile(options),
     sessionDir: sessionDirOf(options),
-    notice: (text) => options.printError(`keywork serve: ${text}`),
+    notice,
   });
   try {
     return await serveListening(options, { log, settings, ticketFile });
@@ -728,6 +731,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
       answers.answered(turn.provider);
       promises.turnAnswered({ ...turn, work: null });
     },
+    spent: (turn) => node.usage.record(turn),
     failed: (turn, error) => {
       if (error instanceof ServerRefusalError) notice(serverReplyLine(turn.provider, error));
       answers.failed(turn.provider, error);
@@ -1121,7 +1125,10 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     }),
     ...(routines !== undefined && { routines: routines.service }),
     notifications,
-    models: refreshableModels(node.models, options.refreshInference),
+    models: connectingModels(
+      refreshableModels(node.models, options.refreshInference),
+      options.connecting,
+    ),
     campaigns,
     workshops,
     ...(node.mesh !== undefined && { mesh: { ...node.mesh, messages: mail } }),
@@ -1291,9 +1298,8 @@ function servedWork(sessions: LiveSessions, asks: AskQueue): WorkPort {
     },
     windDown: async () => {
       const refused = asks.list().length;
-      const stopping = sessions.windDown();
       asks.close();
-      return { sessions: await stopping, asks: refused };
+      return { sessions: await sessions.windDown(), asks: refused };
     },
   };
 }
@@ -1318,6 +1324,7 @@ interface SessionRuntime {
   seat(): CreatureSeat | undefined;
   reseat(): Promise<void>;
   meter(usage: Usage, provider: Provider): void;
+  spent(usage: Usage, provider: Provider): void;
   failed(error: Error, provider: Provider): void;
   completed(turn: TurnWork): string | null | undefined;
   settled(outcome: ThreadOutcome, lastReply: string): void;
@@ -1328,7 +1335,7 @@ type TurnWork = Omit<CompletedTurn, "id" | "store">;
 
 type CreatureSeams = Pick<
   SessionRuntime,
-  "seat" | "reseat" | "meter" | "failed" | "completed" | "settled" | "keeper"
+  "seat" | "reseat" | "meter" | "spent" | "failed" | "completed" | "settled" | "keeper"
 >;
 
 interface SessionSeams {
@@ -1338,6 +1345,7 @@ interface SessionSeams {
   reach?(store: SessionStore, reference: ModelReference): Promise<void>;
   providerFor?(store: SessionStore, binding: InferenceBinding): Provider;
   meter?(turn: MeteredTurn): void;
+  spent?(turn: MeteredTurn): void;
   failed?(turn: TurnFacts, error: Error): void;
   completed?(turn: CompletedTurn): string | null | undefined;
   settled?(thread: SettledThread): void;
@@ -1880,22 +1888,23 @@ class LiveSessions {
   }
 
   private async creatureSeams(store: SessionStore): Promise<CreatureSeams> {
-    const { seatFor, meter, failed, completed, settled, keeper } = this.seams;
+    const { seatFor, meter, spent, failed, completed, settled, keeper } = this.seams;
     const id = store.header.id;
     let seat = await seatFor?.(store);
+    const metered = (usage: Usage, provider: Provider): MeteredTurn => ({
+      usage,
+      provider: provider.name,
+      model: provider.modelId,
+      creature: workingCreatureOf(store.entries())?.creature ?? null,
+      session: id,
+    });
     return {
       seat: () => seat,
       reseat: async () => {
         seat = await seatFor?.(store);
       },
-      meter: (usage, provider) =>
-        meter?.({
-          usage,
-          provider: provider.name,
-          model: provider.modelId,
-          creature: workingCreatureOf(store.entries())?.creature ?? null,
-          session: id,
-        }),
+      meter: (usage, provider) => meter?.(metered(usage, provider)),
+      spent: (usage, provider) => spent?.(metered(usage, provider)),
       failed: (error, provider) =>
         failed?.(
           {
@@ -2887,6 +2896,10 @@ class LiveSession {
       if (replay === true || delta.type !== "done") return;
       this.finishedUsage.push(delta.usage);
       this.runtime.meter(delta.usage, agent.provider);
+    });
+    agent.meterCutRepliesWith(({ usage, kept }) => {
+      if (kept) this.finishedUsage.push(usage);
+      this.runtime.spent(usage, agent.provider);
     });
     const unfail = agent.bus.on("engine.error", ({ error, replay }) => {
       if (replay !== true) this.runtime.failed(error, agent.provider);

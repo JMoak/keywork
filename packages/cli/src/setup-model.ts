@@ -1,4 +1,4 @@
-import { formatReference } from "@keywork/engine";
+import { formatReference, type ProviderRegistration } from "@keywork/engine";
 import { inferencePort } from "./inference/port.ts";
 import type { InferenceState } from "./inference-state.ts";
 import { updateUserConfig } from "./user-config.ts";
@@ -7,6 +7,7 @@ export interface FirstModelSetup {
   refresh(): Promise<void>;
   standing(): FirstModelStanding;
   choices(provider?: string): readonly string[];
+  cannotTalk(provider?: string): readonly string[];
   check(reference: string): string | undefined;
   remember(reference: string, previous: string | undefined): Promise<string | undefined>;
 }
@@ -25,7 +26,10 @@ export function firstModelSetupFor(inference: SetupInference, userDir?: string):
     registry: () => inference.current().runtime.registry,
     observations: () => inference.current().observations,
   });
+  const cannotTalk = (provider?: string): string[] =>
+    modelsThatCannotTalk(inference.current(), provider);
   const check = (reference: string): string | undefined => {
+    if (cannotTalk().includes(reference)) return cannotTalkWords(reference);
     const result = inference.current().runtime.registry.bind(reference);
     if (!result.ok) return result.failure.message;
     return formatReference(result.binding.reference) === reference
@@ -52,6 +56,7 @@ export function firstModelSetupFor(inference: SetupInference, userDir?: string):
           (model) => model.available && (provider === undefined || model.provider === provider),
         )
         .map((model) => model.reference),
+    cannotTalk,
     check,
     remember: async (reference, previous) => {
       await inference.reload();
@@ -63,9 +68,40 @@ export function firstModelSetupFor(inference: SetupInference, userDir?: string):
         saved = true;
         return { ...existing, model: reference };
       }, userDir);
-      if (!saved) return "The starting model changed while setup was open.";
+      if (!saved) return startingModelChanged;
       await inference.reload();
       return undefined;
     },
   };
+}
+
+export const startingModelChanged = "The starting model changed while setup was open.";
+
+export function cannotTalkWords(reference: string): string {
+  return `${reference} does not take text and give text, so it cannot hold a conversation.`;
+}
+
+export function noModelTalks(provider: string | undefined): string {
+  return provider === undefined
+    ? "No connected model takes text and gives text, so none can hold a conversation."
+    : `None of ${provider}'s models takes text and gives text, so none can hold a conversation.`;
+}
+
+function modelsThatCannotTalk(
+  { observations, runtime }: Pick<InferenceState, "observations" | "runtime">,
+  provider: string | undefined,
+): string[] {
+  return runtime.registry
+    .all()
+    .filter((registration) => provider === undefined || registration.name === provider)
+    .filter(isReachable)
+    .flatMap((registration) =>
+      (observations[registration.name]?.cannotTalk ?? []).map((model) =>
+        formatReference({ provider: registration.name, model }),
+      ),
+    );
+}
+
+function isReachable(registration: ProviderRegistration): boolean {
+  return registration.enabled && registration.credential.kind !== "missing";
 }

@@ -81,7 +81,9 @@ keywork
 Run `keywork connect --first-model` for guided setup: **Local**, **Flagship AI direct**
 (OpenAI or Anthropic), or **OpenRouter**. Local setup can check known loopback endpoints
 and shows the model lists it finds. Choose a model, then confirm before changing the
-starting model for new conversations. An existing usable choice is kept.
+starting model for new conversations. An existing usable choice is kept. Only models that take
+text and give text are offered; a model the server lists as taking or giving only images,
+audio or embeddings is not, and when none can hold a conversation the setup says so.
 
 `keywork connect --group local --first-model` opens a route directly. `keywork connect`
 (`setup` is an alias) and the terminal's `/connect` retain the full connection editor;

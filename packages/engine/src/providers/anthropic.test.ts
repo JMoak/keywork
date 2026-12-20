@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type Message, textMessage } from "../messages.ts";
+import { type Message, textMessage, type Usage } from "../messages.ts";
+import { replyTimingOf } from "../models/ledger/measured.ts";
 import type { ProviderRequest, TurnDelta } from "../provider.ts";
 import {
   AnthropicApiError,
@@ -24,6 +25,8 @@ function provider(fetchFn: FetchLike, options: { apiKey?: string; maxTokens?: nu
     fetchFn,
   });
 }
+
+const zeroUsage: Usage = { inputTokens: 0, outputTokens: 0 };
 
 const simpleRequest: ProviderRequest = {
   systemPrompt: "sys",
@@ -169,6 +172,43 @@ describe("AnthropicProvider", () => {
     const failure = await failureOf(provider(async () => response).stream(simpleRequest));
     expect(failure).toBeInstanceOf(ProviderStreamError);
     expect((failure as Error).message).toMatch(/cut off \(max_tokens\)/);
+  });
+
+  it("reports usage as soon as the stream states it, so a reply cut short still counts", async () => {
+    const response = events(
+      messageStart({ input_tokens: 150_000, output_tokens: 1 }),
+      blockStart(0, { type: "text", text: "" }),
+      blockDelta(0, { type: "text_delta", text: "partial" }),
+      blockStop(0),
+      messageDelta("max_tokens", { output_tokens: 64_000 }),
+      messageStop,
+    );
+    const reported: Usage[] = [];
+    const request = { ...simpleRequest, onUsage: (usage: Usage) => reported.push(usage) };
+
+    await failureOf(provider(async () => response).stream(request));
+
+    expect(reported).toEqual([
+      { inputTokens: 150_000, outputTokens: 1 },
+      { inputTokens: 150_000, outputTokens: 64_000 },
+    ]);
+  });
+
+  it("times a reply that only calls a tool from its first block, not from the call's end", async () => {
+    const response = events(
+      messageStart({ input_tokens: 10, output_tokens: 1 }),
+      blockStart(0, { type: "tool_use", id: "t1", name: "read" }),
+      blockDelta(0, { type: "input_json_delta", partial_json: '{"path":"a"}' }),
+      blockStop(0),
+      messageDelta("tool_use", { output_tokens: 5 }),
+      messageStop,
+    );
+
+    const done = (await collect(provider(async () => response).stream(simpleRequest))).at(-1);
+
+    const timing = replyTimingOf(done?.type === "done" ? done.usage : zeroUsage);
+    expect(timing.msTtft).toEqual(expect.any(Number));
+    expect(timing.msTotal).toBeGreaterThanOrEqual(timing.msTtft ?? Number.POSITIVE_INFINITY);
   });
 
   it("surfaces a refusal stop as a stream failure instead of an empty success", async () => {

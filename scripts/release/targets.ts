@@ -50,6 +50,14 @@ export function tagMatchesVersion(tag: string, version: string): boolean {
   return versionFromTag(tag) === version;
 }
 
+export function windowsResourceFlags(version: string): readonly string[] {
+  return [
+    "--windows-title=Keywork",
+    "--windows-description=Keywork engine",
+    `--windows-version=${windowsFileVersion(version)}`,
+  ];
+}
+
 export function buildDefines(version: string): readonly string[] {
   const kit = new URL("../../agentbox/sbx/", import.meta.url);
   const read = (name: string) => readFileSync(new URL(name, kit), "utf8");
@@ -69,6 +77,11 @@ export function buildDefines(version: string): readonly string[] {
 const releaseVersionGrammar = String.raw`\d+\.\d+\.\d+(?:-[\w.]+)?`;
 const releaseVersion = new RegExp(`^${releaseVersionGrammar}$`);
 const releaseTag = new RegExp(`^v(${releaseVersionGrammar})$`);
+
+function windowsFileVersion(version: string): string {
+  const [release = version] = version.split("-");
+  return `${release}.0`;
+}
 
 function target(os: ReleaseOs, arch: ReleaseArch): ReleaseTarget {
   return { os, arch, assetName: assetNameFor(os, arch) };

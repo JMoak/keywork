@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { toolCheckTokens } from "../adapters/behaviour.ts";
 import { type HttpReply, type ProbeHttp, probeHttp } from "../adapters/http.ts";
 import { FixtureServer, loadFixture } from "../adapters/testing/fixture-server.ts";
-import { CapabilityCache } from "./cache.ts";
+import { CapabilityCache, recognitionMemoryMs } from "./cache.ts";
 import { probeServer } from "./probe.ts";
 import { knownCapabilities } from "./record.ts";
 import { toolCheckRestMs } from "./tool-checks.ts";
@@ -127,6 +127,36 @@ describe("probeServer", () => {
       value: true,
     });
     expect(server.requestsTo("POST /v1/chat/completions")).toHaveLength(1);
+  });
+
+  it("asks a server known only by its list for its list alone while it is remembered", async () => {
+    const server = new FixtureServer().route("GET /v1/models", {
+      body: { data: [{ id: "qwen3.8-27b" }] },
+    });
+    const root = await serve(server);
+    let at = Date.parse("2026-12-17T15:12:30.000Z");
+    const clock = () => new Date(at);
+    const cache = new CapabilityCache(clock);
+    const asked = async () => {
+      const before = server.seen.length;
+      const result = await probeServer(root, {
+        http: probeHttp(),
+        cache,
+        now: clock,
+        refresh: true,
+      });
+      return { status: result.status, requests: server.seen.length - before };
+    };
+
+    const first = await asked();
+    expect(first.status).toBe("unrecognized");
+    expect(first.requests).toBeGreaterThan(1);
+    expect(await asked()).toEqual({ status: "unrecognized", requests: 1 });
+    at += recognitionMemoryMs;
+    expect(await asked()).toEqual(first);
+
+    await server.close();
+    expect((await asked()).status).toBe("unreachable");
   });
 
   it("recognizes a server it has no adapter for by its native route, with no records", async () => {

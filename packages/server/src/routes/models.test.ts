@@ -117,6 +117,93 @@ describe("the models routes", () => {
     ]);
   });
 
+  it("connect a provider, answering a refusal with 422 and a malformed body with 400 before the port", async () => {
+    const { port } = recordingPort();
+    const asked: unknown[] = [];
+    port.connect = async (request) => {
+      asked.push(request);
+      if (request.target === "anthropic")
+        return { refused: "verification", error: "anthropic refused the key", field: "key" };
+      return request.target === "custom"
+        ? { connected: { connection: { name: request.name } } }
+        : { refused: "verification", error: "openai refused the key · HTTP 401" };
+    };
+    const h = handlers(port);
+
+    expect(
+      await call(h.connectModel, "POST", "/models/connections", {
+        target: "custom",
+        name: "spark",
+        endpoint: "https://spark.example:8443/v1",
+        key: "  sk-not-real  ",
+      }),
+    ).toEqual({ status: 200, body: { connection: { name: "spark" } } });
+    expect(
+      await call(h.connectModel, "POST", "/models/connections", { target: "openai", key: "" }),
+    ).toEqual({
+      status: 422,
+      body: { error: "openai refused the key · HTTP 401", refused: "verification" },
+    });
+    expect(
+      await call(h.connectModel, "POST", "/models/connections", { target: "anthropic" }),
+    ).toEqual({
+      status: 422,
+      body: { error: "anthropic refused the key", refused: "verification", field: "key" },
+    });
+    for (const body of [
+      {},
+      { target: "" },
+      { target: "custom", endpoint: "file:///etc/passwd" },
+      { target: "custom", key: 42 },
+      { target: "custom", insecureTransport: "yes" },
+      "not json",
+    ]) {
+      expect((await call(h.connectModel, "POST", "/models/connections", body)).status).toBe(400);
+    }
+    expect(asked).toEqual([
+      {
+        target: "custom",
+        name: "spark",
+        endpoint: "https://spark.example:8443/v1",
+        key: "sk-not-real",
+      },
+      { target: "openai" },
+      { target: "anthropic" },
+    ]);
+  });
+
+  it("choose the starting model, answering a change made meanwhile with 409", async () => {
+    const { port } = recordingPort();
+    port.chooseStarting = async ({ model, previous }) => {
+      if (previous === "spark/old")
+        return { refused: "changed", error: "changed", configured: "spark/newer" };
+      return model === "spark/kokoro-82m"
+        ? { refused: "unusable", error: "it cannot hold a conversation." }
+        : { model };
+    };
+    const h = handlers(port);
+    const choose = (body: unknown) => call(h.chooseStartingModel, "PUT", "/models/starting", body);
+
+    expect(await choose({ model: "spark/qwen3.8-27b", previous: null })).toEqual({
+      status: 200,
+      body: { model: "spark/qwen3.8-27b" },
+    });
+    expect(await choose({ model: "spark/qwen3.8-27b", previous: "spark/old" })).toEqual({
+      status: 409,
+      body: { error: "changed", configured: "spark/newer" },
+    });
+    expect((await choose({ model: "spark/kokoro-82m" })).status).toBe(422);
+    expect((await choose({ model: "" })).status).toBe(400);
+    expect((await choose({ model: "spark/x", previous: 1 })).status).toBe(400);
+    expect(
+      (
+        await call(handlers(recordingPort().port).chooseStartingModel, "PUT", "/models/starting", {
+          model: "a/b",
+        })
+      ).status,
+    ).toBe(503);
+  });
+
   it("refuse a malformed probe with 400 and never reach the port", async () => {
     const { port, probes } = recordingPort();
     const h = handlers(port);

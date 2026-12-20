@@ -1,4 +1,10 @@
-import { type FetchLike, looksLikeHtml, statusWords } from "@keywork/engine";
+import {
+  type FetchLike,
+  holdsAConversation,
+  listedFactsOf,
+  looksLikeHtml,
+  statusWords,
+} from "@keywork/engine";
 
 export interface VerificationRequest {
   endpoint: string;
@@ -10,7 +16,7 @@ export interface VerificationRequest {
 }
 
 export type VerificationReport =
-  | { ok: true; at: string; models: readonly string[] }
+  | { ok: true; at: string; models: readonly string[]; cannotTalk?: readonly string[] }
   | { ok: false; at: string; reason: string; status?: number };
 
 const defaultTimeoutMs = 10_000;
@@ -24,7 +30,14 @@ export async function verifyEndpoint(request: VerificationRequest): Promise<Veri
     }
     const listing = await answerTo(request, "/models");
     if (!listing.accepted) return { ok: false, at, ...listing.refusal };
-    return { ok: true, at, models: modelIds(await listing.response.json().catch(() => undefined)) };
+    const payload = await listing.response.json().catch(() => undefined);
+    const cannotTalk = modelsThatCannotTalk(payload);
+    return {
+      ok: true,
+      at,
+      models: modelIds(payload),
+      ...(cannotTalk.length > 0 && { cannotTalk }),
+    };
   } catch (cause) {
     return { ok: false, at, reason: describeFailure(cause, request.endpoint) };
   }
@@ -53,6 +66,17 @@ function modelIds(payload: unknown): string[] {
   return listedModels(payload)
     .map(modelIdOf)
     .filter((id): id is string => typeof id === "string" && id !== "")
+    .sort();
+}
+
+function modelsThatCannotTalk(payload: unknown): string[] {
+  return listedModels(payload)
+    .flatMap((entry) => {
+      const id = modelIdOf(entry);
+      const modalities = listedFactsOf(entry).modalities;
+      if (typeof id !== "string" || id === "" || modalities === undefined) return [];
+      return holdsAConversation(modalities) ? [] : [id];
+    })
     .sort();
 }
 

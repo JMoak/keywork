@@ -1,4 +1,5 @@
 import type { Usage } from "../messages.ts";
+import { ReplyWatch } from "../models/ledger/measured.ts";
 import {
   assertRequestControls,
   type Provider,
@@ -51,6 +52,7 @@ export class OpenAiCompatibleProvider implements Provider {
 
   async *stream(request: ProviderRequest): AsyncIterable<TurnDelta> {
     assertRequestControls(this, request);
+    const watch = new ReplyWatch(request.onUsage);
     const chat = toChatRequest(request, this.modelId);
     const wire = boundedOpenRouterBody(
       this.name,
@@ -81,7 +83,13 @@ export class OpenAiCompatibleProvider implements Provider {
         }
       },
     });
-    yield* assembleTurn(this.name, sseJsonEvents(this.name, body), receipt, request.onResponse);
+    yield* assembleTurn(
+      this.name,
+      sseJsonEvents(this.name, body),
+      watch,
+      receipt,
+      request.onResponse,
+    );
   }
 }
 
@@ -117,10 +125,11 @@ interface ToolCallFragment {
 async function* assembleTurn(
   provider: string,
   events: AsyncIterable<unknown>,
+  watch: ReplyWatch,
   receipt?: ProviderResponseReceipt,
   onResponse?: ProviderRequest["onResponse"],
 ): AsyncGenerator<TurnDelta> {
-  const turn = new TurnAssembly(provider);
+  const turn = new TurnAssembly(provider, watch);
   for await (const raw of events) {
     const event = raw as StreamEvent;
     if (receipt !== undefined) updateReceipt(receipt, event, onResponse);
@@ -135,7 +144,10 @@ class TurnAssembly {
   private finished = false;
   private answered = false;
 
-  constructor(private readonly provider: string) {
+  constructor(
+    private readonly provider: string,
+    private readonly watch: ReplyWatch,
+  ) {
     this.calls = new ToolCallAssembler(provider);
   }
 
@@ -143,7 +155,10 @@ class TurnAssembly {
     if (event.error != null) {
       throw new ProviderStreamError(this.provider, describeErrorEvent(event.error));
     }
-    if (event.usage != null) this.usage = usageFromWire(event.usage);
+    if (event.usage != null) {
+      this.usage = usageFromWire(event.usage);
+      this.watch.usageKnown(this.usage);
+    }
     const choice = event.choices?.[0];
     if (typeof choice?.finish_reason === "string") this.finished = true;
     yield* this.absorbDelta(choice?.delta);
@@ -154,19 +169,24 @@ class TurnAssembly {
     for (const call of this.calls.completed()) yield { type: "tool-call", call };
     yield {
       type: "done",
-      usage: this.usage ?? { inputTokens: 0, outputTokens: 0 },
+      usage: this.watch.finished(this.usage ?? { inputTokens: 0, outputTokens: 0 }),
       ...(receipt !== undefined && { receipt: { ...receipt } }),
     };
   }
 
   private *absorbDelta(delta: WireDelta | undefined): Generator<TurnDelta> {
     const reasoning = reasoningOf(delta);
-    if (reasoning !== undefined) yield { type: "visible-thinking", text: reasoning };
+    if (reasoning !== undefined) {
+      this.watch.firstToken();
+      yield { type: "visible-thinking", text: reasoning };
+    }
     if (typeof delta?.content === "string" && delta.content !== "") {
+      this.watch.firstToken();
       this.answered = true;
       yield { type: "text", text: delta.content };
     }
     for (const fragment of delta?.tool_calls ?? []) {
+      this.watch.firstToken();
       this.answered = true;
       this.calls.add(fragment.index, {
         id: fragment.id,

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Provider, ProviderRequest, TurnDelta } from "../../provider.ts";
 import { ProviderHttpError } from "../../providers/errors.ts";
+import type { FetchLike } from "../../providers/transport.ts";
 import {
   BreakerBoard,
   breakerOutcomeOf,
@@ -12,6 +13,7 @@ import {
   parametersInBillions,
   StreamTimeoutError,
   timeoutsFor,
+  watchedFetch,
   withStreamTimeouts,
 } from "./index.ts";
 
@@ -23,6 +25,8 @@ function clock(start = 1_000_000) {
 }
 
 const serverError = () => new ProviderHttpError("ollama", 500, "boom");
+
+const cloud = { server: "anthropic", model: "claude-test", locality: "cloud" } as const;
 
 describe("CircuitBreaker", () => {
   it("opens after consecutive failures and refuses until the cooldown passes", async () => {
@@ -252,6 +256,57 @@ describe("timeouts", () => {
       { type: "text", text: "hi" },
       { type: "done", usage: { inputTokens: 1, outputTokens: 1 } },
     ]);
+  });
+
+  it("ends a cloud model's reply when nothing at all comes back, in words that fit a cloud", async () => {
+    vi.useFakeTimers();
+    let aborted = false;
+    const unanswered: FetchLike = (_url, init) =>
+      new Promise((_, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          aborted = true;
+          reject(new Error("aborted"));
+        });
+      });
+    const fetchFn = watchedFetch(unanswered, { firstByteMs: 180_000, silenceMs: 300_000 }, cloud);
+
+    const outcome = fetchFn("https://api.example.test/v1/messages").catch(
+      (cause: unknown) => cause,
+    );
+    await vi.advanceTimersByTimeAsync(180_000);
+
+    const cause = await outcome;
+    expect(cause).toBeInstanceOf(StreamTimeoutError);
+    expect((cause as Error).message).toBe(
+      "anthropic was asked for claude-test's reply and sent nothing for 3 minutes, so the turn stopped; try again in a minute.",
+    );
+    expect(aborted).toBe(true);
+  });
+
+  it("lets any bytes keep a slow reply alive, and ends it after a silence", async () => {
+    vi.useFakeTimers();
+    const pings: FetchLike = async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          async start(stream) {
+            for (let ping = 0; ping < 5; ping += 1) {
+              await new Promise((resolve) => setTimeout(resolve, 40));
+              stream.enqueue(new TextEncoder().encode(": ping\n\n"));
+            }
+          },
+        }),
+      );
+    const fetchFn = watchedFetch(pings, { firstByteMs: 100, silenceMs: 50 }, cloud);
+    const response = await fetchFn("https://api.example.test/v1/messages");
+    const heard: Uint8Array[] = [];
+
+    const outcome = (async () => {
+      for await (const chunk of response.body ?? new ReadableStream()) heard.push(chunk);
+    })().catch((cause: unknown) => cause);
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect(await outcome).toMatchObject({ phase: "idle", afterMs: 50 });
+    expect(heard).toHaveLength(5);
   });
 });
 

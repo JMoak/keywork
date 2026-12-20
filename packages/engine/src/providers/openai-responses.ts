@@ -1,4 +1,5 @@
 import type { ProviderStateOwner, Usage } from "../messages.ts";
+import { ReplyWatch } from "../models/ledger/measured.ts";
 import {
   assertRequestControls,
   type CacheMiss,
@@ -43,6 +44,7 @@ export class OpenAiResponsesProvider implements Provider {
 
   async *stream(request: ProviderRequest): AsyncIterable<TurnDelta> {
     assertRequestControls(this, request);
+    const watch = new ReplyWatch(request.onUsage);
     const body = await postForStream(this.name, this.fetchFn, {
       url: `${this.baseUrl}/responses`,
       headers: {
@@ -54,7 +56,7 @@ export class OpenAiResponsesProvider implements Provider {
       body: JSON.stringify(toResponsesRequest(request, this.modelId, this.owner)),
       signal: request.signal,
     });
-    yield* assembleTurn(this.name, this.owner, sseJsonEvents(this.name, body));
+    yield* assembleTurn(this.name, this.owner, sseJsonEvents(this.name, body), watch);
   }
 }
 
@@ -96,6 +98,7 @@ async function* assembleTurn(
   provider: string,
   owner: ProviderStateOwner,
   events: AsyncIterable<unknown>,
+  watch: ReplyWatch,
 ): AsyncGenerator<TurnDelta> {
   let done: DoneDelta = {
     type: "done",
@@ -104,15 +107,20 @@ async function* assembleTurn(
   for await (const raw of events) {
     const event = raw as StreamEvent;
     switch (event.type) {
+      case "response.output_item.added":
+        watch.firstToken();
+        break;
       case "response.output_text.delta":
       case "response.refusal.delta":
         if (typeof event.delta === "string" && event.delta !== "") {
+          watch.firstToken();
           yield { type: "text", text: event.delta };
         }
         break;
       case "response.reasoning_summary_text.delta":
       case "response.reasoning_text.delta":
         if (typeof event.delta === "string" && event.delta !== "") {
+          watch.firstToken();
           yield { type: "visible-thinking", text: event.delta };
         }
         break;
@@ -123,11 +131,13 @@ async function* assembleTurn(
         done = completedTurn(event.response);
         break;
       case "response.incomplete":
+        reportUsage(event.response, watch);
         throw new ProviderStreamError(
           provider,
           `response cut off (${event.response?.incomplete_details?.reason ?? "unknown reason"})`,
         );
       case "response.failed":
+        reportUsage(event.response, watch);
         throw new ProviderStreamError(
           provider,
           event.response?.error?.message ?? "response failed",
@@ -138,7 +148,11 @@ async function* assembleTurn(
         break;
     }
   }
-  yield done;
+  yield { ...done, usage: watch.finished(done.usage) };
+}
+
+function reportUsage(response: StreamEvent["response"], watch: ReplyWatch): void {
+  if (response?.usage !== undefined) watch.usageKnown(toUsage(response.usage));
 }
 
 function completedTurn(response: StreamEvent["response"]): DoneDelta {

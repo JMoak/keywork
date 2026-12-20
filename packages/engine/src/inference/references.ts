@@ -35,16 +35,31 @@ export function connectionDraftProblem(draft: {
   credential: string;
   insecureTransport: boolean;
 }): string | undefined {
-  const name = draft.name.trim();
-  if (name === "") return "a connection needs a name";
-  if (!connectionNamePattern.test(name)) return "names are lowercase letters, digits, . _ -";
+  const unusable = connectionNameProblem(draft.name) ?? connectionEndpointProblem(draft.endpoint);
+  if (unusable !== undefined) return unusable;
   const endpoint = draft.endpoint.trim();
-  const scheme = endpointScheme(endpoint);
-  if ((scheme !== "http" && scheme !== "https") || !/^https?:\/\/\S+$/i.test(endpoint))
-    return "endpoint must be an http(s) URL";
   if (draft.credential === "env:") return "name the environment variable";
-  if (scheme === "http" && !isPrivateEndpoint(endpoint) && !draft.insecureTransport)
+  if (
+    endpointScheme(endpoint) === "http" &&
+    !isPrivateEndpoint(endpoint) &&
+    !draft.insecureTransport
+  )
     return plainHttpRefusal;
+  return undefined;
+}
+
+export function connectionNameProblem(name: string): string | undefined {
+  const trimmed = name.trim();
+  if (trimmed === "") return "a connection needs a name";
+  if (!connectionNamePattern.test(trimmed)) return "names are lowercase letters, digits, . _ -";
+  return undefined;
+}
+
+export function connectionEndpointProblem(endpoint: string): string | undefined {
+  const trimmed = endpoint.trim();
+  const scheme = endpointScheme(trimmed);
+  if ((scheme !== "http" && scheme !== "https") || !/^https?:\/\/\S+$/i.test(trimmed))
+    return "endpoint must be an http(s) URL";
   return undefined;
 }
 

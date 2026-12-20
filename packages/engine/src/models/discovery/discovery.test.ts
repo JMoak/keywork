@@ -264,6 +264,66 @@ describe("ModelInventory", () => {
     ]);
   });
 
+  it("says what a listed model takes and gives as what it misses, and asks tools only of one that talks", async () => {
+    const listed = (id: string, input: string[], output: string[]) => ({
+      id,
+      architecture: { input_modalities: input, output_modalities: output },
+    });
+    const spark = await started(
+      new FixtureServer()
+        .route("GET /v1/models", {
+          body: {
+            data: [
+              listed("qwen3.8-27b", ["text"], ["text"]),
+              { ...listed("mxbai-embed-large-v1", ["text"], ["embedding"]), context_length: 512 },
+              listed("realvisxl", ["text"], ["image"]),
+              listed("kokoro-82m", ["text"], ["audio"]),
+              listed("whisper-tiny.en", ["audio"], ["text"]),
+            ],
+          },
+        })
+        .route("POST /v1/chat/completions", {
+          body: {
+            choices: [
+              {
+                message: {
+                  tool_calls: [
+                    { id: "c1", type: "function", function: { name: "keywork_probe_ping" } },
+                  ],
+                },
+                finish_reason: "tool_calls",
+              },
+            ],
+          },
+        }),
+    );
+    const root = `http://127.0.0.1:${spark.port}`;
+    const inventory = new ModelInventory({
+      cache: new CapabilityCache(now),
+      now,
+      nodes: async () => [],
+      connections: async () => [{ name: "spark", node: "spark-ad4d", root, auth: "none" }],
+    });
+
+    await inventory.probe({ endpoint: root, behaviour: true });
+    const models = (await inventory.list()).nodes[0]?.servers[0]?.models ?? [];
+    const missing = (id: string) =>
+      models
+        .find((model) => model.id === id)
+        ?.ineligible.filter((gap) => gap.class === "strong" || gap.class === "loop")
+        .map((gap) => gap.missing);
+
+    expect(missing("realvisxl")).toEqual([["modalities"], ["modalities"]]);
+    expect(missing("kokoro-82m")).toEqual([["modalities"], ["modalities"]]);
+    expect(missing("whisper-tiny.en")).toEqual([["modalities"], ["modalities"]]);
+    expect(missing("mxbai-embed-large-v1")).toEqual([
+      ["modalities", "contextAllocated"],
+      ["modalities", "contextAllocated"],
+    ]);
+    expect(models.find((model) => model.id === "qwen3.8-27b")?.classes).toEqual(["strong", "loop"]);
+    expect(spark.requestsTo("POST /v1/chat/completions")).toHaveLength(1);
+  });
+
   it("marks a model down while its breaker is open", async () => {
     const ollama = await started(new FixtureServer(loadFixture("ollama-0.40.14")));
     const breakers = new BreakerBoard({ failureThreshold: 1 });

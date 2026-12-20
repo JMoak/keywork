@@ -1,4 +1,6 @@
 import type { Provider, TurnDelta } from "../../provider.ts";
+import type { FetchLike } from "../../providers/transport.ts";
+import type { Locality } from "../policy/locality.ts";
 
 export interface TimeoutPolicy {
   connectMs: number;
@@ -17,6 +19,12 @@ export type TimeoutPhase = "first-token" | "idle" | "total";
 export interface TimedAsk {
   server: string;
   model: string;
+  locality?: Locality;
+}
+
+export interface SilenceLimits {
+  firstByteMs: number;
+  silenceMs: number;
 }
 
 export class StreamTimeoutError extends Error {
@@ -38,6 +46,11 @@ export const coldFirstTokenCeilingMs = 180_000;
 export const coldFirstTokenMsPerBillion = 1_500;
 export const idleTimeoutMs = 300_000;
 export const generationBudgetMs = 900_000;
+
+export const providerSilenceLimits: SilenceLimits = {
+  firstByteMs: coldFirstTokenCeilingMs,
+  silenceMs: idleTimeoutMs,
+};
 
 export function timeoutsFor(load: LoadProfile): TimeoutPolicy {
   const firstTokenMs = load.resident === true ? warmFirstTokenMs : coldFirstToken(load.parametersB);
@@ -100,6 +113,25 @@ export async function* withinTimeLimits<T>(
   }
 }
 
+export function watchedFetch(
+  fetchFn: FetchLike,
+  limits: SilenceLimits,
+  asked: TimedAsk,
+): FetchLike {
+  return async (url, init) => {
+    const watch = new SilenceWatch(limits, asked);
+    const outer = init?.signal ?? undefined;
+    const signal = outer === undefined ? watch.signal : AbortSignal.any([outer, watch.signal]);
+    const response = await watch.inTime(fetchFn(url, { ...init, signal }));
+    if (response.body === null) return response;
+    return new Response(watch.relayed(response.body), {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  };
+}
+
 export function spokenDuration(ms: number): string {
   if (ms >= 60_000 && ms % 60_000 === 0) return counted(ms / 60_000, "minute");
   if (ms >= 1_000 && ms % 1_000 === 0) return counted(ms / 1_000, "second");
@@ -120,12 +152,18 @@ function timeoutSentence(
   const waited = spokenDuration(afterMs);
   switch (phase) {
     case "first-token":
-      return `${server} was asked for ${reply} and sent nothing for ${waited}, so the turn stopped; if it is still loading the model, try again in a minute.`;
+      return `${server} was asked for ${reply} and sent nothing for ${waited}, so the turn stopped; ${firstTokenAdvice(asked)}.`;
     case "idle":
       return `${server} went quiet for ${waited} partway through ${reply}, so the turn stopped there; send the message again to carry on.`;
     case "total":
       return `${server} was still sending ${reply} after ${waited}, so the turn stopped there; ask for less at a time.`;
   }
+}
+
+function firstTokenAdvice(asked: TimedAsk | undefined): string {
+  return asked?.locality === "cloud"
+    ? "try again in a minute"
+    : "if it is still loading the model, try again in a minute";
 }
 
 function coldFirstToken(parametersB: number | null): number {
@@ -148,4 +186,50 @@ function within<T>(pending: Promise<T>, ms: number, timedOut: () => Error): Prom
       },
     );
   });
+}
+
+class SilenceWatch {
+  private readonly stopper = new AbortController();
+  private readonly firstByteBy: number;
+  private spoke = false;
+
+  constructor(
+    private readonly limits: SilenceLimits,
+    private readonly asked: TimedAsk,
+  ) {
+    this.firstByteBy = Date.now() + limits.firstByteMs;
+  }
+
+  get signal(): AbortSignal {
+    return this.stopper.signal;
+  }
+
+  inTime<T>(pending: Promise<T>): Promise<T> {
+    if (this.spoke) return within(pending, this.limits.silenceMs, () => this.timedOut("idle"));
+    return within(pending, this.firstByteBy - Date.now(), () => this.timedOut("first-token"));
+  }
+
+  relayed(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+    const reader = body.getReader();
+    return new ReadableStream<Uint8Array>({
+      pull: async (relay) => {
+        try {
+          const next = await this.inTime(reader.read());
+          if (next.done) return relay.close();
+          this.spoke = true;
+          relay.enqueue(next.value);
+        } catch (cause) {
+          relay.error(cause);
+        }
+      },
+      cancel: (reason) => reader.cancel(reason),
+    });
+  }
+
+  private timedOut(phase: "first-token" | "idle"): StreamTimeoutError {
+    const afterMs = phase === "idle" ? this.limits.silenceMs : this.limits.firstByteMs;
+    const timeout = new StreamTimeoutError(phase, afterMs, this.asked);
+    this.stopper.abort(timeout);
+    return timeout;
+  }
 }

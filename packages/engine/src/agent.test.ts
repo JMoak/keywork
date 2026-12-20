@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Agent, QueuedPromptCancelledError } from "./agent.ts";
+import { Agent, type CutReply, QueuedPromptCancelledError } from "./agent.ts";
 import { type Message, messageText, textMessage, toolCalls } from "./messages.ts";
 import { MockProvider, textTurn, toolCallTurn } from "./mock-provider.ts";
 import type { Provider, TurnDelta } from "./provider.ts";
@@ -216,6 +216,48 @@ describe("Agent end-to-end with mock provider", () => {
     expect(executed).toEqual([]);
     const toolResult = agent.history()[2]?.parts[0];
     expect(toolResult).toMatchObject({ isError: true, output: declinedWithoutRetry });
+  });
+
+  it("tells the guard when the turn is stopped, and never runs a call that was allowed after the stop", async () => {
+    const executed: string[] = [];
+    const mutatingTool: Tool = {
+      ...echoTool,
+      name: "scribble",
+      mutates: true,
+      execute: async () => {
+        executed.push("scribble");
+        return "wrote";
+      },
+    };
+    const provider = new MockProvider([
+      toolCallTurn({ type: "tool-call", callId: "call-1", name: "scribble", arguments: {} }),
+      textTurn("never asked for"),
+    ]);
+    const agent: Agent = new Agent({
+      provider,
+      tools: [mutatingTool],
+      guard: {
+        confirm: (_call, _ask, stopped) =>
+          new Promise((allow) => {
+            stopped?.addEventListener("abort", () => allow(true), { once: true });
+            agent.interrupt();
+          }),
+      },
+    });
+    const endings: string[] = [];
+    agent.bus.on("turn.interrupted", () => endings.push("interrupted"));
+    agent.bus.on("turn.completed", () => endings.push("completed"));
+
+    await agent.send("Change something");
+
+    expect(executed).toEqual([]);
+    expect(agent.history().at(-1)?.parts[0]).toMatchObject({
+      callId: "call-1",
+      output: "interrupted before execution",
+      isError: true,
+    });
+    expect(endings).toEqual(["interrupted"]);
+    expect(provider.remaining()).toBe(1);
   });
 
   it("ends the run at a declined call without another model call when the guard says so", async () => {
@@ -699,10 +741,51 @@ describe("Agent end-to-end with mock provider", () => {
       },
     };
     const agent = new Agent({ provider });
+    const cut: CutReply[] = [];
+    agent.meterCutRepliesWith((reply) => cut.push(reply));
 
     await expect(agent.send("go")).rejects.toThrow("wire dropped");
 
     expect(agent.usage()).toEqual({ inputTokens: 7, outputTokens: 3 });
+    expect(cut).toEqual([]);
+  });
+
+  it("counts what the provider reported for a reply a stop cut short, and meters it", async () => {
+    const provider: Provider = {
+      name: "reports-early",
+      async *stream(request): AsyncGenerator<TurnDelta> {
+        request.onUsage?.({ inputTokens: 150_000, outputTokens: 1 });
+        agent.interrupt();
+        yield* hangUntilAborted(request.signal);
+      },
+    };
+    const agent: Agent = new Agent({ provider });
+    const cut: CutReply[] = [];
+    agent.meterCutRepliesWith((reply) => cut.push(reply));
+
+    await agent.send("go");
+
+    expect(agent.usage()).toEqual({ inputTokens: 150_000, outputTokens: 1 });
+    expect(cut).toEqual([{ usage: { inputTokens: 150_000, outputTokens: 1 }, kept: false }]);
+  });
+
+  it("counts what the provider reported for a reply that failed partway, and meters it", async () => {
+    const provider: Provider = {
+      name: "cut-off",
+      async *stream(request): AsyncGenerator<TurnDelta> {
+        yield { type: "text", text: "half an answer" };
+        request.onUsage?.({ inputTokens: 900, outputTokens: 64_000 });
+        throw new Error("response cut off (max_tokens)");
+      },
+    };
+    const agent = new Agent({ provider });
+    const cut: CutReply[] = [];
+    agent.meterCutRepliesWith((reply) => cut.push(reply));
+
+    await expect(agent.send("go")).rejects.toThrow("max_tokens");
+
+    expect(agent.usage()).toEqual({ inputTokens: 900, outputTokens: 64_000 });
+    expect(cut).toEqual([{ usage: { inputTokens: 900, outputTokens: 64_000 }, kept: true }]);
   });
 
   it("keeps the partial assistant message when the stream fails mid-turn", async () => {

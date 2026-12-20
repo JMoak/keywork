@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { contractVersion } from "../../packages/server/src/contract.ts";
 import { exitOnBuildInputError, readManifest, resolveBuildVersion } from "./build-inputs.ts";
-import { buildDefines, checksumLine, hostTarget } from "./targets.ts";
+import { buildDefines, checksumLine, hostTarget, windowsResourceFlags } from "./targets.ts";
 
 const entrypoint = "packages/cli/src/main.ts";
 const manifestPath = "packages/cli/package.json";
@@ -36,8 +36,18 @@ mkdirSync(outdir, { recursive: true });
 const outfile = join(outdir, target.assetName);
 
 console.log(`building ${target.assetName} (keywork ${version}) with bun ${Bun.version}`);
+const ownName = target.os === "windows" ? windowsResourceFlags(version) : [];
 const build = Bun.spawnSync(
-  ["bun", "build", "--compile", ...buildDefines(version), entrypoint, "--outfile", outfile],
+  [
+    "bun",
+    "build",
+    "--compile",
+    ...buildDefines(version),
+    ...ownName,
+    entrypoint,
+    "--outfile",
+    outfile,
+  ],
   { stdout: "inherit", stderr: "inherit" },
 );
 if (build.exitCode !== 0) process.exit(build.exitCode ?? 1);

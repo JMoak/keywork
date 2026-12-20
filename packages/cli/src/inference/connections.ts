@@ -56,9 +56,11 @@ export function connectionsPort(deps: ConnectionsDeps): ConnectionsPort {
     draftFor: (target) =>
       "kind" in target ? draftFromTarget(target) : draftFromSaved(target, deps),
     verify: async (draft) => {
-      const problem = connectionDraftProblem(draft) ?? missingKeyProblem(draft, deps);
-      if (problem !== undefined)
-        return { ok: false, at: (deps.now?.() ?? new Date()).toISOString(), reason: problem };
+      const at = () => (deps.now?.() ?? new Date()).toISOString();
+      const problem = connectionDraftProblem(draft);
+      if (problem !== undefined) return { ok: false, at: at(), reason: problem };
+      const missing = missingKeyProblem(draft, deps);
+      if (missing !== undefined) return { ok: false, at: at(), reason: missing, keyMissing: true };
       const report = await verifyDraft(draft, deps);
       if (!report.ok) await rememberFailure(draft.name, report, deps);
       return report;
@@ -71,6 +73,7 @@ export function connectionsPort(deps: ConnectionsDeps): ConnectionsPort {
           verifiedAt: verification.at,
           modelsReportedAt: verification.at,
           models: verification.models,
+          cannotTalk: verification.cannotTalk,
           lastFailure: undefined,
         },
         deps.userDir,
@@ -83,6 +86,10 @@ export function connectionsPort(deps: ConnectionsDeps): ConnectionsPort {
       return receipt;
     },
   };
+}
+
+export function keptOutOf(text: string, key: string | undefined): string {
+  return key === undefined || key === "" ? text : text.split(key).join("…");
 }
 
 const localDiscoveryTimeoutMs = 1_500;
@@ -303,7 +310,11 @@ async function verifyDraft(
     ...(deps.fetchFn !== undefined && { fetchFn: deps.fetchFn }),
     ...(deps.now !== undefined && { now: deps.now }),
   });
-  return key === undefined ? report : withRefusedKeyNamed(draft.name, report);
+  return key === undefined ? report : withRefusedKeyNamed(draft.name, withoutKey(report, key));
+}
+
+function withoutKey(report: VerificationReport, key: string): VerificationReport {
+  return report.ok ? report : { ...report, reason: keptOutOf(report.reason, key) };
 }
 
 function withRefusedKeyNamed(name: string, report: VerificationReport): VerificationReport {

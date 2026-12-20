@@ -1,4 +1,5 @@
 import type { ProviderStateOwner, Usage } from "../messages.ts";
+import { ReplyWatch } from "../models/ledger/measured.ts";
 import {
   assertRequestControls,
   type CacheMiss,
@@ -78,6 +79,7 @@ export class AnthropicProvider implements Provider {
 
   async *stream(request: ProviderRequest): AsyncIterable<TurnDelta> {
     assertRequestControls(this, request);
+    const watch = new ReplyWatch(request.onUsage);
     const body = await postForStream(this.name, this.fetchFn, {
       url: `${this.baseUrl}/messages`,
       headers: {
@@ -96,7 +98,7 @@ export class AnthropicProvider implements Provider {
       this.name,
       showsProgressUpdates(this.modelId, request.thinking === true),
     );
-    yield* assembleTurn(this.name, this.owner, blocks, sseJsonEvents(this.name, body));
+    yield* assembleTurn(this.name, this.owner, blocks, sseJsonEvents(this.name, body), watch);
   }
 }
 
@@ -159,6 +161,7 @@ async function* assembleTurn(
   owner: ProviderStateOwner,
   blocks: BlockAssembly,
   events: AsyncIterable<unknown>,
+  watch: ReplyWatch,
 ): AsyncGenerator<TurnDelta> {
   let usage: Usage = { inputTokens: 0, outputTokens: 0 };
   let facts: ResponseFacts = {};
@@ -168,9 +171,11 @@ async function* assembleTurn(
     switch (event.type) {
       case "message_start":
         usage = mergeUsage(usage, event.message?.usage);
+        watch.usageKnown(usage);
         facts = responseFacts(event.message);
         break;
       case "content_block_start":
+        watch.firstToken();
         blocks.open(event.content_block, index);
         break;
       case "content_block_delta": {
@@ -183,6 +188,7 @@ async function* assembleTurn(
         break;
       case "message_delta":
         usage = mergeUsage(usage, event.usage);
+        watch.usageKnown(usage);
         assertNotCutOff(provider, event.delta?.stop_reason);
         break;
       case "error":
@@ -195,7 +201,7 @@ async function* assembleTurn(
         break;
     }
   }
-  yield { type: "done", usage, ...facts };
+  yield { type: "done", usage: watch.finished(usage), ...facts };
 }
 
 class BlockAssembly {

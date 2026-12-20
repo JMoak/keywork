@@ -37,6 +37,7 @@ import {
   type RoutinesState,
   readSlate,
   registryBenchOpener,
+  replyTimingOf,
   routinesStateOf,
   serverRootOf,
   stewardedInventory,
@@ -274,9 +275,7 @@ export function normalizedUsageOf(usage: Usage, model: string | undefined): Norm
     reasoning: null,
     images: null,
     decisionQuestions: null,
-    msTtft: null,
-    msTotal: null,
-    tokS: null,
+    ...replyTimingOf(usage),
     cost: nanos === undefined ? null : nanos / nanosPerDollar,
     costSource: nanos === undefined ? null : costSourceOf(usage),
   };

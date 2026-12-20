@@ -4,6 +4,8 @@ export {
   addUsage,
   type Confirmation,
   type ConfirmingGate,
+  type CutReply,
+  type CutReplyMeter,
   type DelegatedOutcome,
   type DelegatedTurn,
   type GrantedScope,
@@ -221,6 +223,8 @@ export {
 } from "./inference/adapters.ts";
 export {
   connectionDraftProblem,
+  connectionEndpointProblem,
+  connectionNameProblem,
   endpointScheme,
   formatReference,
   isLoopbackEndpoint,

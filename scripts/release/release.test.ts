@@ -9,6 +9,7 @@ import {
   releaseTargets,
   tagMatchesVersion,
   versionFromTag,
+  windowsResourceFlags,
 } from "./targets.ts";
 
 describe("release targets", () => {
@@ -41,6 +42,15 @@ describe("release targets", () => {
     expect(versionFromTag("v0.1")).toBeUndefined();
     expect(tagMatchesVersion("v0.1.0", "0.1.0")).toBe(true);
     expect(tagMatchesVersion("v0.2.0", "0.1.0")).toBe(false);
+  });
+
+  it("names the Windows binary as Keywork's engine, with a file version Windows can hold", () => {
+    expect(windowsResourceFlags("0.2.2")).toEqual([
+      "--windows-title=Keywork",
+      "--windows-description=Keywork engine",
+      "--windows-version=0.2.2.0",
+    ]);
+    expect(windowsResourceFlags("1.2.3-rc.1")).toContain("--windows-version=1.2.3.0");
   });
 
   it("accepts only MAJOR.MINOR.PATCH with an optional prerelease as a release version", () => {

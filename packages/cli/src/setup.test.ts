@@ -14,10 +14,11 @@ import { type CredentialMap, readCredentials } from "./auth-store.ts";
 import { typesafeDecider } from "./inference/builtins.ts";
 import { connectionsPort } from "./inference/connections.ts";
 import { type ObservationMap, readObservations } from "./inference/observations.ts";
+import { composeInference } from "./inference/runtime.ts";
 import { type DeciderConnection, typesafeTerms } from "./inference/typesafe-connection.ts";
 import type { VerificationReport } from "./inference/verify.ts";
 import { typesafeRefusal } from "./memory-decider.ts";
-import { type ConnectIo, connectCommand, terminalConnectIo } from "./setup.ts";
+import { type ConnectIo, connectCommand, firstModelSetupFor, terminalConnectIo } from "./setup.ts";
 import type { FirstModelSetup } from "./setup-model.ts";
 import { readUserConfig } from "./user-config.ts";
 
@@ -94,6 +95,7 @@ function firstModelHarness(
     refresh: async () => undefined,
     standing: () => standing,
     choices: () => ["openai/alpha", "openai/beta"],
+    cannotTalk: () => [],
     check: () => undefined,
     remember: async (reference, previous) => {
       remembered.push({ reference, previous });
@@ -461,6 +463,73 @@ describe("connect against OpenRouter's public model list", () => {
       "\nopenrouter uses OPENROUTER_API_KEY · models reported: openai/gpt-5-mini · model list checked 2026-11-12T08:00:00.000Z",
     );
     expect(await readCredentials(dir)).toEqual({});
+  });
+});
+
+describe("connect to a server whose list says what each model takes and gives", () => {
+  const listed = (id: string, input: string[], output: string[]) => ({
+    id,
+    architecture: { input_modalities: input, output_modalities: output },
+  });
+  const cannotTalk = [
+    listed("mxbai-embed-large-v1", ["text"], ["embedding"]),
+    listed("realvisxl", ["text"], ["image"]),
+    listed("kokoro-82m", ["text"], ["audio"]),
+    listed("whisper-tiny.en", ["audio"], ["text"]),
+  ];
+
+  async function connectSpark(models: readonly unknown[]) {
+    const dir = await tempDir();
+    const load = async () => {
+      const config = await readUserConfig(dir);
+      const observations = await readObservations(dir);
+      const credentials: CredentialMap = {};
+      const runtime = composeInference({ config, observations, env: {}, credentials });
+      return { config, observations, credentials, runtime };
+    };
+    let state = await load();
+    const reload = async () => {
+      state = await load();
+    };
+    const port = connectionsPort({
+      env: {},
+      userDir: dir,
+      config: () => state.config,
+      credentials: () => state.credentials,
+      observations: () => state.observations,
+      fetchFn: async () => Response.json({ data: models }),
+      changed: reload,
+    });
+    const firstModel = firstModelSetupFor({ current: () => state, reload }, dir);
+    const io = scriptedIo(["spark", ""]);
+    const code = await connectCommand(port, {
+      argument: "https://spark.example:8443/v1",
+      firstModel,
+      io,
+    });
+    return { code, printed: io.printed };
+  }
+
+  it("offers none of the models that cannot talk, and says so in one sentence", async () => {
+    const { code, printed } = await connectSpark(cannotTalk);
+
+    expect(code).toBe(1);
+    expect(printed).toContain(
+      "None of spark's models takes text and gives text, so none can hold a conversation.",
+    );
+    expect(printed.join("\n")).not.toMatch(/could be the default|^ {2}\d+\. /m);
+  });
+
+  it("takes the one model that talks as the only model connected", async () => {
+    const { code, printed } = await connectSpark([
+      ...cannotTalk,
+      listed("qwen3.8-27b", ["text"], ["text"]),
+    ]);
+
+    expect(code).toBe(0);
+    expect(printed).toContain(
+      "spark/qwen3.8-27b answers from now on: it is the only model connected.",
+    );
   });
 });
 

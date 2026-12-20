@@ -232,7 +232,17 @@ export {
   type ModelWaitsPort,
   modelWaitReasons,
 } from "./routes/model-waits.ts";
-export type { ModelsFilter, ModelsPort, ModelsProbeRequest } from "./routes/models.ts";
+export type {
+  ModelConnectionField,
+  ModelConnectionOutcome,
+  ModelConnectionRefusal,
+  ModelConnectionRequest,
+  ModelsFilter,
+  ModelsPort,
+  ModelsProbeRequest,
+  StartingModelOutcome,
+  StartingModelRequest,
+} from "./routes/models.ts";
 export type { PromisesPort } from "./routes/promises.ts";
 export type { CreatureScenesPort, SceneSetOutAnswer } from "./routes/scenes.ts";
 export type { ContextAnswer, CostAnswer } from "./routes/session-verbs.ts";

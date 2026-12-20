@@ -38,6 +38,7 @@ import { defaultSessionDir, ensureStateLayout, prepareManagedHome } from "./path
 import { isPresetName, permissionsResolver, presetResolver, userPresetSwitch } from "./presets.ts";
 import { conclude, exitCodeOf, runHeadless } from "./run.ts";
 import type { HostOptions } from "./serve.ts";
+import { firstModelSetupFor } from "./setup-model.ts";
 import { terminalConfirm } from "./terminal-input.ts";
 import { versionLine } from "./version.ts";
 import { WorkspaceInUseError, withWorkspaceWriter } from "./workspace-ownership.ts";
@@ -431,6 +432,7 @@ ${connectHint}`,
       provider: bound.ok ? runtime.provider(bound.binding) : setupRequiredProvider(bound.failure),
       currentProvider,
       refreshInference: () => live.reload(),
+      connecting: { connections: live.connections, firstModel: firstModelSetupFor(live) },
       closingProvider: roleProvider(runtime, config, closingRole),
       permissions: presets.resolver,
       keeperRules: () => presets.rules(),

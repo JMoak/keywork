@@ -56,6 +56,23 @@ describe("class eligibility", () => {
     ]);
   });
 
+  it("names what a model takes and gives, not its tool calls, when its list says it cannot talk", () => {
+    const listed = (input: string[], output: string[]) =>
+      record({ modalities: known({ input, output }, route) });
+    const missing = (candidate: CapabilityRecord, modelClass: "strong" | "loop") =>
+      missingFor(candidate, modelClass).map((gap) => gap.capability);
+
+    expect(missing(listed(["audio"], ["text"]), "strong")).toEqual(["modalities"]);
+    expect(missing(listed(["text"], ["image"]), "loop")).toEqual(["modalities"]);
+    expect(
+      missing(
+        { ...listed(["text"], ["embedding"]), contextAllocated: known(512, route) },
+        "strong",
+      ),
+    ).toEqual(["modalities", "contextAllocated"]);
+    expect(missing(listed(["text", "image"], ["text"]), "loop")).toEqual(["tools"]);
+  });
+
   it("admits decide on a decision endpoint or on logprobs", () => {
     expect(eligibleClasses(record({ decisionEndpoint: known("/v1/systemone", route) }))).toEqual([
       "decide",

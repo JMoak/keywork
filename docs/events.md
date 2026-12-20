@@ -44,6 +44,31 @@ conversation. Clients use the returned inherited model to finish setup; an inven
 reading does not establish that a model has answered. A host without refresh support
 returns 503; older contracts may return 404.
 
+Since contract 1.46, two authenticated routes do what `keywork connect` does, so a client needs
+no terminal to connect a model. `POST /models/connections` takes `{ target, name?, endpoint?,
+key?, insecureTransport? }`: a provider it offers by key (`openrouter`, `openai`, `anthropic`), a
+local server preset, or `custom`, an OpenAI-compatible address, with a name and address only where
+the command lets the keeper change them. An optional key is kept where keywork keeps provider keys
+(the system credential store unless `secretStore` is `plaintext`) and never appears in an answer,
+an error, an event or a log. The command's checks run before anything is saved: the name and
+address (plain `http` beyond this machine and the tailnet needs `insecureTransport: true`), a key
+the provider needs, its key check and its model list; a refusal is `422` with `{ error, refused,
+field? }` (`refused` is `target`, `draft`, `plain-http` or `verification`). `field` is `name`,
+`endpoint` or `key` when the refusal concerns that one input, so a client can place it without
+reading `error`: `name` for a missing, malformed, fixed or built-in name, `endpoint` for a missing,
+malformed or fixed address, plain http, and an address the keeper gave that did not answer or
+answered 404 for its list, `key` for a needed key nobody gave and a 401 or 403; it is absent when
+no one input is at fault. Once saved, the server reloads its
+connections, fires `models.changed` with `reason: connections` as it does for a connection the
+command saved, and asks each connected local model whose tool calls are unknown, as
+`POST /models/refresh` does. The answer names the connection, the `choices` that can be the
+starting model (only models that take text and give text), the models whose list says they
+`cannotTalk`, the `starting` model with `detail` when there is none, and the refreshed inventory.
+`PUT /models/starting` takes `{ model, previous? }` and writes `model` to keywork.json after the
+same check the command makes, `422` when it cannot be the starting model and `409` when the
+starting model is no longer `previous`. Neither route changes a conversation already open. An
+older host answers both with 404, a host that cannot connect models with 503.
+
 Host-wide model inventory may also report `conversation`: `{ provider, model, mode }`,
 where `mode` is `chat` or `tools`, or a refusal with `refused` and `detail`. A smaller model
 can serve a basic creature conversation in `chat` mode: the engine removes tools from
@@ -55,14 +80,20 @@ When a selected loopback model has enough measured context but unverified tool s
 an explicit short `POST /models/probe` with `behaviour: true, refresh: true`, then refresh
 inventory to establish project eligibility. The port scan never runs this check on its own; a
 connected model whose tool calls are neither declared nor known is asked when `GET /models` or a
-turn first needs it.
+turn first needs it. What a probed server is, once recognized, is remembered for five minutes
+whatever `refresh` says: until then a server known only by its `/v1/models` list is asked for that
+list alone, and one an adapter knows is asked its own route first, so a client polling
+`GET /models` sends no request that is sure to fail. A server that stops answering is forgotten
+at once.
 
 A local connection whose server has no adapter (known only by `/v1/models`, or one that says it
 is vLLM or SGLang) is read from its model list: `context_length` or vLLM's `max_model_len` fills
 `contextAllocated`, `architecture.input_modalities` and `output_modalities` what it takes and
-gives (a model that gives no text is never offered for conversation), and a
-`supported_parameters` without `tools` says it takes none. Its tool check is one request with room to think (1,024
-tokens, five minutes for a model that may still be loading) and has three answers: it calls
+gives (a model that does not both take and give text is never offered for conversation and
+never asked for its tool calls, and `GET /models` names `modalities`, not `tools`, as what it
+misses for `strong` and `loop`), and a `supported_parameters` without `tools` says it takes
+none. Its tool check is one request with room to think (1,024 tokens, five minutes for a model
+that may still be loading) and has three answers: it calls
 tools, it cannot (it answered in words, or refused the tools field), or the check could not
 tell (it ran out of room, gave no answer in time, or its server answered an error). Only the
 first two are kept; a model that could not tell keeps `tools` unknown with a reason that says
@@ -76,6 +107,13 @@ token, total time, tokens a second, the served model and a `local_estimate` cost
 model's measured speed fills `decodeTokensPerSecond`. A server's error page or error body never
 reaches the keeper raw: the turn fails with one sentence naming what was asked, the server's
 few words and what to do, and the whole reply goes to the serve log (`keywork serve:` lines).
+A cloud model's reply, and one from a server the engine has no adapter for, stops after three
+minutes in which nothing at all came back or five minutes of silence partway; any bytes count,
+so a provider's keepalive pings keep a long think alive. It says why in one sentence and is
+retried only before anything reached the creature. Its usage row carries the time to first
+token, total time and tokens a second. A reply cut short by a stop or a failure still counts
+what its provider had reported for it by then, in the session's cost and the usage rows;
+Anthropic reports a reply's input at its start, other providers only at its end.
 
 Within a major, changes are additive. A route, an operation id, a response field or an event
 name that exists in `1.x` keeps existing and keeps its meaning through every later `1.y`.

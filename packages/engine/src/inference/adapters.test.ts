@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { textMessage } from "../messages.ts";
 import type { FetchLike } from "../providers/transport.ts";
 import {
@@ -224,5 +224,44 @@ describe("providerFor", () => {
       ],
     };
     expect(() => provider.stream(withImage)).toThrow(/text-only/);
+  });
+
+  it("ends a cloud reply that never comes in the engine's own sentence, after asking again", async () => {
+    vi.useFakeTimers();
+    try {
+      const asked: string[] = [];
+      const unanswered: FetchLike = (url, init) =>
+        new Promise((_, reject) => {
+          asked.push(url);
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        });
+      const provider = providerFor(
+        bind(
+          {
+            name: "anthropic",
+            protocol: "anthropic-messages",
+            endpoint: "https://api.anthropic.com/v1",
+            credential: { kind: "present", handle },
+            models: [],
+            openCatalog: true,
+            enabled: true,
+          },
+          "claude-sonnet-5",
+        ),
+        { vault: keyVault, fetchFn: unanswered },
+      );
+
+      const outcome = drain(provider.stream(request)).catch((cause: unknown) => cause);
+      await vi.advanceTimersByTimeAsync(600_000);
+
+      expect(await outcome).toMatchObject({
+        name: "StreamTimeoutError",
+        message:
+          "anthropic was asked for claude-sonnet-5's reply and sent nothing for 3 minutes, so the turn stopped; try again in a minute.",
+      });
+      expect(asked).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

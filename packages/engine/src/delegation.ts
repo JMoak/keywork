@@ -70,7 +70,8 @@ export function childGuardOf(parent: ToolGuard): ToolGuard {
   const { confirm, grantsQuietly, beforeMutation } = parent;
   return {
     ...(confirm !== undefined && {
-      confirm: (call: ToolCallPart, ask?: PermissionAsk) => confirm.call(parent, call, ask),
+      confirm: (call: ToolCallPart, ask?: PermissionAsk, signal?: AbortSignal) =>
+        confirm.call(parent, call, ask, signal),
     }),
     ...(grantsQuietly !== undefined && {
       grantsQuietly: (call: ToolCallPart, rule: AskRule) => grantsQuietly.call(parent, call, rule),

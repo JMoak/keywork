@@ -82,6 +82,7 @@ export interface ProviderRequest {
   retry?: "never";
   openRouterRouting?: OpenRouterRouting;
   onResponse?: ((receipt: ProviderResponseReceipt) => void) | undefined;
+  onUsage?: ((usage: Usage) => void) | undefined;
   signal?: AbortSignal;
 }
 

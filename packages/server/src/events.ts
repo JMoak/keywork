@@ -24,6 +24,7 @@ import type {
   WorkshopChange,
   WorkshopRaise,
 } from "@keywork/engine";
+import { toError } from "@keywork/shared";
 import type { ChangesUpdate } from "./changes.ts";
 import type { SessionSettlement, SessionState } from "./host.ts";
 import type {
@@ -192,6 +193,7 @@ export type EnvelopeListener = (envelope: BusEnvelope) => void;
 export interface EventLogOptions {
   capacity?: number;
   now?: () => Date;
+  notice?: (line: string) => void;
 }
 
 export class EventLog {
@@ -199,11 +201,13 @@ export class EventLog {
   private readonly listeners = new Set<EnvelopeListener>();
   private readonly capacity: number;
   private readonly now: () => Date;
+  private readonly notice: (line: string) => void;
   private nextId = 1;
 
   constructor(options: EventLogOptions = {}) {
     this.capacity = options.capacity ?? 1000;
     this.now = options.now ?? (() => new Date());
+    this.notice = options.notice ?? ((line) => process.stderr.write(`${line}\n`));
   }
 
   record<Type extends WireEventType>(
@@ -220,7 +224,7 @@ export class EventLog {
     };
     this.retained.push(envelope);
     if (this.retained.length > this.capacity) this.retained.shift();
-    for (const listener of [...this.listeners]) listener(envelope);
+    for (const listener of [...this.listeners]) this.deliver(envelope, listener);
     return envelope;
   }
 
@@ -248,5 +252,13 @@ export class EventLog {
   subscribe(listener: EnvelopeListener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  private deliver(envelope: BusEnvelope, listener: EnvelopeListener): void {
+    try {
+      listener(envelope);
+    } catch (cause) {
+      this.notice(`a follower of ${envelope.type} failed: ${toError(cause).message}`);
+    }
   }
 }

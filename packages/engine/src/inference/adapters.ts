@@ -3,6 +3,8 @@ import {
   type LocalServerDirectory,
   localServerProvider,
 } from "../models/adapters/inference-hook.ts";
+import { providerSilenceLimits, watchedFetch } from "../models/health/timeouts.ts";
+import { localityOf } from "../models/policy/locality.ts";
 import type { Provider } from "../provider.ts";
 import { AnthropicProvider } from "../providers/anthropic.ts";
 import { BedrockProvider } from "../providers/bedrock/bedrock.ts";
@@ -90,6 +92,11 @@ function transportFor(
   const { registration, reference } = binding;
   const headers = registration.decorations?.headers;
   const body = registration.decorations?.body;
+  const watched = watchedFetch(fetchFn ?? fetch, providerSilenceLimits, {
+    server: registration.name,
+    model: reference.model,
+    locality: localityOf(registration.endpoint),
+  });
   switch (binding.protocol) {
     case "chat-completions":
       return new OpenAiCompatibleProvider({
@@ -99,7 +106,7 @@ function transportFor(
         authHeaders: httpAuthHeaders(binding, material),
         ...(headers !== undefined && { extraHeaders: headers }),
         ...(body !== undefined && { extraBody: body }),
-        ...(fetchFn !== undefined && { fetchFn }),
+        fetchFn: watched,
       });
     case "responses":
       return new OpenAiResponsesProvider({
@@ -108,7 +115,7 @@ function transportFor(
         model: reference.model,
         authHeaders: httpAuthHeaders(binding, material),
         ...(headers !== undefined && { extraHeaders: headers }),
-        ...(fetchFn !== undefined && { fetchFn }),
+        fetchFn: watched,
       });
     case "anthropic-messages":
       return new AnthropicProvider({
@@ -118,14 +125,14 @@ function transportFor(
         apiKey: anthropicApiKey(binding, material),
         ...(headers !== undefined && { extraHeaders: headers }),
         ...(body !== undefined && { extraBody: body }),
-        ...(fetchFn !== undefined && { fetchFn }),
+        fetchFn: watched,
       });
     case "bedrock-converse":
       return new BedrockProvider({
         region: registration.endpoint,
         model: reference.model,
         credentials: awsCredentials(binding, material),
-        ...(fetchFn !== undefined && { fetchFn }),
+        fetchFn: watched,
       });
   }
 }

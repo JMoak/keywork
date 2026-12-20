@@ -24,6 +24,8 @@ export {
   idleTimeoutMs,
   type LoadProfile,
   parametersInBillions,
+  providerSilenceLimits,
+  type SilenceLimits,
   StreamTimeoutError,
   spokenDuration,
   type TimedAsk,
@@ -31,6 +33,7 @@ export {
   type TimeoutPolicy,
   timeoutsFor,
   warmFirstTokenMs,
+  watchedFetch,
   withinTimeLimits,
   withStreamTimeouts,
 } from "./timeouts.ts";

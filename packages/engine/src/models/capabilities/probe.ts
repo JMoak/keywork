@@ -1,9 +1,16 @@
 import { probeToolCalls, withToolCallProbe } from "../adapters/behaviour.ts";
-import { EndpointUnreachableError, type ProbeHttp, sharingReplies } from "../adapters/http.ts";
+import {
+  EndpointUnreachableError,
+  joinUrl,
+  type ProbeHttp,
+  sharingReplies,
+} from "../adapters/http.ts";
 import { type ListedModel, listedModels, listedRecord } from "../adapters/listed.ts";
+import { serverAdapters } from "../adapters/registry.ts";
 import type { ServerAdapter, ServerInventory, ServerProbe } from "../adapters/types.ts";
 import type { CapabilityCache } from "./cache.ts";
-import { identifyServer } from "./fingerprint.ts";
+import { mayHoldAConversation } from "./eligibility.ts";
+import { type IdentifiedServer, identifyServer } from "./fingerprint.ts";
 import { withToolCheckFinding } from "./tool-checks.ts";
 import type { CapabilityRecord, ServerFingerprint, ServerKind } from "./types.ts";
 
@@ -44,10 +51,7 @@ export async function probeServer(
     now: options.now ?? (() => new Date()),
   };
   try {
-    const identified = await identifyServer(probe, {
-      ...(options.adapters !== undefined && { adapters: options.adapters }),
-      ...(options.preferred !== undefined && { preferred: options.preferred }),
-    });
+    const identified = await identifiedServer(probe, options);
     if (identified !== undefined) options.cache.remember(root, identified.fingerprint);
     if (identified?.adapter !== undefined) {
       return await describeServer(probe, identified.adapter, identified.fingerprint, options);
@@ -70,10 +74,39 @@ export async function probeServer(
     };
   } catch (cause) {
     if (cause instanceof EndpointUnreachableError) {
+      options.cache.forgetRecognition(root);
       return { status: "unreachable", root, detail: cause.message };
     }
     throw cause;
   }
+}
+
+async function identifiedServer(
+  probe: ServerProbe,
+  options: CapabilityProbeOptions,
+): Promise<IdentifiedServer | undefined> {
+  const adapters = options.adapters ?? serverAdapters;
+  const remembered = options.cache.recognized(probe.root);
+  if (remembered === "listed-only") return askedForItsListAlone(probe, undefined);
+  if (remembered !== undefined && !adapters.some(({ deltas }) => deltas.kind === remembered.kind))
+    return askedForItsListAlone(probe, { fingerprint: remembered, adapter: undefined });
+  const identified = await identifyServer(probe, {
+    adapters,
+    preferred: [
+      ...(remembered === undefined ? [] : [remembered.kind]),
+      ...(options.preferred ?? []),
+    ],
+  });
+  options.cache.recognize(probe.root, identified?.fingerprint ?? "listed-only");
+  return identified;
+}
+
+async function askedForItsListAlone(
+  probe: ServerProbe,
+  identified: IdentifiedServer | undefined,
+): Promise<IdentifiedServer | undefined> {
+  await probe.http.get(joinUrl(probe.root, "/v1/models"));
+  return identified;
 }
 
 async function describeServer(
@@ -152,6 +185,5 @@ function stored(cache: CapabilityCache, record: CapabilityRecord): CapabilityRec
 }
 
 function wantsToolCallProbe(record: CapabilityRecord, options: CapabilityProbeOptions): boolean {
-  const generatesText = !record.modalities.known || record.modalities.value.output.includes("text");
-  return options.behaviour === true && !record.tools.known && generatesText;
+  return options.behaviour === true && !record.tools.known && mayHoldAConversation(record);
 }

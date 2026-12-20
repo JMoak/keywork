@@ -13,7 +13,7 @@ import { saveCredential } from "./auth-store.ts";
 import { loginWithBrowser, loginWithDeviceCode } from "./codex-login.ts";
 import { codexProviderName } from "./inference/builtins.ts";
 import { type DeciderConnection, typesafeTerms } from "./inference/typesafe-connection.ts";
-import type { FirstModelSetup } from "./setup-model.ts";
+import { type FirstModelSetup, noModelTalks } from "./setup-model.ts";
 import { processStreams, type TerminalStreams, terminalInput } from "./terminal-input.ts";
 
 export { firstModelSetupFor } from "./setup-model.ts";
@@ -324,6 +324,7 @@ async function chooseFirstModel(
 ): Promise<number> {
   if (setup === undefined) return 0;
   const standing = setup.standing();
+  const silent = setup.choices(provider).length === 0 && setup.cannotTalk(provider).length > 0;
   if (standing.kind === "available") {
     if (standing.configured === undefined && setup.choices().length === 1) {
       io.print(`${standing.reference} answers from now on: it is the only model connected.`);
@@ -337,10 +338,15 @@ async function chooseFirstModel(
     }
     io.print(`Starting model: ${standing.reference}`);
     if (provider === undefined) return 0;
+    if (silent) {
+      io.print(noModelTalks(provider));
+      return 0;
+    }
   } else {
-    io.print(standing.reason);
+    io.print(silent ? noModelTalks(provider) : standing.reason);
     if (standing.configured !== undefined)
       io.print(`Current starting model: ${standing.configured}`);
+    if (silent) return 1;
   }
   const visible = setup.choices(provider).slice(0, shownModelLimit);
   for (const [index, reference] of visible.entries()) io.print(`  ${index + 1}. ${reference}`);

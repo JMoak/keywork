@@ -47,8 +47,8 @@ export interface ConnectionDraft {
 }
 
 export type VerificationOutcome =
-  | { ok: true; at: string; models: readonly string[] }
-  | { ok: false; at: string; reason: string };
+  | { ok: true; at: string; models: readonly string[]; cannotTalk?: readonly string[] }
+  | { ok: false; at: string; reason: string; status?: number; keyMissing?: true };
 
 export interface SavedConnection {
   name: string;

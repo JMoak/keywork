@@ -123,7 +123,8 @@ export class AskQueue {
 
   guardFor(sessionId: string, options: { decide?: boolean } = {}): ToolGuard {
     return {
-      confirm: (call, announced) => this.ask(sessionId, call, announced, options.decide !== false),
+      confirm: (call, announced, signal) =>
+        this.ask(sessionId, call, announced, options.decide !== false, signal),
       grantsQuietly: (call, rule) => this.grants?.grantsQuietly?.(sessionId, call, rule) === true,
       answeredBefore: (call) => this.takeAllowance(sessionId, call),
       gate: "headless",
@@ -145,7 +146,9 @@ export class AskQueue {
     call: ToolCallPart,
     announced?: PermissionAsk,
     decide = true,
+    stopped?: AbortSignal,
   ): Promise<Confirmation> {
+    if (stopped?.aborted === true) return Promise.resolve(declinedAtTheStop);
     return new Promise((resolve) => {
       const preview = announced?.preview;
       const ask: KeptAsk = {
@@ -158,7 +161,9 @@ export class AskQueue {
         askedAt: this.now().toISOString(),
         rule: announced?.rule ?? "default",
       };
-      this.pending.set(call.callId, { ask, resolve, timer: this.lapseAfter(call.callId) });
+      const waiting: Waiting = { ask, resolve, timer: this.lapseAfter(call.callId) };
+      this.pending.set(call.callId, waiting);
+      this.declineAtAStop(waiting, stopped);
       this.keep();
       for (const follower of [...this.followers]) follower.asked(publicOf(ask));
       if (decide && announced?.rule !== "always") void this.decide(publicOf(ask), announced);
@@ -205,6 +210,13 @@ export class AskQueue {
     }
   }
 
+  private declineAtAStop(waiting: Waiting, stopped: AbortSignal | undefined): void {
+    if (stopped === undefined) return;
+    const decline = () => this.settle(waiting.ask.callId, "denied", "once", notNow);
+    stopped.addEventListener("abort", decline, { once: true });
+    waiting.unwatch = () => stopped.removeEventListener("abort", decline);
+  }
+
   private async decide(ask: PendingAsk, announced: PermissionAsk | undefined): Promise<void> {
     if (this.decider === undefined) return;
     const decided = await this.decider(ask, announced).catch(() => undefined);
@@ -212,6 +224,7 @@ export class AskQueue {
     if (decided === undefined || waiting === undefined) return;
     this.pending.delete(ask.callId);
     clearTimeout(waiting.timer);
+    waiting.unwatch?.();
     this.remember(ask.callId);
     this.keep();
     waiting.resolve(decided);
@@ -287,6 +300,7 @@ export class AskQueue {
     if (waiting === undefined) return;
     this.pending.delete(callId);
     clearTimeout(waiting.timer);
+    waiting.unwatch?.();
     if (outcome === "stopped") {
       waiting.resolve(unansweredConfirmations.stopped);
       return;
@@ -317,6 +331,10 @@ export class AskQueue {
 }
 
 const rememberedSettlements = 200;
+
+const notNow: Denial = { reason: "not-now" };
+
+const declinedAtTheStop: Confirmation = { approved: false, gate: "user", ...notNow };
 
 type Unanswered = "timed-out" | "closed" | "stopped";
 
@@ -356,4 +374,5 @@ interface Waiting {
   resolve: (confirmation: Confirmation) => void;
   timer: ReturnType<typeof setTimeout>;
   answered?: boolean;
+  unwatch?: () => void;
 }

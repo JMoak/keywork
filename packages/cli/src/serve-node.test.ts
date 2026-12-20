@@ -6,6 +6,7 @@ import {
   InferenceRegistry,
   MockProvider,
   meshKeysFile,
+  ReplyWatch,
   refusedWaitMs,
   type UsageLedgerEntry,
 } from "@keywork/engine";
@@ -36,6 +37,21 @@ describe("a served turn's usage", () => {
     expect(normalizedUsageOf({ inputTokens: 5, outputTokens: 5 }, "local-model")).toMatchObject({
       cost: null,
       costSource: null,
+    });
+  });
+
+  it("carries a cloud reply's time to first token, total time and speed", () => {
+    let now = 1_000;
+    const watch = new ReplyWatch(undefined, () => now);
+    now += 400;
+    watch.firstToken();
+    now += 2_000;
+    const usage = watch.finished({ inputTokens: 100, outputTokens: 50 });
+
+    expect(normalizedUsageOf(usage, "gpt-5-mini")).toMatchObject({
+      msTtft: 400,
+      msTotal: 2_400,
+      tokS: 25,
     });
   });
 });

@@ -1,5 +1,6 @@
 import type { ImagePart, Message, Part, Usage } from "../../messages.ts";
 import { messageText } from "../../messages.ts";
+import { ReplyWatch } from "../../models/ledger/measured.ts";
 import {
   assertRequestControls,
   type Provider,
@@ -52,6 +53,7 @@ export class BedrockProvider implements Provider {
 
   async *stream(request: ProviderRequest): AsyncIterable<TurnDelta> {
     assertRequestControls(this, request);
+    const watch = new ReplyWatch(request.onUsage);
     const url = new URL(
       `https://bedrock-runtime.${this.options.region}.amazonaws.com` +
         `/model/${rfc3986Encode(this.options.model)}/converse-stream`,
@@ -73,7 +75,7 @@ export class BedrockProvider implements Provider {
       body,
       signal: request.signal,
     });
-    yield* assembleTurn(this.name, eventStreamMessages(this.name, stream));
+    yield* assembleTurn(this.name, eventStreamMessages(this.name, stream), watch);
   }
 }
 
@@ -156,6 +158,7 @@ interface ConverseStreamEvent {
 async function* assembleTurn(
   provider: string,
   frames: AsyncIterable<EventStreamMessage>,
+  watch: ReplyWatch,
 ): AsyncGenerator<TurnDelta> {
   const calls = new ToolCallAssembler(provider);
   let usage: Usage = { inputTokens: 0, outputTokens: 0 };
@@ -166,7 +169,9 @@ async function* assembleTurn(
         inputTokens: event.usage.inputTokens ?? 0,
         outputTokens: event.usage.outputTokens ?? 0,
       };
+      watch.usageKnown(usage);
     }
+    if (event.start !== undefined || event.delta !== undefined) watch.firstToken();
     if (typeof event.delta?.text === "string" && event.delta.text !== "") {
       yield { type: "text", text: event.delta.text };
     }
@@ -179,7 +184,7 @@ async function* assembleTurn(
     if (typeof inputFragment === "string") calls.add(index, { argumentsJson: inputFragment });
   }
   for (const call of calls.completed()) yield { type: "tool-call", call };
-  yield { type: "done", usage };
+  yield { type: "done", usage: watch.finished(usage) };
 }
 
 function decodeEvent(provider: string, frame: EventStreamMessage): ConverseStreamEvent {

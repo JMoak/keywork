@@ -1,7 +1,7 @@
 import { localityOf } from "../policy/locality.ts";
 import type { ModelClass } from "../policy/types.ts";
 import { toolCheckFinding } from "./tool-checks.ts";
-import type { CapabilityRecord, Probed } from "./types.ts";
+import type { CapabilityRecord, Modalities, Probed } from "./types.ts";
 
 export interface MissingCapability {
   capability: string;
@@ -16,9 +16,19 @@ export const eligibilityOrder: readonly ModelClass[] = ["strong", "loop", "decid
 
 export function missingFor(record: CapabilityRecord, modelClass: ModelClass): MissingCapability[] {
   const cloud = localityOf(record.endpoint) === "cloud";
+  const talks = mayHoldAConversation(record);
   return classChecks[modelClass]
+    .filter((check) => talks || !check.onlyForTalkers)
     .filter((check) => (cloud ? cloudShortfall(check, record) : localShortfall(check, record)))
     .map(({ capability, needs }) => ({ capability, needs }));
+}
+
+export function holdsAConversation(modalities: Modalities): boolean {
+  return modalities.input.includes("text") && modalities.output.includes("text");
+}
+
+export function mayHoldAConversation(record: CapabilityRecord): boolean {
+  return !record.modalities.known || holdsAConversation(record.modalities.value);
 }
 
 export function eligibleClasses(record: CapabilityRecord): ModelClass[] {
@@ -41,6 +51,7 @@ interface CapabilityCheck extends MissingCapability {
   measured(record: CapabilityRecord): string;
   measuredOnThisNode: boolean;
   learnedInUse: boolean;
+  onlyForTalkers?: boolean;
 }
 
 function cloudShortfall(check: CapabilityCheck, record: CapabilityRecord): boolean {
@@ -57,11 +68,24 @@ function standingOf<T>(probed: Probed<T>, meets: (value: T) => boolean): Standin
   return meets(probed.value) ? "met" : "short";
 }
 
+const textBothWays: CapabilityCheck = {
+  capability: "modalities",
+  needs: "text in and text out",
+  measuredOnThisNode: false,
+  learnedInUse: false,
+  standing: (record) => (mayHoldAConversation(record) ? "met" : "short"),
+  measured: (record) =>
+    record.modalities.known
+      ? `it takes ${wordsFor(record.modalities.value.input)} and gives ${wordsFor(record.modalities.value.output)}`
+      : "what it takes and gives was never listed",
+};
+
 const toolCalls: CapabilityCheck = {
   capability: "tools",
   needs: "tool calls arriving in tool_calls",
   measuredOnThisNode: false,
   learnedInUse: false,
+  onlyForTalkers: true,
   standing: (record) => standingOf(record.tools, (value) => value),
   measured: (record) => {
     if (record.tools.known) return "its tool calls are declared off";
@@ -122,16 +146,21 @@ const imageInput: CapabilityCheck = {
 };
 
 const classChecks: Readonly<Record<ModelClass, readonly CapabilityCheck[]>> = {
-  strong: [toolCalls, contextAtLeast(strongContextFloor)],
-  loop: [toolCalls, contextAtLeast(agentContextFloor)],
+  strong: [textBothWays, toolCalls, contextAtLeast(strongContextFloor)],
+  loop: [textBothWays, toolCalls, contextAtLeast(agentContextFloor)],
   decide: [decisionOrLogprobs],
   vision: [imageInput],
 };
 
 const everyCheck: readonly CapabilityCheck[] = [
+  textBothWays,
   toolCalls,
   contextAtLeast(strongContextFloor),
   measuredDecode,
   decisionOrLogprobs,
   imageInput,
 ];
+
+function wordsFor(modalities: readonly string[]): string {
+  return modalities.length === 0 ? "nothing it names" : modalities.join(" and ");
+}

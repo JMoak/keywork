@@ -22,7 +22,7 @@ import {
   toolCalls,
   type Usage,
 } from "./messages.ts";
-import { type CostRollup, emptyCostRollup, withTurnCost } from "./pricing.ts";
+import { type CostRollup, carriesUsage, emptyCostRollup, withTurnCost } from "./pricing.ts";
 import type { CacheMiss, DoneDelta, EffortLevel, Provider, TurnDelta } from "./provider.ts";
 import type { WatchedRequest } from "./providers/retry.ts";
 import { ConversationMarks } from "./request-marks.ts";
@@ -59,7 +59,7 @@ export type Confirmation =
     };
 
 export interface ToolGuard {
-  confirm?(call: ToolCallPart, ask?: PermissionAsk): Promise<Confirmation>;
+  confirm?(call: ToolCallPart, ask?: PermissionAsk, signal?: AbortSignal): Promise<Confirmation>;
   grantsQuietly?(call: ToolCallPart, rule: AskRule): boolean;
   answeredBefore?(call: ToolCallPart): boolean;
   gate?: ConfirmingGate;
@@ -148,6 +148,13 @@ export type ToolBatchSettler = (
 
 export type MessageKeeper = (history: readonly Message[]) => Promise<void>;
 
+export interface CutReply {
+  usage: Usage;
+  kept: boolean;
+}
+
+export type CutReplyMeter = (cut: CutReply) => void;
+
 export class QueuedPromptCancelledError extends Error {
   constructor(id: string) {
     super(`queued prompt ${id} was cancelled before its turn`);
@@ -207,6 +214,7 @@ export class Agent {
   private settler: TurnSettler | undefined;
   private toolBatchSettler: ToolBatchSettler | undefined;
   private keeper: MessageKeeper | undefined;
+  private cutReplyMeter: CutReplyMeter | undefined;
   private checkpointed = false;
   private declineEndedRun = false;
   private thinkingRequested: boolean;
@@ -352,6 +360,10 @@ export class Agent {
 
   keepMessagesWith(keeper: MessageKeeper | undefined): void {
     this.keeper = keeper;
+  }
+
+  meterCutRepliesWith(meter: CutReplyMeter | undefined): void {
+    this.cutReplyMeter = meter;
   }
 
   hold(work: () => Promise<void>): Promise<void> {
@@ -590,10 +602,10 @@ export class Agent {
   }
 
   private keepPartialMessage(message: Message): void {
-    if (message.parts.length > 0) this.remember(message);
+    if (worthKeeping(message)) this.remember(message);
   }
 
-  private settleOrphanedToolCalls(message: Message, output = "interrupted before execution"): void {
+  private settleOrphanedToolCalls(message: Message, output = interruptedBeforeExecution): void {
     const settled = this.settledCallIds();
     for (const call of toolCalls(message)) {
       if (settled.has(call.callId)) continue;
@@ -650,6 +662,7 @@ export class Agent {
   private async streamAssistantTurn(signal: AbortSignal): Promise<AssistantTurn> {
     const message: Message = { role: "assistant", parts: [] };
     let usage: Usage = { inputTokens: 0, outputTokens: 0 };
+    let finished = false;
     const tools = this.tools();
     const request: WatchedRequest = {
       systemPrompt: this.systemPrompt,
@@ -661,18 +674,29 @@ export class Agent {
       signal,
       onWait: (wait) => this.bus.emit("turn.waiting", wait),
       onResume: (resume) => this.bus.emit("turn.resumed", resume),
+      onUsage: (known) => {
+        if (!finished) usage = known;
+      },
     };
     try {
       for await (const delta of this.provider.stream(request)) {
         this.bus.emit("turn.delta", { delta });
-        if (delta.type === "done") this.noteResponse(delta);
+        if (delta.type === "done") {
+          finished = true;
+          this.noteResponse(delta);
+        }
         usage = applyDelta(message, delta, usage);
       }
     } catch (cause) {
+      if (!finished) this.meterCutReply(message, usage);
       if (signal.aborted) return { message, usage, interrupted: true };
       return { message, usage, interrupted: false, failure: errorOf(cause) };
     }
     return { message, usage, interrupted: false };
+  }
+
+  private meterCutReply(message: Message, usage: Usage): void {
+    if (carriesUsage(usage)) this.cutReplyMeter?.({ usage, kept: worthKeeping(message) });
   }
 
   private noteResponse(done: DoneDelta): void {
@@ -729,7 +753,7 @@ export class Agent {
         return { callId: call.callId, output: "denied by permission policy", isError: true };
       }
       if (ruling.permission === "ask") {
-        const refusal = await this.refusalAfterAsking(call, tool, ruling.gate);
+        const refusal = await this.refusalAfterAsking(call, tool, ruling.gate, signal);
         if (refusal !== undefined) return refusal;
       } else {
         this.emitPermissionDecision(call, {
@@ -739,8 +763,10 @@ export class Agent {
           scope: scopeOf(ruling),
         });
       }
+      if (signal.aborted) return stoppedBeforeRunning(call);
       if (tool.mutates === true) await this.checkpointOnce();
       const remembered = tool.mutates === true ? await this.actionRecall?.(call) : undefined;
+      if (signal.aborted) return stoppedBeforeRunning(call);
       const output = await tool.execute(call.arguments, signal);
       return {
         callId: call.callId,
@@ -760,6 +786,7 @@ export class Agent {
     call: ToolCallPart,
     tool: Tool,
     rule: AskRule,
+    signal: AbortSignal,
   ): Promise<ToolOutcome | undefined> {
     const always = rule === "always";
     if (this.guard?.answeredBefore?.(call) === true) {
@@ -773,7 +800,7 @@ export class Agent {
     const ask = this.guard?.confirm === undefined ? undefined : await askAbout(call, tool, rule);
     if (ask !== undefined) this.bus.emit("gate.ask", { ask });
     const answer =
-      always && ask === undefined ? nobodyToAsk : await this.confirmWithGuard(call, ask);
+      always && ask === undefined ? nobodyToAsk : await this.confirmWithGuard(call, ask, signal);
     const answeredBy = answer.gate ?? this.guard?.gate ?? "user";
     this.emitPermissionDecision(call, {
       verdict: answer.approved ? "granted" : "denied",
@@ -815,8 +842,9 @@ export class Agent {
   private async confirmWithGuard(
     call: ToolCallPart,
     ask: PermissionAsk | undefined,
+    signal: AbortSignal,
   ): Promise<AnsweredConfirmation> {
-    const answer = await (this.guard?.confirm?.(call, ask) ?? Promise.resolve(true));
+    const answer = await (this.guard?.confirm?.(call, ask, signal) ?? Promise.resolve(true));
     return typeof answer === "boolean" ? { approved: answer, gate: undefined } : answer;
   }
 
@@ -946,6 +974,14 @@ function defaultPermission(tool: Tool): ToolPermission {
   return tool.mutates === true ? "ask" : "allow";
 }
 
+function worthKeeping(message: Message): boolean {
+  return message.parts.length > 0;
+}
+
+function stoppedBeforeRunning(call: ToolCallPart): ToolOutcome {
+  return { callId: call.callId, output: interruptedBeforeExecution, isError: true };
+}
+
 function refusedByExtension(call: ToolCallPart, reason: string): ToolOutcome {
   return { callId: call.callId, output: `refused by extension ${reason}`, isError: true };
 }
@@ -974,6 +1010,8 @@ function refusalOf(answer: AnsweredConfirmation, gate: ConfirmingGate): string {
 function declinedBecause(reason: DenyReason | undefined): string {
   return reason === undefined ? "declined by user" : declineReasons[reason];
 }
+
+const interruptedBeforeExecution = "interrupted before execution";
 
 const unattendedRefusal = "not approved: this run has no one to ask, so the call was refused";
 

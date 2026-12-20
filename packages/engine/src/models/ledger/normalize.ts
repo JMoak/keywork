@@ -223,7 +223,11 @@ function reportedTiming(shape: UsageShape, payload: UsagePayload): ServerTiming 
   return { msTtft: null, msTotal: null, tokS: null };
 }
 
-function decodeRate(output: number, msTtft: number | null, msTotal: number | null): number | null {
+export function decodeRate(
+  output: number,
+  msTtft: number | null,
+  msTotal: number | null,
+): number | null {
   if (msTtft === null || msTotal === null || output === 0) return null;
   const decodeMs = msTotal - msTtft;
   return decodeMs > 0 ? output / (decodeMs / 1000) : null;
