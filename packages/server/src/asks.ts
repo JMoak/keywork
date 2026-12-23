@@ -1,12 +1,17 @@
-import type {
-  AskRule,
-  Confirmation,
-  Denial,
-  GrantedScope,
-  PermissionAsk,
-  ToolCallPart,
-  ToolGuard,
-  ToolPreview,
+import {
+  type AskChoice,
+  type AskRule,
+  answersRefusal,
+  type Confirmation,
+  type Denial,
+  type GrantedScope,
+  type PermissionAsk,
+  type Question,
+  type QuestionAnswers,
+  type QuestionRefusal,
+  type ToolCallPart,
+  type ToolGuard,
+  type ToolPreview,
 } from "@keywork/engine";
 import {
   type AskScope,
@@ -23,6 +28,9 @@ export interface PendingAsk {
   arguments: unknown;
   rules: PermissionRule[];
   preview?: ToolPreview;
+  questions?: readonly Question[];
+  reason?: string;
+  choices?: readonly AskChoice[];
   askedAt: string;
   carried?: true;
 }
@@ -39,6 +47,7 @@ export interface AskKeeping {
 export interface CarriedAnswer {
   verdict: AskVerdict;
   denial: Denial;
+  answers?: QuestionAnswers;
 }
 
 // Resolves once the answer's turn has started; rejects when it could not start, and then the
@@ -53,7 +62,10 @@ export type AnswerOutcome =
   | "missing"
   | "already-settled"
   | "carried-once"
-  | GrantRefusal;
+  | "no-questions"
+  | "unknown-choice"
+  | GrantRefusal
+  | QuestionRefusal;
 
 export type AskEnding = "granted" | "denied" | "lapsed";
 
@@ -127,6 +139,7 @@ export class AskQueue {
         this.ask(sessionId, call, announced, options.decide !== false, signal),
       grantsQuietly: (call, rule) => this.grants?.grantsQuietly?.(sessionId, call, rule) === true,
       answeredBefore: (call) => this.takeAllowance(sessionId, call),
+      takesAnswers: true,
       gate: "headless",
     };
   }
@@ -150,7 +163,7 @@ export class AskQueue {
   ): Promise<Confirmation> {
     if (stopped?.aborted === true) return Promise.resolve(declinedAtTheStop);
     return new Promise((resolve) => {
-      const preview = announced?.preview;
+      const { preview, questions, reason, choices } = announced ?? {};
       const ask: KeptAsk = {
         sessionId,
         callId: call.callId,
@@ -158,6 +171,9 @@ export class AskQueue {
         arguments: call.arguments,
         rules: grantCandidates(call.name, call.arguments),
         ...(preview !== undefined && { preview }),
+        ...(questions !== undefined && { questions }),
+        ...(reason !== undefined && { reason }),
+        ...(choices !== undefined && { choices }),
         askedAt: this.now().toISOString(),
         rule: announced?.rule ?? "default",
       };
@@ -166,7 +182,9 @@ export class AskQueue {
       this.declineAtAStop(waiting, stopped);
       this.keep();
       for (const follower of [...this.followers]) follower.asked(publicOf(ask));
-      if (decide && announced?.rule !== "always") void this.decide(publicOf(ask), announced);
+      if (decide && !keepersAlone.has(ask.rule) && questions === undefined) {
+        void this.decide(publicOf(ask), announced);
+      }
     });
   }
 
@@ -179,6 +197,8 @@ export class AskQueue {
     verdict: AskVerdict,
     scope: AskScope = "once",
     denial: Denial = {},
+    answers?: QuestionAnswers,
+    choice?: string,
   ): AnswerOutcome {
     const waiting = this.pending.get(callId);
     if (waiting === undefined) {
@@ -187,8 +207,16 @@ export class AskQueue {
     if (waiting.answered === true) return "already-settled";
     const granted: AskScope = verdict === "granted" ? scope : "once";
     if (granted !== "once" && waiting.ask.carried === true) return "carried-once";
+    const given = verdict === "granted" ? answers : undefined;
+    const unfit = verdict === "granted" ? answersProblem(waiting.ask, given) : undefined;
+    if (unfit !== undefined) return unfit;
+    if (choice !== undefined && !offers(waiting.ask, choice, verdict)) return "unknown-choice";
     if (waiting.ask.carried === true) {
-      this.carryOn(waiting, verdict, denial);
+      this.carryOn(waiting, {
+        verdict,
+        denial,
+        ...(given !== undefined && { answers: given }),
+      });
       return "settled";
     }
     if (granted !== "once") {
@@ -196,7 +224,7 @@ export class AskQueue {
       if (refusal !== undefined) return refusal;
       this.grants?.record(waiting.ask.sessionId, granted, waiting.ask.rules);
     }
-    this.settle(callId, verdict, granted, denial);
+    this.settle(callId, verdict, { scope: granted, denial, answers: given, choice });
     return "settled";
   }
 
@@ -210,9 +238,26 @@ export class AskQueue {
     }
   }
 
+  /** What waited through a stop is over once the keeper goes on without answering it. */
+  passOver(sessionId: string): void {
+    for (const [callId, { ask, answered }] of this.pending) {
+      if (ask.sessionId === sessionId && ask.carried === true && answered !== true) {
+        this.settle(callId, "closed");
+      }
+    }
+  }
+
+  stopFor(sessionId: string): void {
+    for (const [callId, { ask }] of this.pending) {
+      if (ask.sessionId === sessionId && ask.carried !== true) {
+        this.settle(callId, "denied", { denial: notNow });
+      }
+    }
+  }
+
   private declineAtAStop(waiting: Waiting, stopped: AbortSignal | undefined): void {
     if (stopped === undefined) return;
-    const decline = () => this.settle(waiting.ask.callId, "denied", "once", notNow);
+    const decline = () => this.settle(waiting.ask.callId, "denied", { denial: notNow });
     stopped.addEventListener("abort", decline, { once: true });
     waiting.unwatch = () => stopped.removeEventListener("abort", decline);
   }
@@ -234,7 +279,8 @@ export class AskQueue {
   private carry(kept: KeptAsk): void {
     const lapsesIn = Date.parse(kept.askedAt) + this.timeoutMs - this.now().getTime();
     if (!(lapsesIn > 0)) return;
-    const ask: KeptAsk = { ...kept, carried: true };
+    const { choices: _onlyWhileItRan, ...lasting } = kept;
+    const ask: KeptAsk = { ...lasting, carried: true };
     this.pending.set(ask.callId, {
       ask,
       resolve: () => undefined,
@@ -242,16 +288,18 @@ export class AskQueue {
     });
   }
 
-  private carryOn(waiting: Waiting, verdict: AskVerdict, denial: Denial): void {
+  private carryOn(waiting: Waiting, answer: CarriedAnswer): void {
     const { ask } = waiting;
+    const { verdict, ...said } = answer;
     const allowance = callKey(ask.tool, ask.arguments);
+    const allows = verdict === "granted" && ask.questions === undefined;
     waiting.answered = true;
-    if (verdict === "granted") this.allow(ask.sessionId, allowance);
-    this.started(ask, { verdict, denial }).then(
-      () => this.settle(ask.callId, verdict, "once", denial),
+    if (allows) this.allow(ask.sessionId, allowance);
+    this.started(ask, answer).then(
+      () => this.settle(ask.callId, verdict, said),
       () => {
         waiting.answered = false;
-        if (verdict === "granted") this.spendAllowance(ask.sessionId, allowance);
+        if (allows) this.spendAllowance(ask.sessionId, allowance);
       },
     );
   }
@@ -293,8 +341,7 @@ export class AskQueue {
   private settle(
     callId: string,
     outcome: AskVerdict | Unanswered,
-    scope?: AskScope,
-    denial: Denial = {},
+    { scope = "once", denial = {}, answers, choice }: Settlement = {},
   ): void {
     const waiting = this.pending.get(callId);
     if (waiting === undefined) return;
@@ -313,8 +360,10 @@ export class AskQueue {
         : {
             approved: outcome === "granted",
             gate: "user",
-            ...(outcome === "granted" && scope !== undefined && { scope }),
+            ...(outcome === "granted" && { scope }),
+            ...(outcome === "granted" && answers !== undefined && { answers }),
             ...(outcome === "denied" && denial),
+            ...(choice !== undefined && { choice }),
           },
     );
     this.ended(waiting.ask, isUnanswered(outcome) ? "lapsed" : outcome);
@@ -332,9 +381,19 @@ export class AskQueue {
 
 const rememberedSettlements = 200;
 
+// What an agent program asks, and what always asks, is answered by the keeper and nobody else.
+const keepersAlone: ReadonlySet<AskRule> = new Set(["always", "outside"]);
+
 const notNow: Denial = { reason: "not-now" };
 
 const declinedAtTheStop: Confirmation = { approved: false, gate: "user", ...notNow };
+
+interface Settlement {
+  scope?: AskScope;
+  denial?: Denial;
+  answers?: QuestionAnswers | undefined;
+  choice?: string | undefined;
+}
 
 type Unanswered = "timed-out" | "closed" | "stopped";
 
@@ -346,6 +405,18 @@ const unansweredConfirmations: Readonly<Record<Unanswered, Confirmation>> = {
 
 function publicOf({ rule: _rule, ...ask }: KeptAsk): PendingAsk {
   return ask;
+}
+
+function answersProblem(
+  { questions }: KeptAsk,
+  answers: QuestionAnswers | undefined,
+): QuestionRefusal | "no-questions" | undefined {
+  if (questions !== undefined) return answersRefusal(questions, answers);
+  return answers === undefined ? undefined : "no-questions";
+}
+
+function offers({ choices = [] }: KeptAsk, choice: string, verdict: AskVerdict): boolean {
+  return choices.some((offered) => offered.id === choice && offered.verdict === verdict);
 }
 
 function callKey(tool: string, args: unknown): string {

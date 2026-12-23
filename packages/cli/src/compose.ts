@@ -3,6 +3,8 @@ import {
   type AfterSave,
   Agent,
   type AgentHooks,
+  type AgentOptions,
+  AskedAsideProvider,
   actionRecallBudget,
   askGateElicitation,
   askGateUnconfined,
@@ -34,6 +36,9 @@ import {
   ExtensionHost,
   type ExtensionLoadReport,
   heardNoteSource,
+  inSections,
+  isOutsideProvider,
+  keeperSections,
   type LanguagePort,
   type LanguageServerSetting,
   languagePort,
@@ -51,6 +56,9 @@ import {
   narrowedPermissions,
   type PermissionResolver,
   type PersistentShell,
+  type PictureSource,
+  type PicturesKept,
+  type ProgramOrigin,
   type Provider,
   pointOfActionRecall,
   RepoMap,
@@ -111,6 +119,7 @@ import {
 } from "./memory.ts";
 import type { DeciderFor, MemoryDeciderSetup } from "./memory-decider.ts";
 import { skillTelemetryFile, snapshotGitDir, workspaceIdentity } from "./paths.ts";
+import { type OutsideHosting, outsideNeedsHost, outsideNeedsTrust } from "./serve-outside.ts";
 import { newSessionFileName } from "./sessions/store.ts";
 
 export interface CompositionOptions {
@@ -140,6 +149,7 @@ export interface Composition {
   systemPromptFor(modelId: string | undefined): string;
   systemPromptWith(modelId: string | undefined, memoryInjection: string): string;
   promptInjectionsWith(modelId: string | undefined, memoryInjection: string): string[];
+  keeperPromptsFor(modelId: string | undefined): string[];
   standingInjections: readonly ContextInjection[];
   memory: MemoryAccess;
   bootstrap: BootstrapInjection | undefined;
@@ -214,6 +224,11 @@ export async function composeWorkspace(options: CompositionOptions): Promise<Com
     systemPromptFor,
     systemPromptWith,
     promptInjectionsWith,
+    keeperPromptsFor: (modelId) =>
+      keeperSections({
+        ...(options.prompts !== undefined && { prompts: options.prompts }),
+        ...(modelId !== undefined && { modelId }),
+      }),
     standingInjections: standingInjectionsFor(instructions, bootstrap?.text ?? "", repoMap),
     memory,
     bootstrap,
@@ -280,7 +295,21 @@ export interface AgentCompositionOptions {
   thinking?: boolean | undefined;
   notice?: ((text: string) => void) | undefined;
   delegation?: DelegationHost | undefined;
+  outside?: OutsideWorkplace | undefined;
 }
+
+export interface OutsideWorkplace {
+  hosting: OutsideHosting;
+  trusted: boolean;
+  goOn?: ProgramGoesOn | undefined;
+}
+
+export type ProgramGoesOn = (
+  sessionId: string,
+  why: string,
+  origin: ProgramOrigin,
+  stillUnheard: () => boolean,
+) => Promise<void>;
 
 export interface DelegationHost {
   storeOf(sessionId: string): SessionStore | undefined;
@@ -291,13 +320,20 @@ export interface DelegationHost {
 export interface CreatureSeat {
   workshop: string;
   worksOnACopy?: boolean | undefined;
+  sealed?: boolean | undefined;
   identity?: string | undefined;
   injection?: (() => string | Promise<string>) | undefined;
+  outside?: OutsideIntroduction | undefined;
   workshopTools?: readonly Tool[] | undefined;
   workshopTurns?: WorkshopTurns | undefined;
   schedule?: ScheduleTarget | undefined;
   message?: MessageTarget | undefined;
   readable?: readonly string[] | undefined;
+}
+
+export interface OutsideIntroduction {
+  standing(): Promise<string>;
+  leftForIt(): string;
 }
 
 export interface AgentBuildSpec {
@@ -312,6 +348,7 @@ export interface AgentBuildSpec {
   onRetrieval?: ((disclosure: string) => void) | undefined;
   shell?: PersistentShell | undefined;
   spills?: SpillStore | SpillSource | undefined;
+  pictures?: PictureSource | PicturesKept | undefined;
   permissions?: PermissionResolver | undefined;
   child?: ChildPlacement | undefined;
 }
@@ -334,30 +371,32 @@ export function composeAgents(
 ): AgentComposition {
   const flushes = new Map<string, MemoryFlush>();
   const providers = new Map<string, Provider>();
+  const flushFor = (sessionId: string, provider: Provider): MemoryFlush | undefined => {
+    const memory = composition.memory();
+    if (memory === undefined) return undefined;
+    providers.set(sessionId, provider);
+    const existing = flushes.get(sessionId);
+    if (existing !== undefined) return existing;
+    const workspaceStore = memory.store;
+    const flush = new MemoryFlush({
+      provider: followingProvider(() => providers.get(sessionId) ?? provider),
+      store: workspaceStore,
+      dailyStore: () => options.arcs?.layerStoreFor(sessionId) ?? workspaceStore,
+      bot: () => options.bots?.flushTarget(sessionId),
+      systemPrompt: composition.systemPromptFor(undefined),
+      session: sessionId,
+    });
+    flushes.set(sessionId, flush);
+    return flush;
+  };
   const shared: SharedAgentState = {
     replyTapped: new WeakSet<EventBus<EngineEvents>>(),
     slots: new ChildSlots(),
+    flushFor,
   };
   return {
     build: (spec) => buildAgent(composition, options, spec, shared),
-    flushFor: (sessionId, provider) => {
-      const memory = composition.memory();
-      if (memory === undefined) return undefined;
-      providers.set(sessionId, provider);
-      const existing = flushes.get(sessionId);
-      if (existing !== undefined) return existing;
-      const workspaceStore = memory.store;
-      const flush = new MemoryFlush({
-        provider: followingProvider(() => providers.get(sessionId) ?? provider),
-        store: workspaceStore,
-        dailyStore: () => options.arcs?.layerStoreFor(sessionId) ?? workspaceStore,
-        bot: () => options.bots?.flushTarget(sessionId),
-        systemPrompt: composition.systemPromptFor(undefined),
-        session: sessionId,
-      });
-      flushes.set(sessionId, flush);
-      return flush;
-    },
+    flushFor,
     flushOf: (sessionId) => flushes.get(sessionId),
     providerOf: (sessionId) => providers.get(sessionId),
     release: (sessionId) => {
@@ -492,6 +531,7 @@ function followingProvider(current: () => Provider): Provider {
 interface SharedAgentState {
   replyTapped: WeakSet<EventBus<EngineEvents>>;
   slots: ChildSlots;
+  flushFor: AgentComposition["flushFor"];
 }
 
 function buildAgent(
@@ -557,7 +597,11 @@ function buildAgent(
     composition.mcp === undefined
       ? () => baseTools
       : composition.mcp.surface(baseTools, {
-          elicit: askGateElicitation(spec.guard, { say: (line) => options.notice?.(line) }),
+          elicit: askGateElicitation(spec.guard, {
+            say: (line) => options.notice?.(line),
+            onAsk: (ask) => self?.bus.emit("gate.ask", { ask }),
+            onDecision: (decision) => self?.bus.emit("gate.permission", { decision }),
+          }),
         });
   const narrowing = toolNarrowing(bot, spec.child?.toolCeiling);
   const offered = narrowing === undefined ? baseTools : narrowing(baseTools);
@@ -565,6 +609,14 @@ function buildAgent(
   const learning = bot === undefined ? undefined : options.bots?.bootstrapFor(bot);
   const prompt = promptFor(composition, spec.provider.modelId, bot, learning);
   const session = () => resolveSessionKey(spec.sessionId);
+  const outside = outsideWork(composition, options, spec, {
+    offered,
+    prompt,
+    permissions,
+    yardSeat,
+    agent: () => self,
+    flushFor: shared.flushFor,
+  });
   const hooks = withCreatureInjection(composition.host.agentHooks({ session }), spec.creature);
   const agent = new Agent({
     provider: spec.provider,
@@ -577,9 +629,11 @@ function buildAgent(
     guard: spec.guard,
     ...(options.thinking === true && { thinking: true }),
     ...(permissions !== undefined && { permissions }),
+    ...outside,
     ...(spec.history !== undefined && { history: spec.history }),
     ...(spec.bus !== undefined && { bus: spec.bus }),
     ...(spec.spills !== undefined && { spills: spec.spills }),
+    ...(spec.pictures !== undefined && { pictures: spec.pictures }),
     ...(yardSeat !== undefined &&
       spec.child === undefined && {
         notes: heardNoteSource(yardSeat),
@@ -603,6 +657,96 @@ function buildAgent(
   wireReplyCitations(agent, options.citations, spec.sessionId, shared.replyTapped);
   wireBootstrapCitations(agent, options.citations, spec.sessionId, prompt.bootstrap);
   return agent;
+}
+
+interface OutsideParts {
+  offered: readonly Tool[];
+  prompt: ComposedPrompt;
+  permissions: PermissionResolver | undefined;
+  yardSeat: ShowTarget | undefined;
+  agent: () => Agent | undefined;
+  flushFor: AgentComposition["flushFor"];
+}
+
+type OutsideWork = Pick<
+  AgentOptions,
+  "turns" | "tools" | "systemPrompt" | "promptInjections" | "standingInjections" | "permissions"
+>;
+
+function outsideWork(
+  composition: Composition,
+  options: AgentCompositionOptions,
+  spec: AgentBuildSpec,
+  { offered, prompt, permissions, yardSeat, agent, flushFor }: OutsideParts,
+): OutsideWork | undefined {
+  const { provider, bot, creature: seat } = spec;
+  if (options.outside === undefined || !isOutsideProvider(provider)) return undefined;
+  const { hosting, trusted, goOn } = options.outside;
+  const { memory } = prompt;
+  const tools = offered.filter(({ name }) => !doneByTheProgram.has(name));
+  const heard = yardSeat === undefined ? undefined : heardNoteSource(yardSeat);
+  const standing = inSections([
+    seat?.identity,
+    bot?.prompt,
+    ...composition.keeperPromptsFor(provider.modelId),
+    memory,
+    yardSeat === undefined ? undefined : yardPrompt,
+  ]);
+  const sessionId = () => resolveSessionKey(spec.sessionId);
+  const flush = () => {
+    const id = sessionId();
+    if (id === undefined) return undefined;
+    return flushFor(id, new AskedAsideProvider(provider, (text) => hosting.askAside(id, text)));
+  };
+  flush();
+  return {
+    tools,
+    systemPrompt: standing,
+    promptInjections: memory === "" ? [] : [memory],
+    standingInjections: prompt.standingInjections.filter(
+      ({ source }) => source === "memory-bootstrap",
+    ),
+    ...(bot?.tools !== undefined && { permissions: onlyThese(bot.tools, permissions) }),
+    turns: hosting.turnsFor({
+      provider,
+      place: { scope: withReadRoots(composition.scope, seat?.readable ?? []) },
+      tools,
+      refused: whyNotOutside(seat, trusted),
+      sessionId,
+      store: () => {
+        const id = sessionId();
+        return id === undefined ? undefined : options.delegation?.storeOf(id);
+      },
+      agent,
+      instructions: async () =>
+        inSections([standing, await (seat?.outside?.standing() ?? seat?.injection?.())]),
+      notes: () => inSections([seat?.outside?.leftForIt(), heard?.()]),
+      learn: async () => {
+        await flush()?.flushNow(agent()?.history() ?? []);
+      },
+      ...(goOn !== undefined && {
+        goOn: async (why, origin, stillUnheard) => {
+          const id = sessionId();
+          if (id !== undefined) await goOn(id, why, origin, stillUnheard);
+        },
+      }),
+    }),
+  };
+}
+
+const doneByTheProgram = new Set(["read", "write", "edit", "bash", delegateToolName]);
+
+function onlyThese(
+  tools: readonly string[],
+  permissions: PermissionResolver | undefined,
+): PermissionResolver {
+  const allowed = new Set([...tools, "question"]);
+  return (call) => (allowed.has(call.name) ? permissions?.(call) : "deny");
+}
+
+function whyNotOutside(seat: CreatureSeat | undefined, trusted: boolean): string | undefined {
+  if (seat?.sealed === true) return outsideNeedsHost;
+  return trusted ? undefined : outsideNeedsTrust;
 }
 
 interface ParentAgent {
@@ -639,6 +783,7 @@ function delegationFor(
             bus,
             sessionId: store?.header.id,
             spills: store?.spills(),
+            pictures: store?.pictures(),
             permissions: parent.permissions,
             child: { toolCeiling: parentBot?.tools },
           },
@@ -724,6 +869,7 @@ interface ComposedPrompt {
   systemPrompt: string;
   promptInjections: readonly string[];
   standingInjections: readonly ContextInjection[];
+  memory: string;
   bootstrap?: BootstrapInjection;
 }
 
@@ -743,8 +889,9 @@ function promptFor(
             composition.bootstrap?.text ?? "",
           ),
           standingInjections: composition.standingInjections,
+          memory: composition.bootstrap?.text ?? "",
         }
-      : { systemPrompt: bot.prompt, promptInjections: [], standingInjections: [] };
+      : { systemPrompt: bot.prompt, promptInjections: [], standingInjections: [], memory: "" };
   }
   const botInjection: ContextInjection = { source: "memory-bootstrap", scope: `bot:${bot.name}` };
   const announced = learning.own.text === "" ? [] : [botInjection];
@@ -753,12 +900,14 @@ function promptFor(
         systemPrompt: composition.systemPromptWith(modelId, learning.composed.text),
         promptInjections: composition.promptInjectionsWith(modelId, learning.composed.text),
         standingInjections: [...composition.standingInjections, ...announced],
+        memory: learning.composed.text,
         bootstrap: learning.composed,
       }
     : {
         systemPrompt: withMemoryPrompt(bot.prompt, learning.own.text),
         promptInjections: [learning.own.text],
         standingInjections: announced,
+        memory: learning.own.text,
         bootstrap: learning.own,
       };
 }

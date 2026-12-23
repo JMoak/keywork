@@ -6,9 +6,11 @@ import {
   type AgentContext,
   type AnsweredAsk,
   acceptedGrantRules,
+  addUsage,
   type BotDefinition,
   type ChangedPath,
   type Checkpoints,
+  type ChosenMode,
   type ConversationEnded,
   type CreatureHandle,
   type CreatureHost,
@@ -17,7 +19,6 @@ import {
   CreatureProjectError,
   type CreatureSessionTag,
   carriedTurnsOf,
-  childDirFor,
   claimSession,
   compactionDue,
   contextMeasureOf,
@@ -45,11 +46,16 @@ import {
   flushMemoryNow,
   formatReference,
   type GrantRule,
+  type HeldPicture,
   handoffsFileIn,
   heldNoticesFileIn,
   honoursFileIn,
+  type ImagePart,
   type InferenceBinding,
+  imageParts,
+  imagesRefusedBy,
   isEffortLevel,
+  isOutsideProvider,
   isPromptEntry,
   type TurnFacts as JournaledTurnFacts,
   type JournalTap,
@@ -76,15 +82,21 @@ import {
   messageText,
   modelReferenceOf,
   noPlaceBook,
+  type OutsideAgents,
+  outsideCannot,
+  outsideModeOf,
+  type PathTurn,
   type PermissionLedger,
   type PermissionResolver,
   type PersistentShell,
   type PlaceBook,
   type ProbeHttp,
+  type ProgramOrigin,
   type ProjectWorkRequest,
   type PromptOrigin,
   type Provider,
   ProviderAnswerBook,
+  parseReference,
   placeItBelongs,
   postureResolver,
   type QueuedPrompt,
@@ -94,6 +106,7 @@ import {
   readMeasured,
   recordHunkVerdict,
   recordKeeperVerdict,
+  recordOutsideMode,
   recordTalkingChoice,
   recordTurnProgress,
   rememberFrom,
@@ -163,11 +176,13 @@ import {
   type ExportScope,
   type FlushReport,
   type ForgetReport,
+  type ImageRefusal,
   issueToken,
   type KeptAsk,
   type LeafOutcome,
   listen,
   loggedMessages,
+  type ModeAnswer,
   type ModelSwitch,
   type PendingAsk,
   type PresetHost,
@@ -202,6 +217,7 @@ import {
   writeServerTicket,
 } from "@keywork/server";
 import {
+  type ActivePreset,
   type KeyworkConfig,
   type LspConfig,
   type McpServerConfig,
@@ -213,7 +229,7 @@ import {
   resolveAnchor,
   toError,
 } from "@keywork/shared";
-import type { CreatureSeat } from "./compose.ts";
+import type { AgentComposition, CreatureSeat } from "./compose.ts";
 import type { MemoryDeciderSetup } from "./memory-decider.ts";
 import type { HouseMeshConsole } from "./node/compose.ts";
 import { workspaceStateDir } from "./node/paths.ts";
@@ -248,9 +264,17 @@ import {
   type SettledThread,
   servedCreatures,
   workElsewhereOf,
+  workshopReachOf,
 } from "./serve-creatures.ts";
-import { type FeedSession, feedHostPort, followFeed, visitingFeedOf } from "./serve-feed.ts";
+import {
+  type FeedSession,
+  feedHostPort,
+  followFeed,
+  holdsVisits,
+  visitingFeedOf,
+} from "./serve-feed.ts";
 import { followHonours } from "./serve-honours.ts";
+import { servedJobs } from "./serve-jobs.ts";
 import {
   askedIn,
   type CreatureSessionFacts,
@@ -281,6 +305,18 @@ import {
 } from "./serve-models.ts";
 import { type MeteredTurn, type NodeInventorySeams, servedNode } from "./serve-node.ts";
 import { creatureNames, followNotifications } from "./serve-notifications.ts";
+import {
+  choicesWithoutOutside,
+  type OutsideHosting,
+  outsideNeedsHost,
+  outsideNeedsTrust,
+  outsideNeverCampaigns,
+  outsideWaits,
+  takesNoMode,
+  withoutOutside,
+} from "./serve-outside.ts";
+import { projectJobsFileIn } from "./serve-project-jobs.ts";
+import { projectModelCheck } from "./serve-project-model.ts";
 import { type ReachLetThrough, servedPromises, type TurnFacts, workOf } from "./serve-promises.ts";
 import { type NeighbourSession, restorePreviewOf, sessionPathsFromTurn } from "./serve-restore.ts";
 import {
@@ -290,6 +326,7 @@ import {
   servedRoutines,
 } from "./serve-routines.ts";
 import { servedScenes, stillThere } from "./serve-scenes.ts";
+import { SessionIndex } from "./serve-session-index.ts";
 import {
   type ServedSettings,
   servedSettings,
@@ -319,6 +356,7 @@ import { composeServedWorkspace, type ServedWorkspace } from "./serve-workspace.
 import {
   budgetOf,
   compactSessionNow,
+  flushOutsideNow,
   type SessionFlushes,
   type SettlingSession,
   settleSessionTurn,
@@ -390,7 +428,11 @@ export interface HostOptions {
   memoryDecider?: MemoryDeciderSetup | undefined;
   notice?: ((text: string) => void) | undefined;
   recompose?: (() => Promise<void>) | undefined;
+  // Settles once other servers can reach this one.
+  listening?: Promise<void> | undefined;
   modelProbe?: ProbeHttp | undefined;
+  outsideAgents?: OutsideAgents | undefined;
+  outside?: OutsideHosting | undefined;
   // The tailnet the mesh reads this machine's identity from; its own tailscaled when left out.
   tailnet?: Tailnet | undefined;
 }
@@ -463,8 +505,9 @@ async function serveListening(
   { log, settings, ticketFile }: WorkspaceServing,
 ): Promise<number> {
   let server: Awaited<ReturnType<typeof listen>>;
+  const { promise: listening, resolve: reachable } = Promise.withResolvers<void>();
   const hostOf = (hosting: HostOptions, recompose?: () => Promise<void>) =>
-    servedHost({ ...hosting, log, settings, notice: options.printError, recompose });
+    servedHost({ ...hosting, log, settings, notice: options.printError, recompose, listening });
   const host = await hostOf(options, async () => {
     const trusted = { ...((await options.reopen?.()) ?? options), projectTrusted: true };
     await server.rehost(await hostOf(trusted));
@@ -488,6 +531,7 @@ async function serveListening(
     return 1;
   }
   writeServerTicket(ticketFile, { url: server.url, token });
+  reachable();
   const watching = watchWorkspace(options.cwd, log);
   options.print(`listening on ${server.url}`);
   if (options.tokenOnStdout !== false) options.print(`token ${token}`);
@@ -562,7 +606,8 @@ export type ServedHostOptions = HostOptions & {
   workshops?: Workshops | undefined;
 };
 
-export async function servedHost(options: ServedHostOptions): Promise<SessionHost> {
+export async function servedHost(given: ServedHostOptions): Promise<SessionHost> {
+  const options = heldToTrust(given);
   const { log } = options;
   const place: CreaturePlace = {
     cwd: options.cwd,
@@ -588,6 +633,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     notice,
     modelProbe: options.modelProbe,
     tailnet: options.tailnet,
+    outsideAgents: options.outsideAgents,
     inventory:
       inventory === undefined
         ? undefined
@@ -697,6 +743,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     talkingChoice: creatureTalkingChoice(modelOptions),
     reach: creatureModelReach(modelOptions),
     providerFor: selectedCreatureProvider(modelOptions),
+    projectModel: projectModelCheck(modelOptions),
     settings: shown.settings,
     places,
     scenes: () => scenes,
@@ -767,7 +814,10 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     sessionRoot: sessionDir,
     trusted: () => options.projectTrusted,
     provider: options.provider,
-    inference: options.inference,
+    inference:
+      options.inference === undefined
+        ? undefined
+        : withoutOutside(options.inference, outsideNeverCampaigns),
     skills: composition.extensions.skills,
     permissions: options.permissions,
     guardFor: (sessionId, signal) => {
@@ -834,6 +884,9 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     notice,
   });
   feedLine = (session, text) => followedFeed.said(session, text);
+  const tellHome = tellingTheHome(place.userRoot, thisWorkspace);
+  // What the home last heard of this work may be from before this server stopped.
+  if (options.managedHome !== true && holdsVisits(feed)) void options.listening?.then(tellHome);
   const unfollowLedger = [
     followAsks(gate.asks, ledger, (id) => sessions.creatureSessionOf(id)),
     followLedgerEvents(log, ledger, notice),
@@ -845,7 +898,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
           log,
           [visitorLedger, visitorStorehouse, visitingFeedOf(feed)],
           (id) => sessions.visitingSessionOf(id) !== undefined,
-          tellingTheHome(place.userRoot, thisWorkspace),
+          tellHome,
         )),
   ];
   const creatures = ledgeredCreatures(hosted, ledger, options.cwd);
@@ -907,6 +960,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     setOutInProject,
     pressInProject,
     close: unfollowProjects,
+    projectJobs: jobsInProjects,
     ...projectPorts
   } = servedCreatureProjects({
     ...place,
@@ -936,6 +990,13 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
       visited: (project, items) => followedFeed.visited(project, items),
       heardFrom: (project) => followedFeed.heardFrom(project),
     },
+    projectJobs: {
+      file: projectJobsFileIn(workspaceStateOf(place)),
+      rootOf: async (project) =>
+        (await worksites.list()).find((row) => row.project === project)?.root,
+      changed: () => jobs.changed(),
+      notice,
+    },
     shareProject: projectSharing({
       registry,
       workshops,
@@ -943,9 +1004,21 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
       notice,
     }),
   });
-  void creatureSlugs()
-    .then(followProjects)
-    .catch((cause: unknown) => notice(`bound projects were not read: ${toError(cause).message}`));
+  const jobs = servedJobs({
+    sessions: {
+      facts: () => sessions.index.list(),
+      working: (id) => sessions.liveOnly(id)?.busy() === true || sessions.helpersOut(id) > 0,
+      parentOf: (id) => sessions.parentOf(id),
+      changesOf: (id) => sessions.announcedChangesOf(id),
+      asks: () => gate.asks.list(),
+    },
+    log,
+    workspace: () => surfaces.workspace.report(),
+    projects: jobsInProjects,
+  });
+  void followProjects().catch((cause: unknown) =>
+    notice(`bound projects were not read: ${toError(cause).message}`),
+  );
   const mail =
     node.mesh === undefined
       ? undefined
@@ -998,8 +1071,17 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
     noticed.knownNeeds(routines.service.needsYou());
     await ledger.choresNeeding(routines.service.needsYou());
   }
-  const checkedCreatures = modelCheckedCreatures(creatures, modelCheck, () =>
-    modelsReported(node.models, inventory?.registrations() ?? [], options.inventory?.headersFor),
+  const checkedCreatures = modelCheckedCreatures(
+    creatures,
+    modelCheck,
+    () =>
+      modelsReported(node.models, inventory?.registrations() ?? [], options.inventory?.headersFor),
+    async (slug, check) => {
+      const creature = await registry.read(slug);
+      const sealed = creature !== undefined && (await workshopReachOf(creature, workshops)).sealed;
+      if (!sealed) return check;
+      return choicesWithoutOutside(check, () => inventory?.registrations() ?? [], outsideNeedsHost);
+    },
   );
   const talking =
     inventory === undefined
@@ -1069,6 +1151,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
   return {
     ...verbs,
     ...surfaces,
+    jobs,
     ...(options.managedHome && { workspace: homeWorkspace }),
     ...projectPorts,
     memory: servedMemory({ memory: composition.memory, arcs, bots }),
@@ -1137,10 +1220,12 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
       unhosted();
       hosted.close();
       unfollowConnections();
+      node.agents?.close();
       handoffs.close();
       unfollowWorksites();
       unfollowHonours();
       unfollowProjects();
+      jobs.close();
       worksites.close();
       honours.close();
       scenes.close();
@@ -1154,6 +1239,7 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
       routines?.stop();
       const closingCampaigns = campaigns.close();
       await verbs.close();
+      await options.outside?.close();
       await closingCampaigns;
       await routines?.close();
       await node.usage.flush();
@@ -1168,6 +1254,12 @@ export async function servedHost(options: ServedHostOptions): Promise<SessionHos
       visitorStorehouse.close();
     },
   };
+}
+
+function heldToTrust(options: ServedHostOptions): ServedHostOptions {
+  const { inference, projectTrusted } = options;
+  if (projectTrusted || inference === undefined) return options;
+  return { ...options, inference: withoutOutside(inference, outsideNeedsTrust) };
 }
 
 interface ServedGate {
@@ -1216,8 +1308,13 @@ function sessionVerbsHost(
     },
     read: (id) => sessions.read(id),
     create: () => sessions.create(),
-    prompt: (id, text, behavior) =>
-      onLive(id, (live) => (live.ended() ? "ended" : live.run(text, { behavior }))),
+    prompt: (id, text, behavior, images) =>
+      onLive(id, (live) => (live.ended() ? "ended" : live.run(text, { behavior, images }))),
+    refusesImages: async (id) => {
+      const refused = await onLive(id, (live) => (live.ended() ? undefined : live.refusesImages()));
+      return refused === "missing" ? undefined : refused;
+    },
+    image: (id, imageId) => sessions.image(id, imageId),
     inject: (id, text, origin) =>
       onLive(id, (live) => {
         if (live.ended()) return "ended";
@@ -1225,12 +1322,16 @@ function sessionVerbsHost(
       }),
     abort: async (id) => {
       const live = sessions.liveOnly(id);
-      if (live !== undefined) return live.interrupt();
+      if (live !== undefined) {
+        const outcome = live.interrupt();
+        return outcome === "idle" && (await sessions.stopHelpers(id)) ? "aborted" : outcome;
+      }
       return (await sessions.stored(id)) === undefined ? "missing" : "idle";
     },
     setModel: (id, reference) => onLive(id, (live) => live.switchModel(reference)),
     setThinking: (id, on) => onLive(id, (live) => live.setThinking(on)),
     setEffort: (id, level) => onLive(id, (live) => live.setEffort(level)),
+    setMode: (id, mode) => onLive(id, (live) => live.setMode(mode)),
     compact: (id, focus) => onLive(id, (live) => live.compact(focus)),
     undo: (id) => onLive(id, (live) => live.undo()),
     redo: (id) => onLive(id, (live) => live.redo()),
@@ -1266,9 +1367,13 @@ function sessionVerbsHost(
     },
     lifecycle: servedLifecycle({ ...lifecycleOf(sessions), keeps }),
     asks: async () => asks.list(),
-    answerAsk: async (callId, verdict, scope, denial) =>
-      asks.answer(callId, verdict, scope, denial),
-    permissions: async () => ({ ...ledger.view(), quiet: ledger.quietSessions() }),
+    answerAsk: async (callId, verdict, scope, denial, answers, choice) =>
+      asks.answer(callId, verdict, scope, denial, answers, choice),
+    permissions: async () => ({
+      ...ledger.view(),
+      quiet: ledger.quietSessions(),
+      ...sessions.presetInForce(),
+    }),
     grantWorkspaceRule: async (rule) => ledger.record("", "workspace", [rule]),
     grantSessionRule: async (sessionId, rule) => {
       if ((await sessions.open(sessionId)) === undefined) return false;
@@ -1316,8 +1421,12 @@ interface SessionRuntime {
   initialProvider(): Promise<Provider>;
   talkingChoice(): Promise<TalkingChoice | undefined>;
   reach(reference: ModelReference): Promise<void>;
-  flushes: SessionFlushes;
+  flushes: SessionFlushes & Pick<AgentComposition, "flushOf">;
   turn: TurnCheckpoint;
+  modeProblem(agent: string, mode: string): Promise<string | undefined>;
+  stopAsks(): void;
+  passOverAsks(): void;
+  helpersOut(): number;
   notice(text: string): void;
   forge(provider: Provider, history: readonly Message[]): Agent;
   botNamed(name: string | undefined): BotDefinition | undefined;
@@ -1344,6 +1453,7 @@ interface SessionSeams {
   talkingChoice?(store: SessionStore): Promise<TalkingChoice | undefined>;
   reach?(store: SessionStore, reference: ModelReference): Promise<void>;
   providerFor?(store: SessionStore, binding: InferenceBinding): Provider;
+  projectModel?(reference: string): Promise<ModelReference>;
   meter?(turn: MeteredTurn): void;
   spent?(turn: MeteredTurn): void;
   failed?(turn: TurnFacts, error: Error): void;
@@ -1365,6 +1475,7 @@ interface SessionSeams {
 
 class LiveSessions {
   readonly sessionDir: string;
+  readonly index: SessionIndex;
   private readonly live = new Map<string, LiveSession>();
   private readonly runningChildren = new Map<string, RunningChild>();
   private readonly opening = new Map<string, Promise<LiveSession>>();
@@ -1381,6 +1492,7 @@ class LiveSessions {
     private readonly seams: SessionSeams = {},
   ) {
     this.sessionDir = sessionDirOf(options);
+    this.index = new SessionIndex(this.sessionDir, () => this.openStores());
     this.changes = new ChangesFeed(options.log, (id) => this.changesSource(id));
     this.unjournalGrants = gate.ledger.onSessionRules((id, rules) =>
       this.live.get(id)?.journalGrants(rules),
@@ -1481,11 +1593,20 @@ class LiveSessions {
     return spillSlice(bound.store.spills(), reference, range);
   }
 
+  async image(id: string, imageId: string): Promise<HeldPicture | ImageRefusal> {
+    const bound = await this.bound(id);
+    if (bound === undefined) return "missing";
+    const held = await bound.store.picture(imageId);
+    if (held === undefined) return "unknown-image";
+    return held === "missing" ? "missing-file" : held;
+  }
+
   async release(id: string): Promise<void> {
     const live = this.live.get(id);
     if (live === undefined) return;
     this.live.delete(id);
     await live.close();
+    await this.options.outside?.release(id);
     await (await this.composed()).released(id);
   }
 
@@ -1541,7 +1662,7 @@ class LiveSessions {
         ? await this.projectThread(request, key)
         : await this.open(conversation);
     if (live === undefined) throw new CreatureProjectError("missing-session");
-    await live.submitOnce(request.text, key);
+    await live.submitOnce(request.text, key, imageParts(request.images));
     return {
       workspace: workspaceIdentity(this.options.cwd, this.options.workspaceSlug),
       session: live.id,
@@ -1553,15 +1674,53 @@ class LiveSessions {
       (store) => projectThreadTag(store.entries())?.key === key,
     );
     if (existing !== undefined) return this.adopt(existing);
+    const model =
+      request.model === undefined ? undefined : await this.seams.projectModel?.(request.model);
+    const mode = await this.projectMode(request, model);
+    this.refusePicturesItCannotSee(request, model);
     const store = await this.newStore();
+    if (model !== undefined) await store.appendModelChange(model.provider, model.model);
+    if (request.effort !== undefined) await store.appendEffortChange(request.effort);
+    if (mode !== undefined) await recordOutsideMode(store, mode);
     await store.appendCustom(projectThreadType, {
       key,
       creature: request.creature,
       project: request.project,
       source: request.source,
+      ...(model !== undefined && { putOn: formatReference(model) }),
     });
     this.seams.projectThreadOpened?.(request, store);
     return this.adopt(store);
+  }
+
+  private async projectMode(
+    { mode }: ProjectWorkRequest,
+    model: ModelReference | undefined,
+  ): Promise<ChosenMode | undefined> {
+    if (mode === undefined) return undefined;
+    const { currentProvider, provider } = this.options;
+    const agent = (model ?? inheritedReferenceOf(currentProvider?.() ?? provider))?.provider;
+    const problem = await this.modeProblem(agent, mode);
+    if (agent !== undefined && problem === undefined) return { agent, mode };
+    throw new CreatureProjectError("unusable-mode", problem);
+  }
+
+  private refusePicturesItCannotSee(
+    { images = [] }: ProjectWorkRequest,
+    model: ModelReference | undefined,
+  ): void {
+    if (images.length === 0) return;
+    const { currentProvider, provider, inference } = this.options;
+    const bound = model === undefined ? undefined : inference?.bind(formatReference(model));
+    const chosen = bound?.ok === true ? inference?.provider(bound.binding) : undefined;
+    const refused = imagesRefusedBy(chosen ?? currentProvider?.() ?? provider);
+    if (refused !== undefined) throw new CreatureProjectError("unusable-images", refused);
+  }
+
+  private async modeProblem(agent: string | undefined, mode: string): Promise<string | undefined> {
+    const { outside } = this.options;
+    if (agent === undefined || outside === undefined) return takesNoMode;
+    return outside.modeProblem(agent, mode);
   }
 
   async projectThreadOf(creature: CreatureHandle, kept: string): Promise<string | undefined> {
@@ -1648,9 +1807,24 @@ class LiveSessions {
     return { creature: slug, directory: store.header.cwd, parent, visitor: workspace };
   }
 
+  parentOf(id: string): string | undefined {
+    return this.runningStoreOf(id)?.header.spawnedBy?.sessionId;
+  }
+
+  announcedChangesOf(id: string): ChangesSummary | undefined {
+    return this.changes.lastAnnounced(id);
+  }
+
   askedIn(id: string): string {
     const store = this.runningStoreOf(id);
     return store === undefined ? "" : askedIn(store);
+  }
+
+  private openStores(): SessionStore[] {
+    return [
+      ...[...this.live.values()].map((live) => live.served().store),
+      ...[...this.runningChildren.values()].map(({ store }) => store),
+    ];
   }
 
   private runningStoreOf(id: string): SessionStore | undefined {
@@ -1703,18 +1877,32 @@ class LiveSessions {
     return { from, to: name };
   }
 
+  presetInForce(): { preset?: ActivePreset } {
+    const { presets } = this.options;
+    return presets === undefined ? {} : { preset: presets.active() };
+  }
+
   workInFlight(asks: readonly PendingAsk[]): SessionWork[] {
     return [...this.live.values()].flatMap((live) => {
       const work = live.work({
         asks: asks.filter((ask) => ask.sessionId === live.id).length,
-        children: this.childrenRunningUnder(live.id),
+        children: this.childrenRunningUnder(live.id) + this.helpersOut(live.id),
       });
       return work === undefined ? [] : [work];
     });
   }
 
   runningChildCount(): number {
-    return this.runningChildren.size;
+    const sentOff = [...this.live.keys()].reduce((sum, id) => sum + this.helpersOut(id), 0);
+    return this.runningChildren.size + sentOff;
+  }
+
+  async stopHelpers(id: string): Promise<boolean> {
+    return (await this.options.outside?.stopHelpers(id)) ?? false;
+  }
+
+  helpersOut(id: string): number {
+    return this.options.outside?.helpersOut(id) ?? 0;
   }
 
   async windDown(): Promise<StoppedSession[]> {
@@ -1798,7 +1986,10 @@ class LiveSessions {
         inference === undefined
           ? undefined
           : {
-              bind: (reference) => inference.bind(reference),
+              bind: (reference) =>
+                creature.seat()?.sealed === true
+                  ? withoutOutside(inference, outsideNeedsHost).bind(reference)
+                  : inference.bind(reference),
               provider: (binding) =>
                 this.seams.providerFor?.(store, binding) ?? inference.provider(binding),
             },
@@ -1811,6 +2002,10 @@ class LiveSessions {
       reach: async (reference) => this.seams.reach?.(store, reference),
       flushes: agents,
       turn,
+      modeProblem: (agent, mode) => this.modeProblem(agent, mode),
+      stopAsks: () => this.gate.asks.stopFor(id),
+      passOverAsks: () => this.gate.asks.passOver(id),
+      helpersOut: () => this.helpersOut(id),
       notice: (text) => options.notice?.(`keywork serve: ${text}`),
       forge: (provider, history) =>
         agents.build({
@@ -1820,6 +2015,7 @@ class LiveSessions {
           history,
           sessionId: id,
           spills: store.spills(),
+          pictures: store.pictures(),
           permissions,
           bot: workspace.botNamed(store.botBinding()),
           creature: creature.seat(),
@@ -1948,12 +2144,15 @@ class LiveSessions {
       models: options.models,
       lsp: options.lsp,
       sandbox: options.sandbox,
+      outside: options.outside,
       memoryDecider: options.memoryDecider,
       checkpoints: options.checkpoints ?? "on",
       checkpointsGitDir: options.checkpointsGitDir,
       notice: (text) => options.notice?.(`keywork serve: ${text}`),
       storeOf: (id) => this.live.get(id)?.served().store,
       liveStores: () => [...this.live.values()].map((live) => live.served().store),
+      programGoesOn: async (id, why, origin, stillUnheard) =>
+        this.live.get(id)?.goOn(why, origin, stillUnheard),
       onReleased: (id) => void this.live.get(id)?.adoptBinding(),
       onChildAttached: (child, agent) => this.childAttached(child, agent),
       onChildReleased: (childId) => this.childReleased(childId),
@@ -2055,7 +2254,7 @@ class LiveSession {
     this.adoptStoredSettings();
     this.persisted = this.agent.history().length;
     this.staged = this.reopenedRestore();
-    runtime.turn.keepFirstChangeWith((tree) => this.keepFirstChange(tree));
+    runtime.turn.keepWith((tree, wrote) => this.keepWhereItStands(tree, wrote));
   }
 
   private get agent(): Agent {
@@ -2066,13 +2265,13 @@ class LiveSession {
     return this.agent.provider.name;
   }
 
-  async run(
-    text: string,
-    options: { behavior?: SendBehavior | undefined; origin?: PromptOrigin | undefined },
-  ): Promise<"started" | "queued"> {
+  async run(text: string, options: PromptOptions): Promise<"started" | "queued"> {
     await this.prepareProvider();
     const outcome = this.agent.busy() ? "queued" : "started";
     this.staged = undefined;
+    // The program that asked is gone and asks anew, so its old request would only be asked twice.
+    const fromKeeper = (options.origin?.kind ?? "keeper") === "keeper";
+    if (fromKeeper && isOutsideProvider(this.agent.provider)) this.runtime.passOverAsks();
     const turn = this.agent.send(text, sendOptionsOf(options)).then(
       () => undefined,
       () => undefined,
@@ -2082,17 +2281,37 @@ class LiveSession {
     return outcome;
   }
 
+  async refusesImages(): Promise<string | undefined> {
+    await this.prepareProvider();
+    return imagesRefusedBy(this.agent.provider);
+  }
+
   async followOn(text: string, origin: ReachOrigin, request: string | undefined): Promise<void> {
     await this.prepareProvider();
+    this.followedRequest = request;
+    await this.beginFramed(text, origin);
+  }
+
+  /** A turn under way takes up what the program did by itself, so only a quiet session opens one. */
+  async goOn(why: string, origin: ProgramOrigin, stillUnheard: () => boolean): Promise<void> {
+    if (!(await this.settledAndIdle()) || !stillUnheard()) return;
+    await this.beginFramed(why, origin);
+  }
+
+  private async beginFramed(text: string, origin: PromptOrigin): Promise<void> {
     await this.report(text, origin, "frame");
     this.staged = undefined;
-    this.followedRequest = request;
     const turn = this.agent.send(text, { origin }).then(
       () => undefined,
       () => undefined,
     );
     this.settled = this.settled.then(() => turn);
     this.announce();
+  }
+
+  private async settledAndIdle(): Promise<boolean> {
+    await this.settled;
+    return !this.closing && !this.agent.busy();
   }
 
   whenSettled(): Promise<void> {
@@ -2104,15 +2323,9 @@ class LiveSession {
     const verdict = this.recordCarriedVerdict(ask, answer);
     this.agent.bus.emit("gate.permission", { decision: verdict.decision });
     const origin = answerOriginOf(ask, answer);
-    const text = carriedPrompt(ask, answer);
-    await this.report(text, origin, "frame");
-    this.staged = undefined;
-    const turn = this.agent.send(text, { origin }).then(
-      () => undefined,
-      () => undefined,
-    );
-    this.settled = this.settled.then(() => turn);
-    this.announce();
+    const asker = isOutsideProvider(this.agent.provider) ? "program" : "engine";
+    const text = carriedPrompt(ask, answer, asker);
+    await this.beginFramed(text, origin);
     return { ended: this.settled };
   }
 
@@ -2127,7 +2340,7 @@ class LiveSession {
     return verdict;
   }
 
-  async submitOnce(text: string, id: string): Promise<void> {
+  async submitOnce(text: string, id: string, images: readonly ImagePart[] = []): Promise<void> {
     const prior = this.store
       .entries()
       .find((entry): entry is MessageEntry => isPromptEntry(entry) && entry.submissionId === id);
@@ -2138,12 +2351,14 @@ class LiveSession {
     }
     await this.prepareProvider();
     await requireProjectModel(this.agent.provider);
+    const refused = images.length > 0 ? imagesRefusedBy(this.agent.provider) : undefined;
+    if (refused !== undefined) throw new CreatureProjectError("unusable-images", refused);
     const origin: PromptOrigin = { kind: "keeper" };
     return new Promise((resolve, reject) => {
       this.submissions.set(origin, { id, accept: resolve });
       this.staged = undefined;
       const turn = this.agent
-        .send(text, { origin })
+        .send(text, { origin, images })
         .then(() => reject(new CreatureProjectError("unavailable")), reject)
         .finally(() => this.submissions.delete(origin));
       this.settled = this.settled.then(() => turn).then(() => undefined);
@@ -2200,6 +2415,7 @@ class LiveSession {
   interrupt(): "aborted" | "idle" {
     if (!this.agent.busy()) return "idle";
     this.agent.interrupt();
+    this.runtime.stopAsks();
     return "aborted";
   }
 
@@ -2282,8 +2498,27 @@ class LiveSession {
     return { effort: level };
   }
 
+  async setMode(mode: string): Promise<ModeAnswer> {
+    await this.prepareProvider().catch(() => undefined);
+    const agent = this.agent.provider.name;
+    const refused = await this.runtime.modeProblem(agent, mode);
+    if (refused !== undefined) return { refused };
+    if (this.mode() !== mode) await recordOutsideMode(this.store, { agent, mode });
+    this.announce();
+    return { mode };
+  }
+
+  private mode(): string | undefined {
+    return outsideModeOf(this.store, this.agent.provider.name);
+  }
+
   async compact(focus?: string): Promise<CompactionReport | "busy"> {
     if (!(await this.idle())) return "busy";
+    const { provider } = this.agent;
+    if (isOutsideProvider(provider)) {
+      const why = outsideCannot(provider.label, "which shortens a long conversation itself");
+      return { compacted: null, notices: [why] };
+    }
     const settlement = await compactSessionNow(this.settling(), focus, this.runtime.flushes);
     this.reportSettlement("requested", settlement);
     if (settlement.history !== undefined) {
@@ -2391,6 +2626,10 @@ class LiveSession {
   async flush(): Promise<FlushReport | "busy"> {
     if (!(await this.idle())) return "busy";
     const { agent } = this;
+    if (isOutsideProvider(agent.provider)) {
+      const flush = this.runtime.flushes.flushOf(this.id);
+      return flushOutsideNow(flush, agent.history(), agent.provider.label);
+    }
     const settlement = await flushMemoryNow({
       store: this.store,
       history: agent.history(),
@@ -2412,6 +2651,7 @@ class LiveSession {
     const target = this.store.activePath().find((entry) => entry.id === entryId);
     if (target === undefined || !isForgettable(target)) return "unknown-entry";
     this.staged = undefined;
+    await this.store.dropImages(entryId);
     const edit = await this.store.appendContextEdit(entryId, replacement ?? null);
     await this.swap(this.runtime.forge(this.agent.provider, this.store.messages()));
     this.announce();
@@ -2424,7 +2664,7 @@ class LiveSession {
 
   summary(): SessionSummary {
     const stats = this.store.stats();
-    const { model, thinking, effort } = this.state();
+    const { model, thinking, effort, mode } = this.state();
     const costNanos = knownCostNanos(this.cost().rollup);
     return {
       id: this.id,
@@ -2437,6 +2677,7 @@ class LiveSession {
       ...(model !== undefined && { model }),
       thinking,
       ...(effort !== undefined && { effort }),
+      ...(mode !== undefined && { mode }),
     };
   }
 
@@ -2473,10 +2714,12 @@ class LiveSession {
   state(): SessionState {
     const model = this.modelReference();
     const effort = this.agent.effort();
+    const mode = this.mode();
     return {
       ...(model !== undefined && { model }),
       thinking: this.agent.thinking(),
       ...(effort !== undefined && { effort }),
+      ...(mode !== undefined && { mode }),
       title: this.title(),
       leafId: this.store.leafId(),
       ...this.store.binding(),
@@ -2567,7 +2810,10 @@ class LiveSession {
     const written = await this.persistTurn(agent.history(), submission?.id);
     this.turnPrompt = written.findLast(isPromptEntry);
     if (this.turnPrompt?.submissionId === submission?.id) submission?.accept();
-    if (this.turnPrompt !== undefined) await this.openProgress(this.turnPrompt.id, origin);
+    if (this.turnPrompt !== undefined) {
+      await this.openProgress(this.turnPrompt.id, origin);
+      await this.takeInWhatHelpersDid(this.turnPrompt.id, origin);
+    }
     const progress = this.progress;
     await this.runtime
       .seat()
@@ -2579,10 +2825,28 @@ class LiveSession {
     return this.turnPrompt?.id;
   }
 
+  /** What helpers changed since the last turn belongs to this one, so it starts where that ended. */
+  private async takeInWhatHelpersDid(
+    prompt: string,
+    origin: PromptOrigin | undefined,
+  ): Promise<void> {
+    if (origin?.kind !== "program" && this.runtime.helpersOut() === 0) return;
+    await this.runtime.turn.startFrom(turnBefore(this.store.activePath(), prompt)?.facts?.settled);
+  }
+
+  private requestFollowed(
+    origin: PromptOrigin | undefined,
+    path: readonly SessionEntry[],
+    prompt: string,
+  ): string | undefined {
+    if (origin?.kind === "reach") return this.followedRequest;
+    return origin?.kind === "program" ? requestBefore(path, prompt) : undefined;
+  }
+
   private async openProgress(prompt: string, origin: PromptOrigin | undefined): Promise<void> {
     const path = this.store.activePath();
     const carries = origin?.kind === "answer" ? carriedTurnsOf(path, origin.callId) : [];
-    const followed = origin?.kind === "reach" ? this.followedRequest : undefined;
+    const followed = this.requestFollowed(origin, path, prompt);
     this.followedRequest = undefined;
     const request = turnsAlong(path).some(({ prompt: each }) => each.id === followed)
       ? followed
@@ -2595,11 +2859,11 @@ class LiveSession {
     await this.keepProgress();
   }
 
-  private async keepFirstChange(tree: string | undefined): Promise<void> {
+  private async keepWhereItStands(tree: string | undefined, wrote: boolean): Promise<void> {
     if (this.progress === undefined) return;
     this.progress = {
       ...this.progress,
-      wrote: true,
+      ...(wrote && { wrote: true }),
       ...(tree !== undefined && { checkpoint: tree }),
     };
     await this.keepProgress();
@@ -2665,7 +2929,16 @@ class LiveSession {
   private async afterTurn(): Promise<void> {
     await this.runtime.seat()?.workshopTurns?.end();
     await this.persistTurn(this.agent.history());
+    this.finishedUsage.length = 0;
     await this.closeTurn();
+    if (!isOutsideProvider(this.agent.provider)) await this.settleAfterTurn();
+    this.announce();
+    if (this.agent.queued().length === 0) {
+      this.runtime.settled(this.turnOutcome, lastReplyIn(this.agent.history()));
+    }
+  }
+
+  private async settleAfterTurn(): Promise<void> {
     const settlement = await settleSessionTurn(
       this.settling(),
       this.agent.history(),
@@ -2675,10 +2948,6 @@ class LiveSession {
     this.reportSettlement("after-turn", settlement);
     if (settlement.history !== undefined) {
       await this.swap(this.runtime.forge(this.agent.provider, settlement.history));
-    }
-    this.announce();
-    if (this.agent.queued().length === 0) {
-      this.runtime.settled(this.turnOutcome, lastReplyIn(this.agent.history()));
     }
   }
 
@@ -2701,12 +2970,13 @@ class LiveSession {
 
   private persistTurn(history: readonly Message[], submissionId?: string): Promise<MessageEntry[]> {
     const unsaved = history.slice(this.persisted);
+    const lastReply = unsaved.findLast(({ role }) => role === "assistant");
     this.persisted = history.length;
     return Promise.all(
       unsaved.map((message, index) =>
         this.store.append(
           message,
-          this.usageOf(message),
+          this.usageOf(message, message === lastReply),
           undefined,
           index === unsaved.length - 1 && message.role === "user" ? submissionId : undefined,
         ),
@@ -2714,8 +2984,10 @@ class LiveSession {
     );
   }
 
-  private usageOf(message: Message): Usage | undefined {
-    return message.role === "assistant" ? this.finishedUsage.shift() : undefined;
+  private usageOf(message: Message, isLastReply: boolean): Usage | undefined {
+    if (message.role !== "assistant") return undefined;
+    const [first, ...rest] = this.finishedUsage.splice(0, isLastReply ? Infinity : 1);
+    return first === undefined ? undefined : rest.reduce(addUsage, first);
   }
 
   private async closeTurn(): Promise<void> {
@@ -2783,6 +3055,14 @@ class LiveSession {
     if (bot?.model === undefined || inference === undefined) return this.agent.provider;
     const bound = inference.bind(bot.model);
     if (!bound.ok) {
+      const asked = parseReference(bot.model);
+      const waits = asked && outsideWaits(asked.provider, bound.failure);
+      if (asked !== undefined && waits !== undefined) {
+        if (!sameSelection(this.store.modelSelection(), asked)) {
+          await this.store.appendModelChange(asked.provider, asked.model);
+        }
+        return unavailableSelectedProvider(asked, waits);
+      }
       this.runtime.notice(
         `bot ${bot.name} asks for ${bot.model} · ${bound.failure.message} · keeping the session's model`,
       );
@@ -2821,10 +3101,15 @@ class LiveSession {
         return unavailableSelectedProvider(bound.binding.reference, toError(cause).message);
       }
     }
-    if (creatureTagOf(this.store.entries()) !== undefined) {
+    const waits = outsideWaits(selection.provider, bound.failure);
+    if (
+      waits !== undefined ||
+      creatureTagOf(this.store.entries()) !== undefined ||
+      projectThreadTag(this.store.entries())?.putOn === referenceOf(selection)
+    ) {
       return unavailableSelectedProvider(
         { provider: selection.provider, model: selection.modelId },
-        bound.failure.message,
+        waits ?? bound.failure.message,
       );
     }
     this.runtime.notice(
@@ -3100,24 +3385,35 @@ function writeNotingGuard(
     beforeMutation: async () => {
       await turn.note(await checkpoints?.captureTree());
     },
+    beforeOutsideWork: async () => {
+      await turn.startFrom(await checkpoints?.captureTree());
+    },
     beforeTurn: () => turn.close(),
   };
 }
 
+type KeepingTheTurn = (tree: string | undefined, wrote: boolean) => Promise<void>;
+
 class TurnCheckpoint {
   private tree: string | undefined;
   private written = false;
-  private firstChange: ((tree: string | undefined) => Promise<void>) | undefined;
+  private keep: KeepingTheTurn | undefined;
 
-  keepFirstChangeWith(keep: (tree: string | undefined) => Promise<void>): void {
-    this.firstChange = keep;
+  keepWith(keep: KeepingTheTurn): void {
+    this.keep = keep;
+  }
+
+  async startFrom(tree: string | undefined): Promise<void> {
+    if (tree === undefined || this.tree !== undefined) return;
+    this.tree = tree;
+    await this.keep?.(tree, false);
   }
 
   async note(tree: string | undefined): Promise<void> {
     const first = !this.written;
     this.written = true;
     this.tree ??= tree;
-    if (first) await this.firstChange?.(this.tree);
+    if (first) await this.keep?.(this.tree, true);
   }
 
   current(): string | undefined {
@@ -3134,13 +3430,28 @@ class TurnCheckpoint {
   }
 }
 
-function sendOptionsOf(options: {
+function requestBefore(path: readonly SessionEntry[], prompt: string): string | undefined {
+  const before = turnBefore(path, prompt)?.prompt.id;
+  if (before === undefined) return undefined;
+  return turnProgressAlong(path).get(before)?.request ?? before;
+}
+
+function turnBefore(path: readonly SessionEntry[], prompt: string): PathTurn | undefined {
+  const turns = turnsAlong(path);
+  return turns[turns.findIndex((turn) => turn.prompt.id === prompt) - 1];
+}
+
+interface PromptOptions {
   behavior?: SendBehavior | undefined;
   origin?: PromptOrigin | undefined;
-}): SendOptions {
+  images?: readonly ImagePart[] | undefined;
+}
+
+function sendOptionsOf(options: PromptOptions): SendOptions {
   return {
     ...(options.behavior !== undefined && { behavior: options.behavior }),
     ...(options.origin !== undefined && { origin: options.origin }),
+    ...(options.images !== undefined && { images: options.images }),
   };
 }
 
@@ -3241,6 +3552,7 @@ function storedSummary(summary: StoredSummary, store: SessionStore): SessionSumm
   const selection = store.modelSelection();
   const thinking = store.thinkingLevel();
   const effort = store.effort();
+  const mode = outsideModeOf(store);
   return {
     id: summary.id,
     title: summary.title,
@@ -3253,6 +3565,7 @@ function storedSummary(summary: StoredSummary, store: SessionStore): SessionSumm
     ...(selection !== undefined && { model: referenceOf(selection) }),
     ...((thinking === "on" || thinking === "off") && { thinking: thinking === "on" }),
     ...(effort !== undefined && isEffortLevel(effort) && { effort }),
+    ...(mode !== undefined && { mode }),
   };
 }
 
@@ -3271,7 +3584,7 @@ function creatureSessionsOf(
   log: EventLog,
 ): ServedCreatureSessions {
   return {
-    stored: () => storesWithChildren(sessions.sessionDir),
+    stored: () => sessions.index.list(),
     working: (id) => sessions.liveOnly(id)?.busy() === true,
     waiting: (id) => asks.list().filter((ask) => ask.sessionId === id).length,
     openClaimed: (tag) => sessions.openClaimed(tag),
@@ -3282,14 +3595,6 @@ function creatureSessionsOf(
       if (outcome !== "missing") log.record("", "session.removed", { sessionId: id });
     },
   };
-}
-
-async function storesWithChildren(sessionDir: string): Promise<SessionStore[]> {
-  const { stores } = await scanSessions(sessionDir);
-  const children = await Promise.all(
-    stores.map(async (store) => (await scanSessions(childDirFor(store.file))).stores),
-  );
-  return [...stores, ...children.flat()];
 }
 
 function ledgerConversationSessions(

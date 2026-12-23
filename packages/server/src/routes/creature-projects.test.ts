@@ -1,4 +1,5 @@
 import { CreatureProjectError, MockProvider, type ProjectWorkRequest } from "@keywork/engine";
+import { pngOf } from "@keywork/engine/testing";
 import { describe, expect, it, vi } from "vitest";
 import { fixtureDocument } from "../contract-fixtures.ts";
 import { EventLog } from "../events.ts";
@@ -109,6 +110,57 @@ describe("creature project routes", () => {
     expect(seam.creatureProjects.run).not.toHaveBeenCalled();
     expect(seam.creatureProjects.discuss).not.toHaveBeenCalled();
     expect(seam.creatureProjectWork.start).not.toHaveBeenCalled();
+  });
+
+  it("takes pictures with a thread's words or in their place, and says what is wrong with one", async () => {
+    const seam = ports();
+    const route = handlers(seam);
+    const thread = async (work: Record<string, unknown>) => {
+      const answer = await route.startCreatureProjectThread(
+        post({ requestId: input.requestId, ...work }),
+        params,
+      );
+      return { status: answer.status, body: await answer.json() };
+    };
+    const refusedWith = (error: string) => ({ status: 400, body: { error, code: "bad-input" } });
+    const picture = pngOf();
+
+    expect(await thread({ text: "Fix this window.", images: [picture] })).toMatchObject({
+      status: 202,
+    });
+    expect(await thread({ text: "", images: [picture] })).toMatchObject({ status: 202 });
+    expect(seam.creatureProjects.run).toHaveBeenLastCalledWith(params.slug, params.project, {
+      requestId: input.requestId,
+      text: "",
+      images: [picture],
+    });
+
+    const unsaid = refusedWith("invalid creature project request");
+    expect(await thread({ text: "" })).toEqual(unsaid);
+    expect(await thread({ text: " ", images: [] })).toEqual(unsaid);
+    expect(await thread({ text: "Look.", images: Array.from({ length: 9 }, pngOf) })).toEqual(
+      refusedWith("a message takes at most 8 pictures"),
+    );
+    expect(await thread({ text: "Look.", images: [pngOf(5 * 1024 * 1024 + 1)] })).toEqual(
+      refusedWith("picture 1 is larger than 5 MiB"),
+    );
+    expect(
+      await thread({
+        text: "Look.",
+        images: [picture, { ...picture, mediaType: "image/svg+xml" }],
+      }),
+    ).toEqual(
+      refusedWith("picture 2 needs a mediaType of image/png, image/jpeg, image/gif or image/webp"),
+    );
+    expect(await thread({ text: "Look.", images: [{ ...picture, name: "window.png" }] })).toEqual(
+      refusedWith("picture 1 must be { mediaType, data } and nothing else"),
+    );
+    const discussed = await route.discussCreatureProjectSession(
+      post({ ...input, images: [picture] }),
+      params,
+    );
+    expect(discussed.status).toBe(400);
+    expect(seam.creatureProjects.run).toHaveBeenCalledTimes(2);
   });
 
   it("gives the receiver a qualified request and returns its current authorization refusal", async () => {

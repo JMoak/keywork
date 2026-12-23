@@ -452,6 +452,10 @@ function inferenceSeams(
         const sessionId = seams?.sessionId();
         return sessionId === undefined ? undefined : stores.get(sessionId)?.spills();
       },
+      pictures: () => {
+        const sessionId = seams?.sessionId();
+        return sessionId === undefined ? undefined : stores.get(sessionId)?.pictures();
+      },
     });
     tapJournal(agent.bus, () => {
       const sessionId = seams?.sessionId();

@@ -58,6 +58,13 @@ const effortBody: JsonSchema = {
   additionalProperties: false,
 };
 
+const modeBody: JsonSchema = {
+  type: "object",
+  required: ["mode"],
+  properties: { mode: { type: "string", minLength: 1 } },
+  additionalProperties: false,
+};
+
 const compactBody: JsonSchema = {
   type: "object",
   properties: { focus: { type: "string" } },
@@ -162,6 +169,22 @@ export const sessionVerbRoutes = [
   },
   {
     method: "POST",
+    path: "/sessions/{id}/mode",
+    operationId: "setSessionMode",
+    summary:
+      "Put a session that works through an agent program in one of the modes that program offers, by its `id` (`agents[].modes` in `GET /models`). The program takes it with the next message, also when a turn is running now. It is recorded in the session and nowhere else, stays until another is chosen, also when a turn is undone, and is dropped when the session moves to another program. The mode marked `starting` is the keeper's own settings in that program; a session nobody chose a mode for follows them and has no `mode`. A `session.state` envelope follows. Since contract 1.47.",
+    authenticated: true,
+    requestBody: modeBody,
+    responses: {
+      "200": "`{ mode }`.",
+      "400": "The body is not `{ mode: string }`.",
+      "404": missingResponse,
+      "422":
+        "The program offers no such mode, or the session works through no program. `error` says which, in a sentence, and nothing changed.",
+    },
+  },
+  {
+    method: "POST",
     path: "/sessions/{id}/compact",
     operationId: "compactSession",
     summary:
@@ -251,7 +274,7 @@ export const sessionVerbRoutes = [
     path: "/sessions/{id}/cost",
     operationId: "readSessionCost",
     summary:
-      "What the session has spent under `keywork serve`, this process and the ones before it: each turn's usage is written on its assistant message in the session log, so a restart picks the totals back up. Token `usage`, the cost `rollup` in nanodollars with how many turns were priced, metered or unpriced, a `basis` line saying how honest the number is, the last `cacheMiss` if the provider reported one in this process, and the same split per model under `models`, which lists only models that ran at least one turn.",
+      'What the session has spent under `keywork serve`, this process and the ones before it: each turn\'s usage is written on its assistant message in the session log, so a restart picks the totals back up. Token `usage`, the cost `rollup` in nanodollars with how many turns were priced, metered or unpriced, a `basis` line saying how honest the number is, the last `cacheMiss` if the provider reported one in this process, and the same split per model under `models`, which lists only models that ran at least one turn. Turns the provider covered by a plan (`billed: "plan"` on their usage) are never priced: `rollup` counts them in `planTurns` and their tokens, cache reads and writes included, in `planTokens` (since contract 1.47; both absent when a plan covered nothing). Turns whose agent program did not say how they are paid (`billed: "unknown"`) are never priced either: they count in `unpricedTurns` and, of those, in `unknownBillingTurns` (since contract 1.48; absent when there are none).',
     authenticated: true,
     responses: {
       "200":
@@ -339,6 +362,15 @@ export const sessionVerbFamily = {
       }
       const outcome = await host.setEffort(id ?? "", level);
       return typeof outcome === "string" ? refused(outcome) : json(200, outcome);
+    },
+    setSessionMode: async (request, { id }) => {
+      const mode = fieldsOf<{ mode: unknown }>(await bodyOf(request))?.mode;
+      if (typeof mode !== "string" || mode === "") {
+        return json(400, { error: "the body must be { mode: string }" });
+      }
+      const outcome = await host.setMode(id ?? "", mode);
+      if (outcome === "missing") return missingSession();
+      return "refused" in outcome ? json(422, { error: outcome.refused }) : json(200, outcome);
     },
     compactSession: async (request, { id }) => {
       const fields = fieldsOf<{ focus: unknown }>(await bodyOf(request));

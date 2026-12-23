@@ -1,17 +1,25 @@
 import type { PermissionRule } from "@keywork/shared";
-import type { PermissionResolver, PermissionRuling } from "../agent.ts";
+import {
+  type PermissionResolver,
+  type PermissionRuling,
+  permissionOf,
+  postureRefusal,
+} from "../agent.ts";
 import type { CreatureSessionKind } from "../creatures/sessions.ts";
 import { mutatingToolNames } from "../mutations.ts";
 import type { GrantRule, ToolPosture } from "./routine.ts";
 
-export const readOnlyRefusal: PermissionRuling = { permission: "deny", gate: "policy" };
+export const readOnlyRefusal: PermissionRuling = postureRefusal;
 
 export function postureResolver(
   posture: () => ToolPosture | undefined,
   base: PermissionResolver | undefined,
 ): PermissionResolver {
-  return (call) =>
-    posture() === "read-only" && mutatingToolNames.has(call.name) ? readOnlyRefusal : base?.(call);
+  return (call) => {
+    const ruling = base?.(call);
+    const confined = posture() === "read-only" && mutatingToolNames.has(call.name);
+    return confined && permissionOf(ruling) !== "deny" ? readOnlyRefusal : ruling;
+  };
 }
 
 export function sessionPosture(

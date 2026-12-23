@@ -2,6 +2,9 @@ import type { AskScope, PermissionRule } from "@keywork/shared";
 import type { EngineEvents, EventBus } from "../bus.ts";
 import { talkingChoiceType } from "../creatures/sessions.ts";
 import type { MemoryDecision } from "../memory/decider.ts";
+import { outsideModeType } from "../outside/mode.ts";
+import { outsideSessionType } from "../outside/session.ts";
+import type { AskChoice, Question, QuestionAnswers } from "../outside/types.ts";
 import type { ToolPreview } from "../tools.ts";
 import type { CustomEntry, SessionEntry } from "./entries.ts";
 import { reviewVerdictType } from "./review.ts";
@@ -9,7 +12,14 @@ import type { SessionStore } from "./store.ts";
 import { turnFactsType, turnProgressType } from "./turn-facts.ts";
 
 export type PermissionVerdict = "granted" | "denied";
-export type PermissionGate = "policy" | "default" | "trusted" | "user" | "headless" | "quiet";
+export type PermissionGate =
+  | "policy"
+  | "default"
+  | "trusted"
+  | "user"
+  | "headless"
+  | "quiet"
+  | "outside";
 export type DenyReason = "unsafe" | "not-now" | "other";
 
 export interface Denial {
@@ -26,9 +36,13 @@ export interface PermissionDecision {
   asked?: boolean;
   reason?: DenyReason;
   note?: string;
+  answers?: QuestionAnswers;
+  choice?: string;
 }
 
-export type AskRule = Extract<PermissionGate, "policy" | "default" | "trusted"> | "always";
+export type AskRule =
+  | Extract<PermissionGate, "policy" | "default" | "trusted" | "outside">
+  | "always";
 
 export interface PermissionAsk {
   tool: string;
@@ -37,6 +51,9 @@ export interface PermissionAsk {
   rule: AskRule;
   rules: PermissionRule[];
   preview?: ToolPreview;
+  questions?: readonly Question[];
+  reason?: string;
+  choices?: readonly AskChoice[];
 }
 
 export interface JournaledAsk {
@@ -45,6 +62,9 @@ export interface JournaledAsk {
   rule: AskRule;
   rules: PermissionRule[];
   change?: AskedChange;
+  questions?: readonly Question[];
+  reason?: string;
+  choices?: readonly AskChoice[];
 }
 
 export interface AskedChange {
@@ -60,6 +80,9 @@ export function journaledAsk(ask: PermissionAsk): JournaledAsk {
     rule: ask.rule,
     rules: ask.rules,
     ...(ask.preview !== undefined && { change: changeOf(ask.preview) }),
+    ...(ask.questions !== undefined && { questions: ask.questions }),
+    ...(ask.reason !== undefined && { reason: ask.reason }),
+    ...(ask.choices !== undefined && { choices: ask.choices }),
   };
 }
 
@@ -229,6 +252,8 @@ const journalOnlyTypes: ReadonlySet<string> = new Set([
   turnProgressType,
   reviewVerdictType,
   talkingChoiceType,
+  outsideSessionType,
+  outsideModeType,
 ]);
 
 function changeOf(preview: ToolPreview): AskedChange {

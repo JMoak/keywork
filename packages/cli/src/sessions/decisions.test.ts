@@ -138,6 +138,17 @@ describe("tool decisions from a session journal", () => {
     expect(record.ask).toBeUndefined();
   });
 
+  it("never credits the keeper with what the agent program's own settings allowed", async () => {
+    const { store } = await newSession();
+    await called(store, "c1", "bash", { command: "git status" });
+    await journaled(
+      store,
+      decided({ tool: "bash", callId: "c1", verdict: "granted", gate: "outside", asked: false }),
+    );
+
+    expect(onlyRecord(store).answer).toMatchObject({ gate: "outside", by: "program" });
+  });
+
   it("reads decisions journaled before keywork recorded whether it asked", async () => {
     const { store } = await newSession();
     const legacy = [

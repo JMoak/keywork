@@ -35,6 +35,7 @@ export const projectThreadType = "keywork.creature-project";
 export interface ProjectThreadTag {
   key: string;
   creature: CreatureHandle;
+  putOn?: string;
 }
 
 export interface VisitingSeat {
@@ -85,7 +86,11 @@ export function projectThreadTag(entries: readonly SessionEntry[]): ProjectThrea
       typeof candidate.creature?.workspace === "string" &&
       typeof candidate.creature.slug === "string"
     )
-      return { key: candidate.key, creature: candidate.creature };
+      return {
+        key: candidate.key,
+        creature: candidate.creature,
+        ...(typeof candidate.putOn === "string" && { putOn: candidate.putOn }),
+      };
   }
   return undefined;
 }

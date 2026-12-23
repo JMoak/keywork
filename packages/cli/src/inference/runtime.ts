@@ -44,6 +44,7 @@ export interface InferenceInputs {
   persistCredential?: PersistCredential | undefined;
   fetchFn?: FetchLike | undefined;
   localServers?: LocalServerDirectory | undefined;
+  outside?: readonly ProviderRegistration[] | undefined;
 }
 
 export interface BoundProvider {
@@ -78,6 +79,15 @@ export function composeInference(inputs: InferenceInputs): InferenceRuntime {
       continue;
     }
     registry.register(connectionRegistration(name, connection, inputs, materials));
+  }
+  for (const agent of inputs.outside ?? []) {
+    if (registry.all().some(({ name }) => name === agent.name)) {
+      warnings.push(
+        `the ${agent.label ?? agent.name} program is not offered as a model: connections.${agent.name} in keywork.json already has that name`,
+      );
+      continue;
+    }
+    registry.register(agent);
   }
   const adapters = {
     vault,

@@ -50,9 +50,9 @@ export const permissionRoutes = [
     method: "GET",
     path: "/permissions",
     operationId: "listPermissions",
-    summary: `What this server allows beyond the configured rules, so every grant is visible: \`{ trusted, bundle, workspace, session }\`. \`bundle\` is the fixed read-only posture a trusted workspace gets (empty when untrusted), \`workspace\` the grants recorded by \`scope: "workspace"\` answers and workspace grants, and \`session\` the grants from \`scope: "session"\` answers and session grants, keyed by session id, for the sessions open in this server process (a session's journaled grants come back when it reopens). Configured rules decide first; where they are silent, session grants, then workspace grants, then the bundle decide. ${permissionsChanged}`,
+    summary: `What this server allows beyond the configured rules, so every grant is visible: \`{ trusted, bundle, workspace, session, quiet, preset? }\`. \`bundle\` is the fixed read-only posture a trusted workspace gets (empty when untrusted), \`workspace\` the grants recorded by \`scope: "workspace"\` answers and workspace grants, and \`session\` the grants from \`scope: "session"\` answers and session grants, keyed by session id, for the sessions open in this server process (a session's journaled grants come back when it reopens). Configured rules decide first; where they are silent, session grants, then workspace grants, then the bundle decide. \`preset\` is the preset those configured rules are, as \`POST /preset\` names them, or \`custom\`; absent when this host has no presets, and \`gate.preset\` tells of a change. Since contract 1.47. ${permissionsChanged}`,
     authenticated: true,
-    responses: { "200": "`{ trusted, bundle, workspace, session }`." },
+    responses: { "200": "`{ trusted, bundle, workspace, session, quiet, preset? }`." },
   },
   {
     method: "POST",

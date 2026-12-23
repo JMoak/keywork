@@ -26,7 +26,7 @@ export interface EnvironmentKeys {
 export interface BuiltInProvider {
   name: string;
   label: string;
-  protocol: Protocol;
+  protocol: Exclude<Protocol, "outside">;
   endpoint: string;
   defaultModel: string;
   auth: BuiltInAuth;

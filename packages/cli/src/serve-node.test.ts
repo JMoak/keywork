@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fakeTailnet } from "../../engine/src/mesh/transport/testing/fake-tailnet.ts";
 import { nodePaths } from "./node/paths.ts";
 import { servedHost } from "./serve.ts";
-import { normalizedUsageOf, servedNode, spentNanos } from "./serve-node.ts";
+import { normalizedUsageOf, planTokensIn, servedNode, spentNanos } from "./serve-node.ts";
 
 const tempDir = scratchDirs("keywork-serve-node-");
 
@@ -37,6 +37,15 @@ describe("a served turn's usage", () => {
     expect(normalizedUsageOf({ inputTokens: 5, outputTokens: 5 }, "local-model")).toMatchObject({
       cost: null,
       costSource: null,
+    });
+  });
+
+  it("never prices what a plan covered", () => {
+    const usage = { inputTokens: 5, outputTokens: 5, costUsd: 0.25, billed: "plan" as const };
+    expect(normalizedUsageOf(usage, "gpt-5-mini")).toMatchObject({
+      cost: null,
+      costSource: null,
+      billed: "plan",
     });
   });
 
@@ -62,6 +71,20 @@ describe("what a creature spent", () => {
     expect(spentNanos([entryCosting(0.002), entryCosting(null)])).toBeNull();
     expect(spentNanos([entryCosting(0.002), { ...entryCosting(0), usage: null }])).toBeNull();
     expect(spentNanos([])).toBe(0);
+  });
+
+  it("adds up what was paid for and counts what a plan covered beside it, never as a cost of zero", () => {
+    const paid = entryCosting(0.002);
+    const covered = {
+      ...paid,
+      usage: normalizedUsageOf(
+        { inputTokens: 70, outputTokens: 10, cacheReadInputTokens: 20, billed: "plan" },
+        "gpt-5",
+      ),
+    };
+    expect(spentNanos([paid, covered])).toBe(2_000_000);
+    expect(spentNanos([covered])).toBeNull();
+    expect(planTokensIn([paid, covered, covered])).toBe(200);
   });
 
   it("survives a restart of the served workspace", async () => {

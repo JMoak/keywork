@@ -1,3 +1,4 @@
+import { isOutsideRegistration } from "../outside/provider.ts";
 import { endpointScheme } from "./references.ts";
 import {
   bindModel,
@@ -55,7 +56,7 @@ function validateRegistration(registration: ProviderRegistration): void {
       'name must be non-empty and contain no "/"',
     );
   }
-  if (!protocols.includes(registration.protocol)) {
+  if (!protocols.includes(registration.protocol) && !isOutsideRegistration(registration)) {
     throw new InvalidRegistrationError(
       registration.name,
       `unknown protocol "${registration.protocol}"`,

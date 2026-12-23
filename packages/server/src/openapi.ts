@@ -22,6 +22,7 @@ import { flushFamily } from "./routes/flush.ts";
 import { forgetFamily } from "./routes/forget.ts";
 import { handoffFamily } from "./routes/handoffs.ts";
 import { honourFamily } from "./routes/honours.ts";
+import { jobFamily } from "./routes/jobs.ts";
 import { ledgerFamily } from "./routes/ledger.ts";
 import { lifecycleFamily } from "./routes/lifecycle.ts";
 import { creatureMcpFamily } from "./routes/mcp.ts";
@@ -82,6 +83,7 @@ export const routeFamilies = [
   ledgerFamily,
   deliveryFamily,
   feedFamily,
+  jobFamily,
   promiseFamily,
   creatureMcpFamily((host) => host.creatureMcp),
   registerRoutineRoutes(({ host }) => host.routines),

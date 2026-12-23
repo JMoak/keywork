@@ -13,6 +13,13 @@ and says which one owns each topic; superseded overlays live in `docs/backlog/ar
    The Anthropic provider (G1, `engine/src/providers/anthropic.ts`) speaks the public Messages
    API with an API key in `x-api-key` and nothing else; `docs/compliance/anthropic-review.md`
    is the checklist every change to it re-runs.
+
+   What the rule leaves room for: the engine may start the unmodified Claude Code program that
+   the keeper installed and signed in to himself, on his own machine, and speak to it over its own
+   input and output (`engine/src/outside/claude.ts`). It never offers a sign-in, never reads,
+   copies or stores that program's credentials, and never sends a request to Anthropic in its
+   name. If the check stops this code, change the code, never the check. (Jordan, 2026-12-22,
+   Stead rulings log, 137.)
 2. **Licensing:** Pi (`earendil-works/pi`) and OpenCode (`sst/opencode`) are MIT; code may be
    adapted **with attribution recorded in `NOTICE`**. Crush (`charmbracelet/crush`) is
    FSL-1.1-MIT and is **not a source for keywork at all**: never copy, port, or closely

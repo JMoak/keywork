@@ -35,6 +35,7 @@ import {
   keptConversation,
   type ServedCreatureSessions,
 } from "./serve-creatures.ts";
+import { sessionFactsOf } from "./serve-session-index.ts";
 import { findSession, scanSessions } from "./sessions/store.ts";
 
 const tempDir = scratchDirs("keywork-serve-creatures-");
@@ -398,7 +399,7 @@ describe("a creature's session listing", () => {
     const child = await taggedStore({ creature: "pip", kind: "child" }, conversation.header.id);
     const plain = await Store.create(join(await tempDir(), "plain.jsonl"), "/work");
     const served: ServedCreatureSessions = {
-      stored: async () => [conversation, child, plain],
+      stored: async () => [conversation, child, plain].map(sessionFactsOf),
       working: (id) => id === conversation.header.id,
       waiting: (id) => (id === child.header.id ? 2 : 0),
       openClaimed: async () => "new",

@@ -1067,12 +1067,18 @@ function reasonOf(process: RunProcess, result: RunnerResult, active: ActiveRun):
     case "watchdog":
       return `the ${hoursOf(active.watchdogMs)} watchdog for agent runs ended it`;
     case "minutes-budget":
-      return `ran past its ${budget.minutes}-minute budget`;
+      return `ran past its ${budget.minutes}-minute budget${planNote(result, budget)}`;
     case "usd-budget":
       return `spent past its $${budget.usd.toFixed(2)} budget${result.costUsd === null ? "" : ` ($${result.costUsd.toFixed(2)})`}`;
     case null:
       return process === "completed" ? null : result.reason;
   }
+}
+
+function planNote({ planTokens }: RunnerResult, budget: Routine["budget"]): string {
+  return planTokens === undefined
+    ? ""
+    : `; a plan covered ${planTokens.toLocaleString("en-US")} of its tokens, which its $${budget.usd.toFixed(2)} budget cannot measure`;
 }
 
 function overBudget(result: RunnerResult, active: ActiveRun): boolean {

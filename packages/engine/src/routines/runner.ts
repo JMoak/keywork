@@ -32,6 +32,7 @@ export interface RunnerResult {
   usage: RunUsage | null;
   costUsd: number | null;
   reason: string | null;
+  planTokens?: number;
 }
 
 export interface RunHandle {
@@ -58,7 +59,7 @@ export type ThreadSignal =
   | { kind: "turn-completed"; text: string; usage: RunUsage; costUsd: number | null }
   | { kind: "turn-interrupted"; text: string }
   | { kind: "error"; message: string }
-  | { kind: "spend"; costUsd: number }
+  | { kind: "spend"; costUsd: number | null; planTokens?: number }
   | { kind: "ask"; callId: string; tool: string }
   | { kind: "answered"; callId: string; verdict: AskVerdict };
 
@@ -118,6 +119,7 @@ class RoutineTurn {
   private settle: (result: RunnerResult) => void = () => {};
   private stopRequested = false;
   private costUsd: number | null = null;
+  private planTokens = 0;
 
   constructor(private readonly signals: RunSignals) {
     this.finished = new Promise((resolve) => {
@@ -142,6 +144,7 @@ class RoutineTurn {
         this.fail(signal.message);
         break;
       case "spend":
+        this.planTokens = signal.planTokens ?? this.planTokens;
         this.spend(signal.costUsd);
         break;
       case "ask":
@@ -173,6 +176,13 @@ class RoutineTurn {
     usage: RunUsage | null,
     reason: string | null,
   ): RunnerResult {
-    return { ended, output, usage, costUsd: this.costUsd, reason };
+    return {
+      ended,
+      output,
+      usage,
+      costUsd: this.costUsd,
+      reason,
+      ...(this.planTokens > 0 && { planTokens: this.planTokens }),
+    };
   }
 }

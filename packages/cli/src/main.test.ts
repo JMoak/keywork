@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MockProvider, type Provider, textTurn } from "@keywork/engine";
+import { installClaude } from "@keywork/engine/testing";
 import { contractVersion } from "@keywork/server";
 import { TrustStore, writeNamedWorkspaceDeclaration } from "@keywork/shared";
 import { scratchDirs } from "@keywork/shared/testing";
@@ -113,6 +114,33 @@ describe("main(argv) dispatches one call per command", () => {
     const { code, err } = await invoke(["chat"], { interactive: true });
     expect(code).toBe(1);
     expect(err.join("\n")).toContain("keywork connect");
+  });
+});
+
+describe("keywork serve in a folder while no model is connected", () => {
+  it("refuses, and points at connect", async () => {
+    const env = { PATH: await tempDir() };
+    const { code, err } = await invoke(["serve", "--port", "0"], { env });
+    expect(code).toBe(3);
+    expect(err.join("\n")).toContain("no inference provider is configured");
+  });
+
+  it("opens when an agent program is installed, since that can work there", async () => {
+    const { searchPath } = installClaude(await tempDir(), { turns: [] });
+    const open = Promise.withResolvers<void>();
+    const running = invoke(["serve", "--port", "0"], {
+      env: { PATH: searchPath },
+      print: (line) => {
+        if (line.includes("listening on ")) open.resolve();
+      },
+    });
+    const ended = running.then(({ err }) => {
+      throw new Error(`it did not open: ${err.join("\n")}`);
+    });
+    await Promise.race([open.promise, ended]);
+    ended.catch(() => undefined);
+    process.emit("SIGINT", "SIGINT");
+    expect((await running).code).toBe(0);
   });
 });
 

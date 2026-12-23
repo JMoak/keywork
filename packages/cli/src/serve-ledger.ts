@@ -10,6 +10,7 @@ import {
   type LedgerConversationTag,
   messageText,
   type QuestionAnswer,
+  questionLineOf,
   type RoutineService,
   type SessionStore,
   type ThreadKind,
@@ -45,6 +46,7 @@ export function followAsks(
         callId: ask.callId,
         tool: ask.tool,
         arguments: ask.arguments,
+        question: questionLineOf(ask.questions ?? []),
       });
     },
     settled: (ask, ending) => ledger.askSettled(ask.sessionId, ask.callId, ending),
@@ -188,7 +190,8 @@ export function tellingTheHomeOfVisits(
   return [
     ...records.map((record) => record.subscribe(() => tell())),
     log.subscribe(({ sessionId, type, payload }) => {
-      if (type === "turn.started" && !replayed(payload) && visiting(sessionId)) tell();
+      const moved = type === "session.state" || (type === "turn.started" && !replayed(payload));
+      if (type === "session.removed" || (moved && visiting(sessionId))) tell();
     }),
   ];
 }

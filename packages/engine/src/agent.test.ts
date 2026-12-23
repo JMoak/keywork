@@ -1,10 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { Agent, type CutReply, QueuedPromptCancelledError } from "./agent.ts";
-import { type Message, messageText, textMessage, toolCalls } from "./messages.ts";
+import { withDeclaredCapabilities } from "./capabilities.ts";
+import { imageReferenceOf } from "./images.ts";
+import {
+  type ImageReference,
+  type Message,
+  messageText,
+  promptMessage,
+  textMessage,
+  toolCalls,
+} from "./messages.ts";
 import { MockProvider, textTurn, toolCallTurn } from "./mock-provider.ts";
 import type { Provider, TurnDelta } from "./provider.ts";
 import { ProviderHttpError } from "./providers/errors.ts";
 import { RetryingProvider } from "./providers/retry.ts";
+import { recordingProvider } from "./testing/index.ts";
 import type { Tool } from "./tools.ts";
 
 const declinedWithoutRetry = expect.stringMatching(
@@ -625,6 +635,9 @@ describe("Agent end-to-end with mock provider", () => {
     const provider = new MockProvider([textTurn("one"), textTurn("two")]);
     const agent = new Agent({ provider });
     const image = { type: "image" as const, mediaType: "image/png", data: "AAAA" };
+    const told: unknown[] = [];
+    agent.bus.on("turn.started", ({ images }) => told.push(images));
+    agent.bus.on("queue.changed", ({ queued }) => told.push(queued.map(({ images }) => images)));
 
     const first = agent.send("look", { images: [image] });
     const second = agent.send("and this", { images: [image] });
@@ -635,6 +648,76 @@ describe("Agent end-to-end with mock provider", () => {
       [{ type: "text", text: "look" }, image],
       [{ type: "text", text: "and this" }, image],
     ]);
+    const reference = { type: "image", mediaType: "image/png", bytes: 3, id: expect.any(String) };
+    expect(told).toEqual([[reference], [[reference]], [], [reference]]);
+  });
+
+  it("sends a model that takes no pictures a note where each earlier one was, and keeps them for one that does", async () => {
+    const image = { type: "image" as const, mediaType: "image/png", data: "AAAA" };
+    const asked = { type: "text", text: "what is this?" };
+    const earlier = [promptMessage("what is this?", [image]), textMessage("assistant", "a window")];
+    const blind = recordingProvider([textTurn("grey"), textTurn("still grey")]);
+    const agent = new Agent({ provider: withDeclaredCapabilities(blind), history: earlier });
+
+    await agent.send("and its colour?");
+    await expect(agent.send("and this one?", { images: [image] })).rejects.toThrow(
+      "is declared text-only",
+    );
+    await agent.send("never mind that one");
+
+    const note = { type: "text", text: "[A picture was here. This model cannot see pictures.]" };
+    expect(blind.requests.map(({ messages }) => messages[0]?.parts)).toEqual([
+      [asked, note],
+      [asked, note],
+    ]);
+    expect(blind.requests[1]?.messages[4]?.parts).toEqual([
+      { type: "text", text: "and this one?" },
+      note,
+    ]);
+    expect(agent.history()[0]?.parts).toEqual([asked, image]);
+
+    const seeing = recordingProvider([textTurn("a grey window")]);
+    const sighted = { input: ["text", "image"], toolCalls: true } as const;
+    const later = new Agent({
+      provider: withDeclaredCapabilities(seeing, sighted),
+      history: agent.history(),
+    });
+    await later.send("look again");
+    expect(seeing.requests[0]?.messages[0]?.parts).toEqual([asked, image]);
+    expect(seeing.requests[0]?.messages[4]?.parts).toContainEqual(image);
+  });
+
+  it("loads a kept picture from its file each time it asks a model that sees, and says so when the file is gone", async () => {
+    const window = { type: "image" as const, mediaType: "image/png", data: "AAAA" };
+    const kept = imageReferenceOf(window);
+    const gone = { ...kept, id: "0".repeat(32) };
+    const asked = { type: "text", text: "what is this?" } as const;
+    const earlier = [
+      { role: "user" as const, parts: [asked, kept, gone] },
+      textMessage("assistant", "a window"),
+    ];
+    const loaded: string[] = [];
+    const pictures = {
+      load: async ({ id }: ImageReference) => {
+        loaded.push(id);
+        return id === kept.id ? window : undefined;
+      },
+    };
+    const seeing = recordingProvider([textTurn("grey"), textTurn("still grey")]);
+    const sighted = { input: ["text", "image"], toolCalls: true } as const;
+    const provider = withDeclaredCapabilities(seeing, sighted);
+    const agent = new Agent({ provider, history: earlier, pictures });
+
+    await agent.send("and its colour?");
+    await agent.send("are you sure?");
+
+    const missing = { type: "text", text: "[A picture was here. Its file is missing.]" };
+    expect(seeing.requests.map(({ messages }) => messages[0]?.parts)).toEqual([
+      [asked, window, missing],
+      [asked, window, missing],
+    ]);
+    expect(loaded).toEqual([kept.id, gone.id, kept.id, gone.id]);
+    expect(agent.history()[0]?.parts).toEqual([asked, kept, gone]);
   });
 
   it("clears the checkpoint turn tag through the guard when a turn begins", async () => {

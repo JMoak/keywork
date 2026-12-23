@@ -1,3 +1,4 @@
+import { pictureLeftOut, withPicturesNoted } from "../images.ts";
 import { type Message, messageText, textMessage } from "../messages.ts";
 import type { Provider } from "../provider.ts";
 import { type ContextReading, flushDue } from "../session/context-budget.ts";
@@ -5,8 +6,12 @@ import type { MemoryStore } from "./store.ts";
 
 export const noReplyToken = "NO_REPLY";
 
+const contextNearlyFull = "Context is nearly full and will soon be compacted.";
+const stretchIsOver =
+  "This stretch of work is over for now. Answer in words alone, without running or changing anything.";
+
 export const memoryFlushPrompt = [
-  "Context is nearly full and will soon be compacted. Review this conversation and reply with anything worth keeping across sessions: decisions made, conventions learned, corrections, and unfinished intentions.",
+  `${contextNearlyFull} Review this conversation and reply with anything worth keeping across sessions: decisions made, conventions learned, corrections, and unfinished intentions.`,
   "If anything recalled from memory proved wrong during this session, state explicitly what was wrong and what supersedes it.",
   `Reply with only the facts, one per line. If nothing is worth keeping, reply with exactly ${noReplyToken}.`,
 ].join("\n");
@@ -37,6 +42,10 @@ export function flushPrompt(backtracked: boolean, bot?: string): string {
     ...(backtracked ? [backtrackFlushClause] : []),
     ...(bot === undefined ? [] : [botFlushClause(bot)]),
   ].join("\n");
+}
+
+export function flushPromptBetweenTurns(prompt: string): string {
+  return prompt.replace(contextNearlyFull, stretchIsOver);
 }
 
 export function isMemoryFlushPrompt(text: string): boolean {
@@ -134,7 +143,8 @@ export class MemoryFlush {
     const bot = this.bot();
     const prompt = textMessage("user", flushPrompt(this.backtracked, bot?.slug));
     this.backtracked = false;
-    const reply = await this.streamReply([...conversation, prompt]);
+    const words = conversation.map((message) => withPicturesNoted(message, pictureLeftOut));
+    const reply = await this.streamReply([...words, prompt]);
     const messages = [prompt, reply];
     const text = messageText(reply).trim();
     if (text === "" || text === noReplyToken) return { flushed: true, persisted: false, messages };

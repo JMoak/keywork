@@ -23,6 +23,8 @@ import type {
   EffortLevel,
   FeedHostPort,
   FlushMark,
+  HeldPicture,
+  ImagePart,
   InferenceBinding,
   KeeperNotifications,
   LearningLevel,
@@ -36,6 +38,7 @@ import type {
   PromptOrigin,
   Provenance,
   Provider,
+  QuestionAnswers,
   QuestionTriage,
   QueuedPrompt,
   QueueMove,
@@ -46,6 +49,8 @@ import type {
   ReviewVerdict,
   RoutineService,
   SendBehavior,
+  ServedEntry,
+  ServedMessage,
   SessionBinding,
   SessionEntry,
   SettlePhase,
@@ -67,6 +72,7 @@ import type {
 } from "@keywork/shared";
 import type { AnswerOutcome, AskVerdict, Denial, PendingAsk } from "./asks.ts";
 import type { ByteRange, FileSlice, TreeListing } from "./files.ts";
+import type { JobsPort } from "./jobs.ts";
 import type { MeshConsole } from "./routes/mesh.ts";
 import type { ModelWaitsPort } from "./routes/model-waits.ts";
 import type { ModelsPort } from "./routes/models.ts";
@@ -88,6 +94,7 @@ export interface SessionSummary {
   model?: string;
   thinking?: boolean;
   effort?: EffortLevel;
+  mode?: string;
 }
 
 export interface SessionRow extends SessionSummary {
@@ -125,6 +132,10 @@ export interface SessionDetail extends SessionSummary {
   endedAt?: string;
 }
 
+export type ServedSessionDetail = Omit<SessionDetail, "messages"> & {
+  messages: readonly ServedMessage[];
+};
+
 export interface ForkOrigin {
   sessionId?: string;
   removed: boolean;
@@ -157,6 +168,10 @@ export interface SessionEntries {
   activePath: readonly string[];
   journal: readonly string[];
 }
+
+export type ServedSessionEntries = Omit<SessionEntries, "entries"> & {
+  entries: readonly ServedEntry[];
+};
 
 export interface LabelOutcome {
   entryId: string;
@@ -196,6 +211,7 @@ export interface SessionState {
   model?: string;
   thinking: boolean;
   effort?: EffortLevel;
+  mode?: string;
   title: string;
   leafId: string | null;
   arc?: string;
@@ -216,6 +232,8 @@ export interface SessionInference {
   bind(reference: string): Resolution;
   provider(binding: InferenceBinding): Provider;
 }
+
+export type ModeAnswer = { mode: string } | { refused: string };
 
 export type ModelSwitch =
   | { model: ModelReference; notice: string }
@@ -324,7 +342,9 @@ export interface SpillSlice extends Omit<FileSlice, "path"> {
 
 export type SpillRefusal = "missing" | "unknown-spill";
 
-export type PermissionsAnswer = PermissionsView & { quiet: string[] };
+export type ImageRefusal = "missing" | "unknown-image" | "missing-file";
+
+export type PermissionsAnswer = PermissionsView & { quiet: string[]; preset?: ActivePreset };
 
 export interface PresetHost {
   active(): ActivePreset;
@@ -340,7 +360,15 @@ export interface SessionHost {
   list(): Promise<readonly SessionRow[]>;
   read(id: string): Promise<SessionDetail | undefined>;
   create(): Promise<SessionSummary>;
-  prompt(id: string, text: string, behavior?: SendBehavior): Promise<InjectOutcome>;
+  prompt(
+    id: string,
+    text: string,
+    behavior?: SendBehavior,
+    images?: readonly ImagePart[],
+  ): Promise<InjectOutcome>;
+  /** One sentence saying why the session's model cannot be sent pictures, when it cannot. */
+  refusesImages?(id: string): Promise<string | undefined>;
+  image(id: string, imageId: string): Promise<HeldPicture | ImageRefusal>;
   inject(id: string, text: string, origin: PromptOrigin): Promise<InjectOutcome>;
   abort(id: string): Promise<AbortOutcome>;
   setModel(id: string, reference: string): Promise<ModelSwitch | Refusal>;
@@ -349,6 +377,7 @@ export interface SessionHost {
     id: string,
     level: EffortLevel | null,
   ): Promise<{ effort: EffortLevel | null } | Refusal>;
+  setMode(id: string, mode: string): Promise<ModeAnswer | "missing">;
   compact(id: string, focus?: string): Promise<CompactionReport | Refusal>;
   undo(id: string): Promise<UndoReport | Refusal | "nothing">;
   redo(id: string): Promise<RedoReport | Refusal | "nothing">;
@@ -384,6 +413,8 @@ export interface SessionHost {
     verdict: AskVerdict,
     scope?: AskScope,
     denial?: Denial,
+    answers?: QuestionAnswers,
+    choice?: string,
   ): Promise<AnswerOutcome>;
   permissions(): Promise<PermissionsAnswer>;
   grantWorkspaceRule(rule: PermissionRule): Promise<void>;
@@ -414,6 +445,7 @@ export interface SessionHost {
   ledger?: CreatureLedgerPort;
   deliveries?: CreatureDeliveriesPort;
   feed?: FeedHostPort;
+  jobs?: JobsPort;
   routines?: RoutineService;
   campaigns?: CampaignService;
   models?: ModelsPort;

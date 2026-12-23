@@ -125,7 +125,7 @@ export async function summarize(store: SessionStore): Promise<SessionSummary> {
   };
 }
 
-function sessionTitle(store: SessionStore): string {
+export function sessionTitle(store: SessionStore): string {
   return store.name() ?? firstUserText(store) ?? "(untitled session)";
 }
 

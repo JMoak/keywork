@@ -111,6 +111,7 @@ export interface LedgerAsk {
   callId: string;
   tool: string;
   arguments: unknown;
+  question?: string | undefined;
 }
 
 export interface LedgerThread {
@@ -279,7 +280,7 @@ class KeptCreatureLedger implements CreatureLedger {
     this.open(ask.creature, {
       kind: "question",
       state: "waiting",
-      title: askTitleOf(ask.tool, ask.arguments),
+      title: ask.question ?? askTitleOf(ask.tool, ask.arguments),
       directory: ask.directory,
       session: ask.session,
       parent: ask.parent,

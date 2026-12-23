@@ -12,6 +12,7 @@ import {
   needsKeeper,
   type PromiseBook,
   type PromiseQuestion,
+  questionLineOf,
   type RunRow,
 } from "@keywork/engine";
 import type { AskQueue, EventLog, WirePayload } from "@keywork/server";
@@ -106,7 +107,12 @@ export function followNotifications(sources: NotificationSources): FollowedNotif
         subject: { kind: "ask" },
         creature,
         session: ask.sessionId,
-        title: askNoticeTitle({ who: who(creature), tool: ask.tool, arguments: ask.arguments }),
+        title: askNoticeTitle({
+          who: who(creature),
+          tool: ask.tool,
+          arguments: ask.arguments,
+          question: questionLineOf(ask.questions ?? []),
+        }),
         at: ask.askedAt,
         about: { kind: "ask", callId: ask.callId, tool: ask.tool },
       });

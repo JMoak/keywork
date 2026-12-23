@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { createTailnet, MockProvider, textTurn } from "@keywork/engine";
+import { createTailnet, MockProvider, type Provider, textTurn } from "@keywork/engine";
 import { createKeyworkServer, EventLog } from "@keywork/server";
 import { TrustStore } from "@keywork/shared";
 import { scratchDirs } from "@keywork/shared/testing";
@@ -19,7 +19,7 @@ describe("connecting a project", () => {
     const userRoot = await tempDir();
     const folder = { cwd: await tempDir(), sessionDir: await tempDir(), userRoot };
     const stead = await steadAt({ cwd: prepareManagedHome(userRoot), userRoot });
-    let project = await servedProject(folder, false);
+    let project = await served(folder, false);
     try {
       expect(await project.call("POST", "/workspace/trust", {})).toMatchObject({
         trusted: true,
@@ -27,7 +27,7 @@ describe("connecting a project", () => {
         recomposed: false,
       });
       await project.stop();
-      project = await servedProject(
+      project = await served(
         folder,
         new TrustStore({ home: userRoot }).resolve(folder.cwd) === "trusted",
       );
@@ -47,12 +47,49 @@ describe("connecting a project", () => {
       await stead.close();
     }
   });
+
+  it("tells the home what became of a creature's work there once a project that stopped is served again", async () => {
+    const userRoot = await tempDir();
+    const folder = { cwd: await tempDir(), sessionDir: await tempDir(), userRoot };
+    new TrustStore({ home: userRoot }).trust(folder.cwd);
+    const stead = { cwd: prepareManagedHome(userRoot), userRoot, managedHome: true };
+    const home = await served(stead, true, new MockProvider([]));
+    let project = await served(folder, true, neverDone());
+    const standing = async () => {
+      const { items } = await home.call<{ items: { title: string; state: string }[] }>(
+        "GET",
+        "/feed",
+      );
+      return items.find(({ title }) => title === "Water the beds.")?.state;
+    };
+    try {
+      const { identity } = await project.call<{ identity: string }>("GET", "/workspace");
+      await home.call("POST", "/creatures", { name: "Lark" });
+      await home.call("PUT", `/creatures/lark/projects/${identity}`);
+      await home.call("POST", `/creatures/lark/projects/${identity}/threads`, {
+        requestId: "water-1",
+        text: "Water the beds.",
+      });
+      await expect.poll(standing, { timeout: waitLimitMs }).toBe("working");
+      await project.stop();
+      // Long enough for the home to look once more, find nothing and leave it.
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      expect(await standing()).toBe("working");
+
+      project = await served(folder, true);
+      await expect.poll(standing, { timeout: waitLimitMs }).toBe("stopped");
+    } finally {
+      await project.stop();
+      await home.stop();
+    }
+  });
 });
 
 interface Place {
   cwd: string;
   sessionDir?: string;
   userRoot: string;
+  managedHome?: boolean;
 }
 
 // Recorded so the stead starts the same on a machine without Tailscale.
@@ -66,14 +103,31 @@ function recordedTailnet() {
   });
 }
 
-async function servedProject(place: Place, projectTrusted: boolean) {
+/** A model that never comes to the end of its reply. */
+function neverDone(): Provider {
+  return {
+    name: "never-done",
+    async *stream({ signal }) {
+      yield { type: "text", text: "Filling the can" };
+      await new Promise((_, stop) => {
+        signal?.addEventListener("abort", () => stop(new Error("stopped")));
+      });
+    },
+  };
+}
+
+async function served(
+  place: Place,
+  projectTrusted: boolean,
+  provider: Provider = new MockProvider([textTurn("Hello.")]),
+) {
   const out: string[] = [];
   const errors: string[] = [];
   const stop = new AbortController();
   const finished = serve({
     ...place,
     projectTrusted,
-    provider: new MockProvider([textTurn("Hello.")]),
+    provider,
     permissions: () => "allow",
     checkpoints: "off",
     tailnet: recordedTailnet(),

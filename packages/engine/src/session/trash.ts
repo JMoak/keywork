@@ -2,6 +2,7 @@ import { access, mkdir, readdir, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isMissingFileError } from "../memory/vault-files.ts";
 import { childDirFor } from "./children.ts";
+import { pictureDirFor } from "./pictures.ts";
 import { removeSessionFiles, spillDirFor } from "./spill.ts";
 
 export const trashDirName = ".trash";
@@ -56,22 +57,29 @@ export class SessionTrash {
 export interface SessionFileSet {
   log: string;
   spills: string;
+  pictures: string;
   children: string;
 }
 
 export function sessionFileSet(sessionFile: string): SessionFileSet {
-  return { log: sessionFile, spills: spillDirFor(sessionFile), children: childDirFor(sessionFile) };
+  return {
+    log: sessionFile,
+    spills: spillDirFor(sessionFile),
+    pictures: pictureDirFor(sessionFile),
+    children: childDirFor(sessionFile),
+  };
 }
 
 async function moveSessionFiles(from: string, to: string): Promise<string> {
   const source = sessionFileSet(from);
   const target = sessionFileSet(to);
-  for (const path of [target.log, target.spills, target.children]) {
+  for (const path of [target.log, target.spills, target.pictures, target.children]) {
     if (await exists(path)) throw new SessionFileCollisionError(path);
   }
   await mkdir(dirname(to), { recursive: true });
   await rename(source.log, target.log);
   if (await exists(source.spills)) await rename(source.spills, target.spills);
+  if (await exists(source.pictures)) await rename(source.pictures, target.pictures);
   if (await exists(source.children)) await rename(source.children, target.children);
   return to;
 }

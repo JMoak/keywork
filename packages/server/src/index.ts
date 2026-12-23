@@ -51,7 +51,7 @@ export {
   type TicketSources,
   type Trusted,
 } from "./client.ts";
-export { type DeskFacts, deskRowOf } from "./desk.ts";
+export { type DeskFacts, deskRowOf, waitingIn } from "./desk.ts";
 export {
   type BusEnvelope,
   type EngineEventType,
@@ -103,6 +103,7 @@ export type {
   ForgetReport,
   ForkOrigin,
   GardenerActivity,
+  ImageRefusal,
   InjectOutcome,
   LabelOutcome,
   LeafOutcome,
@@ -113,6 +114,7 @@ export type {
   MemoryPort,
   MemoryQueryHit,
   MemoryQueryOutcome,
+  ModeAnswer,
   ModelSpend,
   ModelSwitch,
   NoteRelation,
@@ -129,6 +131,8 @@ export type {
   RestorePreview,
   RestoreReport,
   RestoreScope,
+  ServedSessionDetail,
+  ServedSessionEntries,
   SessionDetail,
   SessionEntries,
   SessionHost,
@@ -168,6 +172,7 @@ export {
   type WorkspaceReport,
   type WorkspacesPort,
 } from "./host.ts";
+export type { Job, JobKind, JobProject, JobsPort, JobsReport } from "./jobs.ts";
 export { type ListeningServer, type ListenOptions, listen, loopback } from "./listen.ts";
 export { type ManifestReader, meshScreenSignalPath } from "./mesh/routes.ts";
 export {

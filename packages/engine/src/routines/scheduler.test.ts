@@ -459,6 +459,24 @@ describe("watchdogs and budgets", () => {
     });
   });
 
+  it("holds a run a plan covers to its minutes, and says its dollar budget could not measure it", async () => {
+    await started(routineInput({ budget: { usd: 0.5, minutes: 10 } }));
+    harness.runner.planTokens = 1_200_000;
+    await harness.service.run("wren", "triage");
+    await harness.advance(10 * minuteMs);
+    expect(runsOf()[0]).toMatchObject({
+      process: "blocked",
+      reason:
+        "ran past its 10-minute budget; a plan covered 1,200,000 of its tokens, which its $0.50 budget cannot measure",
+    });
+
+    await harness.service.run("wren", "triage");
+    const usage = { inputTokens: 900_000, outputTokens: 20_000, planTokens: 920_000 };
+    harness.runner.last().finish({ usage, costUsd: null });
+    await harness.service.drain();
+    expect(runsOf()[0]).toMatchObject({ process: "completed", usage, cost: null });
+  });
+
   it("ends a run past the agent watchdog as timed out", async () => {
     await started(
       routineInput({ trigger: { kind: "manual" }, budget: { usd: 0.5, minutes: 120 } }),

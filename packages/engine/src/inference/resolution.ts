@@ -3,6 +3,8 @@ import {
   type ModelCapabilities,
   undeclaredCapabilities,
 } from "../capabilities.ts";
+import { outsideAgentLabel } from "../outside/names.ts";
+import { isOutsideRegistration } from "../outside/provider.ts";
 import {
   endpointScheme,
   formatReference,
@@ -46,7 +48,8 @@ export function bindModel(
   const qualified = parseReference(text);
   if (
     qualified !== undefined &&
-    registrationNamed(registrations, qualified.provider) !== undefined
+    (registrationNamed(registrations, qualified.provider) !== undefined ||
+      outsideAgentLabel(qualified.provider) !== undefined)
   ) {
     return bindReference(registrations, qualified, text);
   }
@@ -69,7 +72,7 @@ export function isAvailable(registration: ProviderRegistration): boolean {
 }
 
 function soleCandidate(registrations: readonly ProviderRegistration[]): Resolution {
-  const available = registrations.filter(isAvailable);
+  const available = answeringUnasked(registrations).filter(isAvailable);
   if (available.length === 0) {
     return fail({
       code: "unconfigured",
@@ -100,7 +103,7 @@ function soleCandidate(registrations: readonly ProviderRegistration[]): Resoluti
 }
 
 function bindBareName(registrations: readonly ProviderRegistration[], model: string): Resolution {
-  const enabled = enabledOnly(registrations);
+  const enabled = enabledOnly(answeringUnasked(registrations));
   const listing = enabled.filter((registration) => registration.models.some(matches(model)));
   const serving =
     listing.length > 0 ? listing : enabled.filter((registration) => registration.openCatalog);
@@ -169,7 +172,7 @@ function bindReference(
     });
   }
   const protocol = spec.protocol ?? registration.protocol;
-  if (!protocols.includes(protocol)) {
+  if (!protocols.includes(protocol) && !isOutsideRegistration(registration)) {
     return fail({
       code: "unsupported-protocol",
       reference: text,
@@ -197,12 +200,16 @@ function unknownProvider(
   reference: string,
   provider: string,
 ): Resolution {
+  const program = outsideAgentLabel(provider);
   return fail({
     code: "unknown-provider",
     reference,
     provider,
     known: registrations.map((registration) => registration.name),
-    message: `no provider named "${provider}"`,
+    message:
+      program === undefined
+        ? `no provider named "${provider}"`
+        : `${program} is not on this machine now`,
   });
 }
 
@@ -211,7 +218,7 @@ function alternativeNote(
   asWritten: string,
   chosen: ProviderRegistration,
 ): string {
-  const servers = registrations.filter(
+  const servers = answeringUnasked(registrations).filter(
     (registration) =>
       isAvailable(registration) &&
       registration.name !== chosen.name &&
@@ -255,6 +262,10 @@ function registrationNamed(
 
 function enabledOnly(registrations: readonly ProviderRegistration[]): ProviderRegistration[] {
   return registrations.filter((registration) => registration.enabled);
+}
+
+function answeringUnasked(registrations: readonly ProviderRegistration[]): ProviderRegistration[] {
+  return registrations.filter((registration) => !isOutsideRegistration(registration));
 }
 
 function matches(model: string): (spec: ModelSpec) => boolean {

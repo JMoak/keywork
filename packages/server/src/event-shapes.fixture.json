@@ -25,6 +25,18 @@
       },
       {
         "entryId": "string",
+        "images": [
+          {
+            "bytes": "number",
+            "id": "string",
+            "mediaType": "string",
+            "type": "'image'"
+          }
+        ],
+        "userText": "string"
+      },
+      {
+        "entryId": "string",
         "origin": {
           "callId": "string",
           "kind": "string",
@@ -41,6 +53,27 @@
           "host": "string",
           "kind": "string",
           "sends": "boolean"
+        },
+        "userText": "string"
+      },
+      {
+        "entryId": "string",
+        "origin": {
+          "answers": {
+            "days": ["string"]
+          },
+          "callId": "string",
+          "kind": "string",
+          "tool": "string",
+          "verdict": "string"
+        },
+        "userText": "string"
+      },
+      {
+        "entryId": "string",
+        "origin": {
+          "agent": "string",
+          "kind": "string"
         },
         "userText": "string"
       }
@@ -102,6 +135,16 @@
             "cacheCreationInputTokens": "number",
             "cacheReadInputTokens": "number",
             "costUsd": "number",
+            "inputTokens": "number",
+            "outputTokens": "number"
+          }
+        }
+      },
+      {
+        "delta": {
+          "type": "'done'",
+          "usage": {
+            "billed": "string",
             "inputTokens": "number",
             "outputTokens": "number"
           }
@@ -171,6 +214,19 @@
             "client": "string",
             "kind": "string"
           },
+          "text": "string"
+        },
+        {
+          "behavior": "string",
+          "id": "string",
+          "images": [
+            {
+              "bytes": "number",
+              "id": "string",
+              "mediaType": "string",
+              "type": "'image'"
+            }
+          ],
           "text": "string"
         }
       ]
@@ -248,6 +304,58 @@
           "rules": [],
           "tool": "string"
         }
+      },
+      {
+        "ask": {
+          "arguments": {},
+          "callId": "string",
+          "questions": [
+            {
+              "choices": [
+                {
+                  "detail": "string",
+                  "label": "string"
+                },
+                {
+                  "label": "string"
+                }
+              ],
+              "free": "boolean",
+              "header": "string",
+              "id": "string",
+              "many": "boolean",
+              "text": "string"
+            }
+          ],
+          "rule": "string",
+          "rules": [],
+          "tool": "string"
+        }
+      },
+      {
+        "ask": {
+          "arguments": {
+            "command": "string"
+          },
+          "callId": "string",
+          "choices": [
+            {
+              "id": "string",
+              "label": "string",
+              "verdict": "string"
+            },
+            {
+              "id": "string",
+              "label": "string",
+              "note": "string",
+              "verdict": "string"
+            }
+          ],
+          "reason": "string",
+          "rule": "string",
+          "rules": [],
+          "tool": "string"
+        }
       }
     ],
     "gate.permission": [
@@ -278,6 +386,38 @@
           "gate": "string",
           "note": "string",
           "reason": "string",
+          "tool": "string",
+          "verdict": "string"
+        }
+      },
+      {
+        "decision": {
+          "asked": "boolean",
+          "callId": "string",
+          "gate": "string",
+          "tool": "string",
+          "verdict": "string"
+        }
+      },
+      {
+        "decision": {
+          "answers": {
+            "days": ["string"]
+          },
+          "asked": "boolean",
+          "callId": "string",
+          "gate": "string",
+          "tool": "string",
+          "verdict": "string"
+        }
+      },
+      {
+        "decision": {
+          "asked": "boolean",
+          "callId": "string",
+          "choice": "string",
+          "gate": "string",
+          "scope": "string",
           "tool": "string",
           "verdict": "string"
         }
@@ -434,6 +574,7 @@
       "bot": "string",
       "effort": "string",
       "leafId": "string",
+      "mode": "string",
       "model": "string",
       "quiet": "boolean",
       "redoable": "boolean",
@@ -1443,7 +1584,8 @@
         "trigger": "string",
         "usage": {
           "inputTokens": "number",
-          "outputTokens": "number"
+          "outputTokens": "number",
+          "planTokens": "number"
         },
         "verified": "null"
       }
@@ -1544,6 +1686,7 @@
       "node": "string",
       "reason": "string"
     },
+    "jobs.changed": {},
     "mesh.listener": [
       {
         "address": "string",

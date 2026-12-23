@@ -35,6 +35,7 @@ import {
 import { canonicalPath, resolveAnchor, TrustStore } from "@keywork/shared";
 import { existingManagedHome, keyworkHome, managedHomeFolder, workspaceIdentity } from "./paths.ts";
 import type { FeedPress } from "./serve-feed.ts";
+import { type ProjectJobs, type ProjectJobsOptions, projectJobs } from "./serve-project-jobs.ts";
 import type { HomeManners, HomeScenes } from "./serve-visiting.ts";
 import { keyworkVersion } from "./version.ts";
 
@@ -52,6 +53,7 @@ export interface ServedCreatureProjectsOptions {
   projectLedger?: ProjectLedger | undefined;
   projectDeliveries?: ProjectDeliveries | undefined;
   projectFeed?: ProjectFeed | undefined;
+  projectJobs?: Omit<ProjectJobsOptions, "reached" | "read"> | undefined;
   shareProject?: ((creature: string, folder: string) => Promise<void>) | undefined;
 }
 
@@ -80,13 +82,14 @@ export interface ProjectHonours {
 export interface ServedCreatureProjects {
   creatureProjects?: CreatureProjectsPort;
   creatureProjectWork?: CreatureProjectWorkPort;
+  projectJobs?: ProjectJobs;
   setOutInProject(project: string, slug: string, name: string): Promise<SceneSetOutAnswer>;
   pressInProject(
     project: string,
     id: string,
     press: FeedPress,
   ): Promise<FeedSetOut | FeedRefused | undefined>;
-  followProjects(creatures: readonly string[]): Promise<void>;
+  followProjects(): Promise<void>;
   close(): void;
 }
 
@@ -122,6 +125,15 @@ export function servedCreatureProjects(
       discuss: options.discuss,
     });
     const creatures = async () => (await options.registry.list()).map(({ slug }) => slug);
+    const reached = () => projectsReached(creatureProjects, creatures);
+    const jobs =
+      options.projectJobs === undefined
+        ? undefined
+        : projectJobs({
+            ...options.projectJobs,
+            reached,
+            read: (project) => watches.follow(project, false),
+          });
     const watches = projectWatches({
       workspace,
       projectTicket,
@@ -130,10 +142,12 @@ export function servedCreatureProjects(
       ledger: options.projectLedger,
       deliveries: options.projectDeliveries,
       feed: options.projectFeed,
+      jobs,
       creatures,
       creaturesIn: (project, slugs) => creaturesWorkingIn(creatureProjects, project, slugs),
     });
     return {
+      ...(jobs !== undefined && { projectJobs: jobs }),
       creatureProjects: {
         ...followingProjectThreads(creatureProjects, watches),
         changed: async (project) => {
@@ -156,10 +170,8 @@ export function servedCreatureProjects(
         const answer = ticket === undefined ? undefined : await sendJson(ticket, "POST", path);
         return answer === undefined ? undefined : pressAnswerOf(answer);
       },
-      followProjects: async (creatures) => {
-        for (const project of await projectsWorkedIn(creatureProjects, creatures)) {
-          watches.follow(project, false);
-        }
+      followProjects: async () => {
+        for (const project of (await reached()).keys()) watches.follow(project, false);
       },
       close: watches.close,
     };
@@ -272,7 +284,11 @@ function followingProjectThreads(
 ): CreatureProjectsPort {
   return {
     list: (slug) => context.list(slug),
-    bind: (slug, project) => context.bind(slug, project),
+    bind: async (slug, project) => {
+      const binding = await context.bind(slug, project);
+      watches.follow(project, false);
+      return binding;
+    },
     unbind: (slug, project) => context.unbind(slug, project),
     discuss: (slug, project, input) => context.discuss(slug, project, input),
     run: async (slug, project, input) => {
@@ -291,6 +307,7 @@ interface ProjectWatchOptions {
   ledger?: ProjectLedger | undefined;
   deliveries?: ProjectDeliveries | undefined;
   feed?: ProjectFeed | undefined;
+  jobs?: Pick<ProjectJobs, "visited" | "quiet"> | undefined;
   creatures(): Promise<readonly string[]>;
   creaturesIn(project: string, slugs: readonly string[]): Promise<ReadonlySet<string>>;
 }
@@ -325,6 +342,7 @@ function projectWatches(options: ProjectWatchOptions): ProjectWatches {
     await visitLedgers(ticket, project);
     await visitDeliveries(ticket, project);
     await visitFeed(ticket, project);
+    options.jobs?.visited(project, await readProjectJson(ticket, `/jobs${visitor}`));
     return answer.working;
   };
   const feedSeen = new Map<string, number>();
@@ -379,16 +397,22 @@ function projectWatches(options: ProjectWatchOptions): ProjectWatches {
       work.filter((row) => own.has(row.creature)),
     );
   };
+  const quiet = (project: string) => {
+    worksites?.quiet(project);
+    options.jobs?.quiet(project);
+  };
   const watch = async (project: string, wait: boolean, state: { again: boolean }) => {
-    const ticket = await options.projectTicket(project);
-    if (ticket === undefined) return;
+    let ticket = await options.projectTicket(project);
     for (let first = true; !closed; first = false) {
       if (wait || !first) await pause(projectWatchMs);
       if (closed) return;
-      const working = await visit(ticket, project);
-      if (working === undefined) return worksites?.quiet(project);
-      if (working === 0 && !state.again) return;
+      const working = ticket === undefined ? undefined : await visit(ticket, project);
+      if (ticket === undefined) options.jobs?.quiet(project);
+      else if (working === undefined) quiet(project);
+      if (!working && !state.again) return;
       state.again = false;
+      // It fell silent and was asked for since, so it may be served anew under another ticket.
+      if (working === undefined) ticket = await options.projectTicket(project);
     }
   };
   return {
@@ -402,7 +426,7 @@ function projectWatches(options: ProjectWatchOptions): ProjectWatches {
       const state = { again: false };
       watching.set(project, state);
       void watch(project, wait, state)
-        .catch(() => worksites.quiet(project))
+        .catch(() => quiet(project))
         .finally(() => watching.delete(project));
     },
     close: () => {
@@ -422,6 +446,20 @@ async function projectsWorkedIn(
     }
   }
   return projects;
+}
+
+async function projectsReached(
+  context: CreatureProjectContext,
+  creatures: () => Promise<readonly string[]>,
+): Promise<Map<string, Set<string>>> {
+  const reached = new Map<string, Set<string>>();
+  for (const slug of await creatures()) {
+    const bound = await context.bound(slug).catch(() => []);
+    for (const project of new Set([...bound, ...(await projectsWorkedIn(context, [slug]))])) {
+      reached.set(project, (reached.get(project) ?? new Set()).add(slug));
+    }
+  }
+  return reached;
 }
 
 async function creaturesWorkingIn(
@@ -618,6 +656,7 @@ async function sendWork(
       signal: AbortSignal.timeout(10_000),
     });
     if (response.status === 403) throw new CreatureProjectError("untrusted-project");
+    if (response.status === 422) throw refusedChoice(await response.json());
     if (response.status !== 202) throw new CreatureProjectError("unavailable");
     const session = field(await response.json(), "session");
     const workspace = field(session, "workspace");
@@ -629,6 +668,13 @@ async function sendWork(
     if (cause instanceof CreatureProjectError) throw cause;
     throw new CreatureProjectError("unavailable");
   }
+}
+
+function refusedChoice(answer: unknown): CreatureProjectError {
+  const words = field(answer, "error");
+  const told = field(answer, "code");
+  const code = told === "unusable-mode" || told === "unusable-images" ? told : "unusable-model";
+  return new CreatureProjectError(code, typeof words === "string" ? words : undefined);
 }
 
 function hasSession(listing: unknown, id: string): boolean {

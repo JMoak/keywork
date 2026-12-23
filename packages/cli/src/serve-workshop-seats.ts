@@ -47,6 +47,7 @@ export function projectThreadSeats(
     return {
       workshop,
       worksOnACopy: false,
+      sealed: true,
       workshopTools: tools,
       workshopTurns: turns,
       injection: () => sealedProjectLine(tag.creature.slug, workshop, insidePathOf(options.cwd)),
@@ -116,6 +117,7 @@ function unseatedProjectSeat(slug: string, workshop: string, why: string): Creat
   return {
     workshop,
     worksOnACopy: false,
+    sealed: true,
     workshopTools: [],
     workshopTurns: { begin: refused, changed: async () => [], end: async () => undefined },
   };

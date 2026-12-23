@@ -5,6 +5,7 @@ import {
 } from "../models/adapters/inference-hook.ts";
 import { providerSilenceLimits, watchedFetch } from "../models/health/timeouts.ts";
 import { localityOf } from "../models/policy/locality.ts";
+import { outsideProviderFor } from "../outside/provider.ts";
 import type { Provider } from "../provider.ts";
 import { AnthropicProvider } from "../providers/anthropic.ts";
 import { BedrockProvider } from "../providers/bedrock/bedrock.ts";
@@ -42,6 +43,9 @@ export class CredentialMaterialError extends Error {
 }
 
 export function providerFor(binding: InferenceBinding, options: AdapterOptions): Provider {
+  if (binding.protocol === "outside") {
+    return outsideProviderFor(binding.registration, binding.reference);
+  }
   const material = materialFor(binding, options.vault);
   const transport =
     localTransportFor(binding, material, options) ??
@@ -134,6 +138,8 @@ function transportFor(
         credentials: awsCredentials(binding, material),
         fetchFn: watched,
       });
+    case "outside":
+      return outsideProviderFor(registration, reference);
   }
 }
 

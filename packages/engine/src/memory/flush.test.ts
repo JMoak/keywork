@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scratchDirs } from "@keywork/shared/testing";
 import { describe, expect, it } from "vitest";
-import { messageText, textMessage } from "../messages.ts";
+import { withDeclaredCapabilities } from "../capabilities.ts";
+import { messageText, promptMessage, textMessage } from "../messages.ts";
 import { MockProvider, textTurn } from "../mock-provider.ts";
 import {
   compactionDue,
@@ -10,6 +11,7 @@ import {
   readContext,
   reserveCaps,
 } from "../session/context-budget.ts";
+import { recordingProvider } from "../testing/index.ts";
 import {
   backtrackFlushClause,
   botFlushClause,
@@ -58,6 +60,21 @@ describe("shouldFlush", () => {
 });
 
 describe("MemoryFlush", () => {
+  it("asks about a conversation that holds pictures with a note where each was, whatever the model takes", async () => {
+    const { store } = await openVault();
+    const asked = recordingProvider([textTurn("The keeper wants the title bar fixed.")]);
+    const flush = new MemoryFlush({ provider: withDeclaredCapabilities(asked), store });
+    const picture = { type: "image", mediaType: "image/png", data: "AAAA" } as const;
+
+    const outcome = await flush.flushNow([promptMessage("what is wrong here?", [picture])]);
+
+    expect(outcome).toMatchObject({ flushed: true, persisted: true });
+    expect(asked.requests[0]?.messages[0]?.parts).toEqual([
+      { type: "text", text: "what is wrong here?" },
+      { type: "text", text: "[A picture was here.]" },
+    ]);
+  });
+
   it("flushes a long conversation to the daily log and the fact survives into a new session", async () => {
     const { store, root } = await openVault();
     const flush = new MemoryFlush({

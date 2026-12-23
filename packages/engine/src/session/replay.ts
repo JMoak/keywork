@@ -1,5 +1,7 @@
 import type { EngineEvents, EventBus, TurnCompletion } from "../bus.ts";
+import { imageReferencesIn } from "../images.ts";
 import {
+  type ImageReference,
   type Message,
   messageText,
   type ToolCallPart,
@@ -56,7 +58,7 @@ function replayMessage(
 ): void {
   switch (message.role) {
     case "user":
-      replayUserText(bus, messageText(message), entryId);
+      replayUserText(bus, messageText(message), entryId, imageReferencesIn(message));
       return;
     case "assistant":
       replayAssistantMessage(bus, message, usage, pendingCalls, completion);
@@ -69,8 +71,18 @@ function replayMessage(
   }
 }
 
-function replayUserText(bus: EventBus<EngineEvents>, userText: string, entryId?: string): void {
-  bus.emit("turn.started", { userText, replay: true, ...(entryId !== undefined && { entryId }) });
+function replayUserText(
+  bus: EventBus<EngineEvents>,
+  userText: string,
+  entryId?: string,
+  images: readonly ImageReference[] = [],
+): void {
+  bus.emit("turn.started", {
+    userText,
+    replay: true,
+    ...(entryId !== undefined && { entryId }),
+    ...(images.length > 0 && { images }),
+  });
 }
 
 function replayAssistantMessage(

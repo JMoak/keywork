@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   CreatureProjectContext,
   type CreatureProjectContextOptions,
+  CreatureProjectError,
   type ProjectWorkRequest,
   type WorkspaceSessionRef,
 } from "./project-context.ts";
@@ -137,6 +138,53 @@ describe("project work and explicit discussion", () => {
     expect(start.mock.calls).toEqual([[request], [request]]);
     await context.unbind(slug, project);
     expect(await reopen().permitsWork(request)).toBe(false);
+  });
+
+  it("holds a request to the model and effort it first named, which a refused model leaves free", async () => {
+    const { context, reopen, start } = await fixture();
+    await context.bind(slug, project);
+    start.mockRejectedValueOnce(new CreatureProjectError("unusable-model", "house has no key"));
+    await expect(
+      context.run(slug, project, { ...input, model: "house/locked" }),
+    ).rejects.toMatchObject({ code: "unusable-model", message: "house has no key" });
+    start.mockRejectedValueOnce(new CreatureProjectError("unusable-mode", "it has none"));
+    await expect(context.run(slug, project, { ...input, mode: "bold" })).rejects.toMatchObject({
+      code: "unusable-mode",
+    });
+
+    const chosen = { ...input, model: "house/big", effort: "high" as const };
+    expect(await context.run(slug, project, chosen)).toEqual(thread);
+    expect(await reopen().run(slug, project, chosen)).toEqual(thread);
+    for (const other of [
+      input,
+      { ...chosen, model: "house/small" },
+      { ...chosen, effort: "low" },
+      { ...chosen, mode: "auto" },
+    ]) {
+      await expect(context.run(slug, project, other as typeof chosen)).rejects.toMatchObject({
+        code: "request-conflict",
+      });
+    }
+    expect(start).toHaveBeenCalledTimes(3);
+  });
+
+  it("knows a request written before a thread could name its model", async () => {
+    const { context, reopen, start, file } = await fixture();
+    await context.bind(slug, project);
+    const written = {
+      creature: { workspace: home, slug },
+      generation: "first",
+      kind: "thread",
+      project,
+      requestId: input.requestId,
+      digest: "1c245a778388ff6476194ab57d89a2d4466d6a769d96a8ba1cef6ba08a9c751d",
+      source: focus,
+      session: thread,
+    };
+    const { bindings } = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ bindings, requests: [written] }));
+    expect(await reopen().run(slug, project, input)).toEqual(thread);
+    expect(start).not.toHaveBeenCalled();
   });
 
   it("sends only explicit discussion text to the home conversation, leaving the IDE session as a reference", async () => {

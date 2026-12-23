@@ -1,4 +1,9 @@
-import type { ImagePart, ToolCallPart } from "../messages.ts";
+import {
+  carriesItsBytes,
+  type ImagePart,
+  type ImageReference,
+  type ToolCallPart,
+} from "../messages.ts";
 import { ProviderStreamError } from "./errors.ts";
 
 export interface ToolCallFragment {
@@ -50,6 +55,11 @@ export function parseToolArguments(raw: string): unknown {
 
 export function imageDataUrl(part: ImagePart): string {
   return `data:${part.mediaType};base64,${part.data}`;
+}
+
+/** Whatever asks a model loads a picture from its file first, so a bare reference is not sent. */
+export function loadedImages(part: ImagePart | ImageReference): ImagePart[] {
+  return carriesItsBytes(part) ? [part] : [];
 }
 
 const maxToolArgumentChars = 1_048_576;

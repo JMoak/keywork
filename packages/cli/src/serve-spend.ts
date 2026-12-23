@@ -9,6 +9,7 @@ import {
   modelReferenceOf,
   type Provider,
   type SessionEntry,
+  turnsCounted,
   type Usage,
   withTurnCost,
 } from "@keywork/engine";
@@ -35,7 +36,7 @@ export class SpendLedger {
     const key = spendKeyOf(agent.provider);
     rows.set(key, addTotals(rows.get(key), totalsOf(agent)));
     const models: ModelSpend[] = [...rows]
-      .map(([reference, totals]) => ({ reference, turns: turnsOf(totals.rollup), ...totals }))
+      .map(([reference, totals]) => ({ reference, turns: turnsCounted(totals.rollup), ...totals }))
       .filter((model) => model.turns > 0);
     const total = models.reduce<ModelTotals | undefined>(addTotals, undefined) ?? totalsOf(agent);
     const modelId = agent.modelId();
@@ -87,10 +88,6 @@ export function loggedCostNanos(
 
 function totalsOf(agent: Agent): ModelTotals {
   return { usage: agent.usage(), rollup: agent.cost() };
-}
-
-function turnsOf(rollup: CostRollup): number {
-  return rollup.pricedTurns + rollup.unpricedTurns;
 }
 
 function addTotals(left: ModelTotals | undefined, right: ModelTotals): ModelTotals {

@@ -14,12 +14,11 @@ export function deskRowOf(summary: SessionSummary, facts: DeskFacts): SessionRow
     ...summary,
     live: facts.live(summary.id),
     working: facts.working(summary.id),
-    waiting: waitingOn(summary.id, facts.asks),
+    waiting: waitingIn(facts.asks.filter((ask) => ask.sessionId === summary.id)),
     ...(changes !== undefined && { changes }),
   };
 }
 
-function waitingOn(sessionId: string, asks: readonly PendingAsk[]): WaitingAsks {
-  const pending = asks.filter((ask) => ask.sessionId === sessionId);
+export function waitingIn(pending: readonly PendingAsk[]): WaitingAsks {
   return { asks: pending.length, tools: [...new Set(pending.map((ask) => ask.tool))].sort() };
 }

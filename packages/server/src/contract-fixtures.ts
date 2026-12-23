@@ -4,6 +4,7 @@ import type {
   FeedChange,
   FeedFile,
   Grant,
+  ImageReference,
   Message,
   PairRecord,
   PendingPairing,
@@ -78,6 +79,13 @@ const call: ToolCallPart = {
 };
 
 const message: Message = { role: "assistant", parts: [{ type: "text", text: "done" }, call] };
+
+const picture: ImageReference = {
+  type: "image",
+  mediaType: "image/png",
+  bytes: 48213,
+  id: "9f2c1e0b7a6d5c4f3e2d1c0b9a8f7e6d",
+};
 
 const pendingPairing: PendingPairing = {
   pairingId: "p1",
@@ -396,6 +404,7 @@ const samples: Samples = {
   "turn.started": [
     { userText: "hi", entryId: "e1", origin: { kind: "external", client: "keywork-app" } },
     { userText: "Fix the failing test.", entryId: "e2", origin: { kind: "keeper" } },
+    { userText: "What is wrong in this window?", entryId: "e7", images: [picture] },
     {
       userText: "The keeper answered the question that waited while the engine was stopped: …",
       entryId: "e3",
@@ -412,6 +421,22 @@ const samples: Samples = {
       userText: "the keeper let you read from raw.githubusercontent.com from now on · try it again",
       entryId: "e4",
       origin: { kind: "reach", host: "raw.githubusercontent.com", sends: false },
+    },
+    {
+      userText: "The keeper answered the question that waited while the engine was stopped: …",
+      entryId: "e5",
+      origin: {
+        kind: "answer",
+        callId: "c5",
+        tool: "question",
+        verdict: "granted",
+        answers: { days: ["Sundays"] },
+      },
+    },
+    {
+      userText: 'Background command "bun test" completed (exit code 0)',
+      entryId: "e6",
+      origin: { kind: "program", agent: "claude" },
     },
   ],
   "turn.delta": [
@@ -437,6 +462,9 @@ const samples: Samples = {
         cacheMiss: { cause: "cold", missedTokens: 10 },
       },
     },
+    {
+      delta: { type: "done", usage: { inputTokens: 900, outputTokens: 40, billed: "plan" } },
+    },
   ],
   "turn.completed": [{ message, usage, delivery: "3f9c0a1b2c3d4e5f" }],
   "turn.interrupted": [{ message }],
@@ -446,6 +474,7 @@ const samples: Samples = {
     {
       queued: [
         { id: "q1", text: "next", behavior: "queue", origin: { kind: "external", client: "app" } },
+        { id: "q2", text: "and this one", behavior: "queue", images: [picture] },
       ],
     },
   ],
@@ -485,6 +514,45 @@ const samples: Samples = {
         rule: "default",
         rules: [],
         preview: { path: "src/a.ts", before: "one\n", after: "two\n" },
+      },
+    },
+    {
+      ask: {
+        tool: "question",
+        callId: "c5",
+        arguments: {},
+        rule: "default",
+        rules: [],
+        questions: [
+          {
+            id: "days",
+            text: "Which days take bookings?",
+            header: "Days",
+            choices: [{ label: "Sundays", detail: "Closed until now" }, { label: "Holidays" }],
+            many: true,
+            free: true,
+          },
+        ],
+      },
+    },
+    {
+      ask: {
+        tool: "bash",
+        callId: "c8",
+        arguments: { command: "npm install" },
+        rule: "outside",
+        rules: [],
+        reason: "It has to reach the registry.",
+        choices: [
+          { id: "accept", label: "Allow", verdict: "granted" },
+          {
+            id: "acceptForSession",
+            label: "Allow for this session",
+            note: "It does not ask about this command again in this session.",
+            verdict: "granted",
+          },
+          { id: "decline", label: "Decline", verdict: "denied" },
+        ],
       },
     },
   ],
@@ -528,6 +596,28 @@ const samples: Samples = {
         gate: "quiet",
         scope: "session",
         asked: false,
+      },
+    },
+    { decision: { tool: "bash", callId: "c6", verdict: "granted", gate: "outside", asked: false } },
+    {
+      decision: {
+        tool: "question",
+        callId: "c5",
+        verdict: "granted",
+        gate: "user",
+        asked: true,
+        answers: { days: ["Sundays"] },
+      },
+    },
+    {
+      decision: {
+        tool: "bash",
+        callId: "c8",
+        verdict: "granted",
+        gate: "user",
+        scope: "once",
+        asked: true,
+        choice: "acceptForSession",
       },
     },
   ],
@@ -604,6 +694,7 @@ const samples: Samples = {
       model: "anthropic/claude",
       thinking: true,
       effort: "high",
+      mode: "auto",
       title: "first",
       leafId: "e9",
       arc: "launch",
@@ -1234,7 +1325,7 @@ const samples: Samples = {
         delivery: "delivered",
         verified: null,
         reason: null,
-        usage: { inputTokens: 1200, outputTokens: 300 },
+        usage: { inputTokens: 1200, outputTokens: 300, planTokens: 1500 },
         cost: { usd: 0.004 },
         output: "routines/outputs/wren/triage/2026-11-05T08-00-00.000Z.md",
         notify: { tier: "digest", at: "2026-11-05T08:01:12.000Z" },
@@ -1346,7 +1437,11 @@ const samples: Samples = {
       qualified: "0.54.1",
     },
   ],
-  "models.changed": [{ node: "spark-ad4d", reason: "probe" }],
+  "models.changed": [
+    { node: "spark-ad4d", reason: "probe" },
+    { node: "spark-ad4d", reason: "agents" },
+  ],
+  "jobs.changed": [{}],
   "mesh.listener": [
     { change: "bound", address: "100.101.102.103", port: 47800 },
     { change: "unbound", address: "100.101.102.103", reason: "address-gone" },

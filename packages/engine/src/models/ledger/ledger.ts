@@ -83,6 +83,7 @@ export function emptyUsageTotals(): UsageLedgerTotals {
 
 function flagsOf(usage: NormalizedUsage | null): UsageLedgerFlag[] {
   if (usage === null) return ["usage-missing"];
+  if (usage.billed === "plan") return [];
   return usage.costSource === null ? ["unpriced"] : [];
 }
 
@@ -106,6 +107,7 @@ function addEntry(totals: UsageLedgerTotals, entry: UsageLedgerEntry): UsageLedg
     output: totals.output + usage.output,
     reasoning: totals.reasoning + (usage.reasoning ?? 0),
   };
+  if (usage.billed === "plan") return counted;
   if (usage.cost === null || usage.costSource === null) {
     return { ...counted, unpricedTurns: totals.unpricedTurns + 1 };
   }

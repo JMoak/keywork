@@ -1,7 +1,15 @@
 import type { MemoryDecision } from "./memory/decider.ts";
-import type { Message, SpillReference, ToolCallPart, ToolFact, Usage } from "./messages.ts";
+import type {
+  ImageReference,
+  Message,
+  SpillReference,
+  ToolCallPart,
+  ToolFact,
+  Usage,
+} from "./messages.ts";
 import type { FallbackTrigger } from "./models/policy/fallback.ts";
 import type { ModelClass } from "./models/policy/types.ts";
+import type { QuestionAnswers } from "./outside/types.ts";
 import type { TurnDelta } from "./provider.ts";
 import type { ProviderResume, ProviderWait } from "./providers/retry.ts";
 import type {
@@ -35,6 +43,7 @@ export interface AnswerOrigin {
   verdict: "granted" | "denied";
   reason?: DenyReason;
   note?: string;
+  answers?: QuestionAnswers;
 }
 
 export interface ReachOrigin {
@@ -43,12 +52,19 @@ export interface ReachOrigin {
   sends: boolean;
 }
 
+/** An agent program went on by itself, because something it had left running was done. */
+export interface ProgramOrigin {
+  kind: "program";
+  agent: string;
+}
+
 export type PromptOrigin =
   | ExternalOrigin
   | CreatureOrigin
   | KeeperOrigin
   | AnswerOrigin
-  | ReachOrigin;
+  | ReachOrigin
+  | ProgramOrigin;
 
 export interface ModelFallback {
   class: ModelClass;
@@ -63,6 +79,7 @@ export interface QueuedPrompt {
   text: string;
   behavior: SendBehavior;
   origin?: PromptOrigin;
+  images?: readonly ImageReference[];
 }
 
 export type ChildOutcome = "completed" | "interrupted" | "failed" | "denied";
@@ -93,7 +110,12 @@ export interface TurnCompletion {
 }
 
 interface LiveEvents {
-  "turn.started": { userText: string; entryId?: string; origin?: PromptOrigin };
+  "turn.started": {
+    userText: string;
+    entryId?: string;
+    origin?: PromptOrigin;
+    images?: readonly ImageReference[];
+  };
   "turn.delta": { delta: TurnDelta };
   "turn.completed": { message: Message; usage: Usage } & TurnCompletion;
   "turn.interrupted": { message: Message };

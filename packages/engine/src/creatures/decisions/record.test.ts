@@ -92,6 +92,7 @@ describe("recordKeeperVerdict", () => {
       [{ ...denied(ask), gate: "headless" as const }, "not-a-keeper-verdict"],
       [{ ...granted(ask, "session"), asked: false }, "not-a-keeper-verdict"],
       [{ ...granted(ask), callId: "another-call" }, "mismatched-ask"],
+      [{ ...granted(ask), gate: "outside" as const, asked: false }, "not-a-keeper-verdict"],
       [denied(ask, "not-now"), "not-now"],
     ] as const;
     for (const [decision, reason] of skips) {
@@ -101,6 +102,20 @@ describe("recordKeeperVerdict", () => {
       });
     }
     await expect(readFile(keeperLedgerPath(nodeState), "utf8")).rejects.toThrow();
+  });
+
+  it("learns nothing from the answer to a question, which is no judgment of a call", async () => {
+    const nodeState = await scratchNode();
+    const ask = {
+      ...bashAsk("npm test"),
+      questions: [{ id: "days", text: "Which days?", choices: [{ label: "Sundays" }] }],
+    };
+    const answered = answeredAsk(ask, { ...granted(ask), answers: { days: ["Sundays"] } });
+
+    expect(await recordKeeperVerdict(answered, { nodeState })).toEqual({
+      recorded: false,
+      reason: "question",
+    });
   });
 
   it("records each call once", async () => {

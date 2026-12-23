@@ -26,6 +26,7 @@ import {
   type NeedsYouItem,
   oneLineOf,
   type PromptOrigin,
+  questionLineOf,
   type RunRow,
   type SaidLine,
   type SetOut,
@@ -131,6 +132,10 @@ export function visitingFeedOf(feed: CreatureFeed): Subscribed<void> {
   };
 }
 
+export function holdsVisits(feed: CreatureFeed): boolean {
+  return feed.keysWhere((work) => work.visitor !== undefined).length > 0;
+}
+
 interface PendingTurn {
   turn: string | null;
   title: string;
@@ -143,7 +148,7 @@ class FeedFollower {
   private readonly pending = new Map<string, PendingTurn>();
   private readonly deliveries = new Map<string, CreatureDelivery>();
   private readonly replies = new Map<string, string>();
-  private readonly asked = new Map<string, { tool: string; arguments: unknown }>();
+  private readonly asked = new Map<string, string>();
   private readonly needs = new Map<string, ReadonlySet<string>>();
   private readonly heldRuns = new Set<string>();
   private readonly questions = new Map<string, ReadonlySet<string>>();
@@ -273,7 +278,8 @@ class FeedFollower {
         return;
       case "gate.ask": {
         const { ask } = payload as WirePayload<"gate.ask">;
-        remember(this.asked, ask.callId, { tool: ask.tool, arguments: ask.arguments });
+        const question = questionLineOf(ask.questions ?? []);
+        remember(this.asked, ask.callId, askLineOf(ask.tool, ask.arguments, question));
         return;
       }
       case "creature.ledger":
@@ -440,8 +446,7 @@ class FeedFollower {
   }
 
   private askWaiting(entry: CreatureLedgerEntry, callId: string, tool: string): Waiting {
-    const asked = this.asked.get(callId);
-    const line = asked === undefined ? entry.title : askLineOf(asked.tool, asked.arguments);
+    const line = this.asked.get(callId) ?? entry.title;
     return { key: waitKeyOf(entry), needs: { kind: "ask", callId, tool }, tier: "interrupt", line };
   }
 
@@ -865,7 +870,7 @@ function engine(text: string): SaidLine {
 }
 
 function carriesOn(origin: PromptOrigin | undefined): boolean {
-  return origin?.kind === "answer" || origin?.kind === "reach";
+  return origin?.kind === "answer" || origin?.kind === "reach" || origin?.kind === "program";
 }
 
 function turnKey(session: string, turn: string | null): string {

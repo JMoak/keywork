@@ -102,8 +102,9 @@ describe("threadRunner", () => {
   it("reports a stop it asked for as stopped and an interruption it did not as failed", async () => {
     const stopped = fakeHost();
     const handle = await threadRunner(stopped.host).start(request, recordingSignals().signals);
+    stopped.signal({ kind: "spend", costUsd: null, planTokens: 125 });
     await handle.stop();
-    expect((await handle.finished).ended).toBe("stopped");
+    expect(await handle.finished).toMatchObject({ ended: "stopped", planTokens: 125 });
 
     const interrupted = fakeHost();
     const other = await threadRunner(interrupted.host).start(request, recordingSignals().signals);

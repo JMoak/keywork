@@ -12,6 +12,7 @@ import {
   capabilityLearningFileIn,
   carriesUsage,
   costNanosOf,
+  coveredByPlan,
   createTailnet,
   type Decider,
   defaultTransport,
@@ -28,6 +29,7 @@ import {
   modelAcknowledgementsFile,
   modelBenchDir,
   type NormalizedUsage,
+  type OutsideAgents,
   type PolicyEnvironment,
   type ProbeHttp,
   type Provider,
@@ -55,6 +57,7 @@ import { toError } from "@keywork/shared";
 import { type HouseMeshConsole, houseMeshConsole, nodeWorkshops } from "./node/compose.ts";
 import { readNodeConfig } from "./node/config.ts";
 import { nodePaths, workspaceStateDir } from "./node/paths.ts";
+import { type AgentReports, followAgentReports } from "./serve-agent-reports.ts";
 import { type AskingTheServer, conversationModel } from "./serve-conversation-model.ts";
 import { configuredModels } from "./serve-models.ts";
 
@@ -67,6 +70,7 @@ export interface ServedNodeOptions {
   modelProbe?: ProbeHttp | undefined;
   inventory?: NodeInventorySeams | undefined;
   now?: (() => Date) | undefined;
+  outsideAgents?: OutsideAgents | undefined;
   // The tailnet the mesh reads this machine's identity from; its own tailscaled when left out.
   tailnet?: Tailnet | undefined;
 }
@@ -96,6 +100,7 @@ export interface ServedNode {
   usage: TurnUsage;
   mesh: HouseMeshConsole | undefined;
   learning: KeptCapabilities;
+  agents: AgentReports | undefined;
 }
 
 export interface TurnUsage {
@@ -107,6 +112,7 @@ export interface TurnUsage {
 export interface CreatureDay {
   sessions: readonly string[];
   costNanos: number | null;
+  planTokens?: number;
 }
 
 export interface MeteredTurn {
@@ -143,6 +149,13 @@ export async function servedNode(options: ServedNodeOptions): Promise<ServedNode
     capabilityOf: probedCapabilities(capabilities),
     refusalOf: unacknowledgedLicense(licenses, slate),
   };
+  const agents =
+    options.outsideAgents === undefined
+      ? undefined
+      : followAgentReports({
+          agents: options.outsideAgents,
+          changed: () => log.record("", "models.changed", { node: machine, reason: "agents" }),
+        });
   const configured = configuredModels(
     stewardedInventory(inventory, {
       licenses,
@@ -167,6 +180,10 @@ export async function servedNode(options: ServedNodeOptions): Promise<ServedNode
         return bound.ok && bindingCapabilities(bound.binding, policy).tools.known;
       },
       answers: (endpoint, headers) => inventory.answers(endpoint, headers),
+      agents: () => {
+        void agents?.check();
+        return agents?.latest();
+      },
       conversation:
         options.inventory === undefined
           ? undefined
@@ -189,9 +206,24 @@ export async function servedNode(options: ServedNodeOptions): Promise<ServedNode
     ask: configured.ask,
     reach: configured.reach,
     policy,
-    usage: await usageLedgerAt(join(workspaceState, "usage"), machine, options),
+    usage: noticingPlans(
+      await usageLedgerAt(join(workspaceState, "usage"), machine, options),
+      agents,
+    ),
     mesh: await meshConsoleFor(state, options),
     learning,
+    agents,
+  };
+}
+
+function noticingPlans(usage: TurnUsage, agents: AgentReports | undefined): TurnUsage {
+  if (agents === undefined) return usage;
+  return {
+    ...usage,
+    record: (turn) => {
+      usage.record(turn);
+      if (coveredByPlan(turn.usage)) void agents.check();
+    },
   };
 }
 
@@ -278,16 +310,23 @@ export function normalizedUsageOf(usage: Usage, model: string | undefined): Norm
     ...replyTimingOf(usage),
     cost: nanos === undefined ? null : nanos / nanosPerDollar,
     costSource: nanos === undefined ? null : costSourceOf(usage),
+    ...(usage.billed !== undefined && { billed: usage.billed }),
   };
 }
 
 export function spentNanos(entries: readonly UsageLedgerEntry[]): number | null {
+  const paid = entries.filter(({ usage }) => usage?.billed !== "plan");
+  if (paid.length === 0 && entries.length > 0) return null;
   let nanos = 0;
-  for (const { usage } of entries) {
+  for (const { usage } of paid) {
     if (usage === null || usage.cost === null) return null;
     nanos += Math.round(usage.cost * nanosPerDollar);
   }
   return nanos;
+}
+
+export function planTokensIn(entries: readonly UsageLedgerEntry[]): number {
+  return entries.reduce((total, { usage }) => total + (usage === null ? 0 : planTokens(usage)), 0);
 }
 
 const localAddress = "127.0.0.1";
@@ -300,6 +339,12 @@ function benchOpenersOver(
   return options.inventory === undefined
     ? [local]
     : [local, registryBenchOpener(options.inventory)];
+}
+
+function planTokens(usage: NormalizedUsage): number {
+  if (usage.billed !== "plan") return 0;
+  const written = usage.cacheWrite.reduce((total, { tokens }) => total + tokens, 0);
+  return usage.inputUncached + usage.cacheRead + written + usage.output;
 }
 
 function costSourceOf(usage: Usage): CostSource {
@@ -343,9 +388,11 @@ async function usageLedgerAt(
       const entries = (await everyWorkspaceDay(workspaces, date)).filter(
         (entry) => entry.creature === creature && dayOf(entry.at) === date,
       );
+      const covered = planTokensIn(entries);
       return {
         sessions: [...new Set(entries.flatMap((entry) => entry.session ?? []))],
         costNanos: spentNanos(entries),
+        ...(covered > 0 && { planTokens: covered }),
       };
     },
     flush: () => written,

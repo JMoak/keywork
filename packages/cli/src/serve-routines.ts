@@ -10,6 +10,7 @@ import {
   messageText,
   type PermissionAsk,
   type PermissionDecision,
+  planTokensOf,
   type RoutineEventSink,
   type RoutineEvents,
   type RoutineEventType,
@@ -195,13 +196,18 @@ export class ThreadWatch {
 
   private metered(delta: TurnDelta): PendingSignal | undefined {
     if (delta.type !== "done") return undefined;
+    const planTokens = (this.usage.planTokens ?? 0) + planTokensOf(delta.usage);
+    const covered = planTokens > 0 ? { planTokens } : {};
     this.usage = {
       inputTokens: this.usage.inputTokens + delta.usage.inputTokens,
       outputTokens: this.usage.outputTokens + delta.usage.outputTokens,
+      ...covered,
     };
     return async () => {
       const costUsd = await this.costUsd();
-      return costUsd === null ? undefined : { kind: "spend", costUsd };
+      return costUsd === null && planTokens === 0
+        ? undefined
+        : { kind: "spend", costUsd, ...covered };
     };
   }
 

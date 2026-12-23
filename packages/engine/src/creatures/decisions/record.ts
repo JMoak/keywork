@@ -67,6 +67,7 @@ export type SkipReason =
   | "not-a-keeper-verdict"
   | "mismatched-ask"
   | "not-now"
+  | "question"
   | "already-recorded"
   | "unavailable";
 
@@ -160,6 +161,7 @@ export function keeperTagsOf(call: KeeperCall, facts: AskFacts): string[] {
 function skipReasonOf({ ask, decision }: AnsweredAsk): SkipReason | undefined {
   if (!isKeeperVerdict(decision)) return "not-a-keeper-verdict";
   if (decision.callId !== ask.callId) return "mismatched-ask";
+  if (ask.questions !== undefined) return "question";
   if (decision.verdict === "denied" && decision.reason === "not-now") return "not-now";
   return undefined;
 }

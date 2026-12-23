@@ -1,10 +1,11 @@
 import { homedir } from "node:os";
-import type {
-  Agent,
-  BotDefinition,
-  PermissionResolver,
-  Provider,
-  SessionStore,
+import {
+  type Agent,
+  type BotDefinition,
+  isOutsideProvider,
+  type PermissionResolver,
+  type Provider,
+  type SessionStore,
 } from "@keywork/engine";
 import {
   type KeyworkConfig,
@@ -23,10 +24,12 @@ import {
   closeExtensionHost,
   composeAgents,
   composeWorkspace,
+  type ProgramGoesOn,
   sessionReasonFor,
 } from "./compose.ts";
 import { citationTrail } from "./memory.ts";
 import type { MemoryDeciderSetup } from "./memory-decider.ts";
+import type { OutsideHosting } from "./serve-outside.ts";
 import { sweepFlushFor } from "./session-settle.ts";
 import { boundSessionCounts } from "./sessions/ports.ts";
 import {
@@ -52,12 +55,14 @@ export interface ServedWorkspaceOptions {
   models?: ModelCapabilitiesConfig | undefined;
   lsp?: LspConfig | undefined;
   sandbox?: KeyworkConfig["sandbox"] | undefined;
+  outside?: OutsideHosting | undefined;
   memoryDecider?: MemoryDeciderSetup | undefined;
   checkpoints: "on" | "off";
   checkpointsGitDir?: string | undefined;
   notice(text: string): void;
   storeOf(sessionId: string): SessionStore | undefined;
   liveStores(): Iterable<SessionStore>;
+  programGoesOn?: ProgramGoesOn | undefined;
   onReleased?: ((sessionId: string) => void) | undefined;
   onChildAttached?: ((child: SessionStore, agent: Agent) => void) | undefined;
   onChildReleased?: ((childId: string) => void) | undefined;
@@ -104,13 +109,13 @@ export async function composeServedWorkspace(
   const children = new Map<string, SessionStore>();
   const storeOf = (sessionId: string): SessionStore | undefined =>
     options.storeOf(sessionId) ?? children.get(sessionId);
-  const closingProviderAmong = (sessionIds: readonly string[]): Provider =>
-    options.closingProvider ??
-    sessionIds
-      .map((sessionId) => agents.providerOf(sessionId))
-      .find((provider) => provider !== undefined) ??
-    options.provider;
-  const closingProviderFor = (arc: string): Provider =>
+  const closingProviderAmong = (sessionIds: readonly string[]): Provider | undefined =>
+    [
+      options.closingProvider,
+      ...sessionIds.map((sessionId) => agents.providerOf(sessionId)),
+      options.provider,
+    ].find((provider) => provider !== undefined && !isOutsideProvider(provider));
+  const closingProviderFor = (arc: string): Provider | undefined =>
     closingProviderAmong(arcs.bindings.sessionsBoundTo(arc));
   const arcs = arcService({
     cwd,
@@ -142,6 +147,13 @@ export async function composeServedWorkspace(
     citations,
     thinking: options.thinking,
     notice,
+    ...(options.outside !== undefined && {
+      outside: {
+        hosting: options.outside,
+        trusted: projectTrusted,
+        goOn: options.programGoesOn,
+      },
+    }),
     delegation: {
       storeOf,
       attach: (child, agent) => {

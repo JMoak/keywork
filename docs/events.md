@@ -115,6 +115,150 @@ token, total time and tokens a second. A reply cut short by a stop or a failure 
 what its provider had reported for it by then, in the session's cost and the usage rows;
 Anthropic reports a reply's input at its start, other providers only at its end.
 
+Since contract 1.47 a window can show the keeper's work and the plans he already pays for, and put
+work on them. `GET /jobs` lists every conversation of a home, those in its bound projects included,
+and `jobs.changed` says when to read it again. A creature's project thread can be started on a
+`model` and an `effort`; a model the project cannot use is refused with `422` and
+`code: "unusable-model"` before any thread is made, and a thread put on a model that has since gone
+fails its turns in a sentence until another is chosen, never moving to the server's own model.
+`GET /permissions` names the `preset` in force. `GET /models` lists `agents`. An ask can carry
+`questions` and take `answers`. A turn a plan covered is marked `billed: "plan"` and never priced.
+
+An agent program that works for a creature keeps its own tools and its own way of asking. It follows
+the keeper's settings for it, or the `mode` he gave the conversation (`mode` on the thread call,
+`POST /sessions/{id}/mode`, one of `agents[].modes`), and the engine adds no question of its own. What
+the program asks reaches him as an ask with `rule: "outside"`, the program's `reason` and the answers
+it takes as `choices`; `POST /asks/{callId}` takes the one he picked as `choice`. A step it did not ask
+about is recorded by the gate `outside`. A rule of his that denies, and a bot's
+`tools`, still refuse.
+
+An agent program can go on by itself when something it left running is done. The engine opens a turn
+for that, with the program's own line about what finished as its text and `origin.kind` `program`, so
+that its words, its steps and its requests reach the keeper as they happen. When a message of his is
+already on its way, the program's work is part of that turn instead.
+
+What that means for a client or an engine that is not on 1.47:
+
+- **A client built for an older 1.x** attaches and keeps working; every field and event above is one
+  it can ignore. An ask with `questions` looks to it like any other: declining works, and granting
+  without `answers` is refused with `400` and a sentence while the ask stays open, so nothing is
+  answered for the keeper. An ask with `choices` works with a `verdict` alone: granting is the
+  program's plain allow, once, and declining its plain decline. Its `rules` are empty, so `session`
+  and `workspace` are refused for it as they are for a `write`. A decision by the gate `outside` had
+  no `gate.ask` before it and is always granted. A session a plan covered has no `costNanos`, like any
+  session without a known price.
+- **A client built for 1.47 on an older engine** gets `404` from `GET /jobs` and reads `GET /sessions`
+  on each server instead. `agents` and `preset` are absent, asks carry no `questions` and no
+  `choices`, `POST /sessions/{id}/mode` is a `404`, and `model`, `effort` or `mode` on the thread call
+  is a `400`, so it reads the contract version first and leaves them out.
+- **A home and its projects** read each other only on the same release, as before. While one has been
+  updated and the other still runs the old one, the project is listed with `answering: false`.
+- **Going back to an older engine** needs no step first: no file was migrated and none is unreadable
+  to it. It ignores what it does not know, which shows in four places. A question still open is
+  offered as a plain yes or no, and allowing it tells the creature it was allowed without telling it
+  the answer, so answer open questions before going back, or decline them after. A session's past
+  turns that a plan covered are priced as if paid for by the token where their model has a known
+  price. A decision by the gate `outside` is exported as `by: "rule"`. The `mode` of a conversation is
+  not read, and no program works there for it to matter. A creature or a thread put on
+  an agent program's model finds no such provider: a creature's turns fail in a sentence until
+  another model is chosen, and a project thread moves to the server's own model with a line in the
+  serve log, so put such threads on another model before going back. `project-jobs.json` in the
+  home's workspace state is what bound projects last answered; only 1.47 reads it, and deleting it
+  loses nothing a project cannot answer again.
+
+Since contract 1.48 the keeper can send pictures with his words. `POST /sessions/{id}/prompt` and
+`POST /creatures/{slug}/projects/{project}/threads` take `images`: at most 8, each `{ mediaType,
+data }` with `mediaType` one of `image/png`, `image/jpeg`, `image/gif` or `image/webp` and `data` the
+picture's bytes in base64 with no `data:` prefix, at most 5 MiB once decoded and really a picture of
+that kind. `text` may be empty only beside at least one picture. A body that breaks one of these is
+refused with `400` and one sentence naming the picture and what is wrong with it. The pictures go to
+the model with the words: to an agent program in the message it is given, when a turn starts and
+when a message steers one under way, and to any other model as image parts of the user message. A
+message that waits in the queue keeps its pictures until its turn.
+
+A model that takes no pictures (one declared text-only, or not declared at all) refuses a message
+that carries some before anything is queued or set aside: `422` with a sentence naming the model, as
+`{ error, refused: "images" }` for a prompt and `{ error, code: "unusable-images" }` for a thread,
+which then makes no thread. A conversation that already holds pictures keeps working on such a
+model. In what that model is sent, each earlier picture is left out and the line `[A picture was
+here. This model cannot see pictures.]` stands in its place; the log is not changed, so a model that
+takes pictures is sent them again.
+
+A reader is never sent a picture's bytes with a message. Wherever a message is told (`messages` of
+`GET /sessions/{id}`, `message` entries of `GET /sessions/{id}/entries`), each picture is `{ type:
+"image", mediaType, bytes, id }`: `bytes` is its size once decoded and `id` names it within its
+session. `turn.started`, each prompt in `queue.changed` and the `202` of a prompt carry the same
+shape under `images` when there are pictures, and nothing when there are none.
+`GET /sessions/{id}/images/{imageId}` answers the picture itself: its bytes as the body and its
+`mediaType` as `content-type`. The same picture sent twice in a session has one `id`.
+
+Each picture is kept once for its session, as a file in a folder of that session's own beside its
+log (`<log name>.pictures/<id>.<kind>`, the `id` made from the picture's bytes), and the log keeps
+the message with the reference `{ type: "image", mediaType, bytes, id }`. Nothing else keeps one:
+no event, no log line. A picture is read from its file when a model is to be sent it and let go
+after. A compaction summary, what a memory flush keeps and the retelling an agent program is given
+when its own conversation is gone are words only, and a program whose conversation is begun anew is
+not sent the earlier pictures again. A log that an earlier engine wrote with a picture inline, as
+`{ type: "image", mediaType, data }`, still reads and works, and is left as it is.
+
+The files follow the conversation. A branch (`POST /sessions/{id}/fork`) gets its own copy of the
+pictures on its path. Forgetting or rewriting a message (`POST /sessions/{id}/forget`) takes its
+pictures out of the log for good, and removes each one's file unless another message of the session
+holds the same picture; its words stay as the transcript's record, and a message that held nothing
+but pictures keeps one line saying so. A removed session's picture folder goes where its log goes:
+into the trash, back on a restore, and away for good when it is discarded. An export embeds them.
+When a picture's file is missing or cut short, the conversation goes on: the messages still tell
+the reference, `GET /sessions/{id}/images/{imageId}` answers `404` with a sentence, and a model is
+sent the line `[A picture was here. Its file is missing.]` in its place. An agent program keeps
+its own history of the conversation, which holds what it was sent and is not the engine's to change.
+
+Since contract 1.48 an agent program is also left more to itself. Codex is sent an `effort` only
+when the keeper chose one its model takes. With none chosen the turn carries none and Codex works at
+the effort its own settings give, as Claude does; `startingEffort` tells what that is and is never
+sent. A request of Codex to change files that it did not describe first reaches the keeper as an ask
+for the tool `file_change`, with the request's `reason`, the folder it wants to write under as
+`arguments.root` when it names one, and Codex's own answers as `choices`. A conversation that
+carries a mode its program does not have goes on in the mode it is in: nothing is changed, no turn
+fails, and an `extension.notice` names the mode once for as long as the program stays up.
+
+A turn that a limit of the keeper's plan stopped fails with an `engine.error` whose `error.name` is
+`LimitReachedError`. Its message keeps the program's own words and ends, when the program or its
+plan reading says so, with `That limit (<window>) starts again at <yyyy-mm-dd hh:mm zone>` in the
+time zone of the engine's machine. The case is known by the program's own mark and never by its
+words: `codexErrorInfo: "usageLimitExceeded"` on Codex's failed turn, and `error: "rate_limit"` on
+Claude's reply while a plan pays. Claude names the window and the time itself; for Codex they are
+read from `agents[].plan`, which is read once more when it shows no full window. Nothing waits and
+nothing is tried again.
+
+Use is called covered by a plan only when its program says so. Codex's is `billed: "plan"` when its
+account is signed in with ChatGPT on a plan that does not charge by use, carries no `billed` when it
+is signed in with a key or through a cloud provider, and is `billed: "unknown"` when the account
+does not say. Use marked `"unknown"` is never priced, not even at list rates:
+`GET /sessions/{id}/cost` counts its turns in `rollup.unpricedTurns` and, of those, in
+`rollup.unknownBillingTurns`, and `basis` says how many turns were paid in a way their program did
+not say.
+
+What that means for a client or an engine that is not on 1.48:
+
+- **A client built for an older 1.x** attaches and keeps working. `images` on `turn.started` and on a
+  queued prompt are fields it can ignore. A picture in a message has `bytes` and `id` where it had
+  `data`, so a client that drew pictures from `data` draws none until it asks for them by `id`.
+  Use marked `billed: "unknown"` looks to it like use no plan covered and nobody priced: it counts
+  among the unpriced turns and the session has no `costNanos`. An ask for `file_change` is an ask
+  like any other.
+- **A client built for 1.48 on an older engine** reads the contract version first and sends no
+  pictures there: `images` on a prompt is ignored and the words are sent alone, a prompt of pictures
+  alone is a `400`, `images` on the thread call is a `400`, and
+  `GET /sessions/{id}/images/{imageId}` is a `404`. A picture the terminal pasted reads there as
+  `{ type: "image", mediaType, data }` with its bytes in `data`.
+- **Going back to an older engine** is safe for every conversation that holds no picture sent
+  through 1.48, and for pictures the older terminal pasted, which stay inline. A conversation that
+  holds a picture kept as a file opens there and reads, but the older engine takes the reference
+  for a picture with no bytes: every turn of that conversation fails (a model that takes pictures
+  refuses the request, one that takes none is refused by the engine) until the message is forgotten
+  there. The picture folders are left alone by an older engine: it neither reads nor removes them,
+  so a session removed there leaves its folder behind.
+
 Within a major, changes are additive. A route, an operation id, a response field or an event
 name that exists in `1.x` keeps existing and keeps its meaning through every later `1.y`.
 A payload field documented here keeps its name and type. New routes, new optional fields and
@@ -183,7 +327,8 @@ Fires when a prompt begins its turn, after the user message joins the context.
 |---|---|---|
 | `userText` | `string` | The prompt text. |
 | `entryId` | `string`, optional | The id of the prompt's session entry: present on replay of a stored user message, and live under `keywork serve`, which writes the entry before the event fires (since contract 1.7). A host that keeps no session log leaves it out. |
-| `origin` | `PromptOrigin`, optional | `{ kind: "external", client }` when the prompt came through `POST /sessions/{id}/inject` on `keywork serve`; `{ kind: "creature", creature, thread }` when it is the one-line summary a creature's finished thread sent to the creature's conversation (`thread` is that session's id; since contract 1.8); `{ kind: "keeper" }` when it is the keeper's own words sent from the home to a creature's thread in a bound project (since contract 1.41; it was `external` with a `creature-<uuid>` client); `{ kind: "answer", callId, tool, verdict, reason?, note? }` when it is the keeper's answer to a question that waited through a stop, carried to the turn that moves the work on: `callId` and `tool` name the call asked about, `verdict` is `granted` (always once) or `denied`, with the denial's `reason` and the keeper's `note` when given, so a client draws `you allowed it once` from these fields and never the text the creature was told (since contract 1.41); `{ kind: "reach", host, sends }` when it is the follow-on turn a sealed creature gets when the keeper lets its workshop reach a host it was refused (a `gates-valid` question of `GET /creatures/{slug}/promises`): `sends` is `true` when he let it send there and `false` when he let it read from there, so a client draws `you let it read from <host>` from these fields and never the line the creature was told; the frame written just before the prompt carries the same origin, and the turn's delivery is titled by the request the creature was working on when the host was refused (since contract 1.42); absent for a typed prompt. |
+| `images` | `ImageReference[]`, optional | The pictures sent with the prompt, each `{ type: "image", mediaType, bytes, id }` and never its bytes: `bytes` is the picture's size once decoded, and `GET /sessions/{id}/images/{imageId}` answers the picture by `id`. Absent when the prompt carries none (since contract 1.48). |
+| `origin` | `PromptOrigin`, optional | `{ kind: "external", client }` when the prompt came through `POST /sessions/{id}/inject` on `keywork serve`; `{ kind: "creature", creature, thread }` when it is the one-line summary a creature's finished thread sent to the creature's conversation (`thread` is that session's id; since contract 1.8); `{ kind: "keeper" }` when it is the keeper's own words sent from the home to a creature's thread in a bound project (since contract 1.41; it was `external` with a `creature-<uuid>` client); `{ kind: "answer", callId, tool, verdict, reason?, note?, answers? }` when it is the keeper's answer to a question that waited through a stop, carried to the turn that moves the work on: `callId` and `tool` name the call asked about, `verdict` is `granted` (always once) or `denied`, with the denial's `reason` and the keeper's `note` when given, and `answers` when the request carried `questions` (since contract 1.47), so a client draws `you allowed it once` from these fields and never the text the creature was told (since contract 1.41); `{ kind: "reach", host, sends }` when it is the follow-on turn a sealed creature gets when the keeper lets its workshop reach a host it was refused (a `gates-valid` question of `GET /creatures/{slug}/promises`): `sends` is `true` when he let it send there and `false` when he let it read from there, so a client draws `you let it read from <host>` from these fields and never the line the creature was told; the frame written just before the prompt carries the same origin, and the turn's delivery is titled by the request the creature was working on when the host was refused (since contract 1.42); `{ kind: "program", agent }` when an agent program (`claude`) went on by itself because something it had left running was done: nobody said the text, which is the program's own line about what finished (`Background command "bun test" completed (exit code 0)`), the frame written just before the prompt carries the same origin, and the turn's delivery is titled by the request it belongs to (since contract 1.47); absent for a typed prompt. |
 
 On replay, a compaction or branch summary also fires `turn.started` with the summary as
 `userText`, so the transcript shows where history was folded. A memory flush never fires it:
@@ -225,7 +370,7 @@ Fires when an assistant message ends with no tool calls to run.
 | Field | Type | Meaning |
 |---|---|---|
 | `message` | `Message` | The final assistant message (`role`, `parts`). |
-| `usage` | `Usage` | `inputTokens`, `outputTokens`, optional `cacheCreationInputTokens`, `cacheReadInputTokens`, `costUsd`. |
+| `usage` | `Usage` | `inputTokens`, `outputTokens`, optional `cacheCreationInputTokens`, `cacheReadInputTokens`, `costUsd`, and `billed`: `"plan"` when a plan the keeper already pays for covered these tokens (since contract 1.47). Such usage is never priced, whatever its model: not in a session's cost, a report, or a chore's dollar budget. Reports count its tokens instead. `"unknown"` (since contract 1.48) when the agent program that did the work did not say how it is paid; that is never priced either, and counts as a turn without a price. |
 | `delivery` | `string \| null`, optional | Whether this turn made a delivery to the storehouse (see `creature.deliveries`): the delivery's id when it did, `null` when it did not. Under `keywork serve` it is on every live turn of a creature's own conversation, of one of its threads and of a creature's thread in a bound project (on that project's server; the home shelves it under the same id). Only work is a delivery: a turn delivers when it changed files (or, where the server cannot see which files changed, ran a tool that writes), and a thread of its own the creature sent away to do work also delivers when it first finishes; a plain reply never delivers, at home or in a project, and a ledger entry's short conversation is always `null` (since contract 1.41; a project thread's every finished turn delivered before). A turn that carries on one the engine stopped in (an `answer` origin) lists the files of both. The delivery is recorded, and its `creature.deliveries` fires, before this event. The turn's own record in the session log keeps it (`turn_facts`), so a replay carries it exactly as the live event did, and `GET /sessions/{id}` gives it on the turn's `outcomes` mark for a client that replays from there; a delivery that has since folded out of the storehouse still counts. Absent on a chore run's turn, whose delivery the run decides (`routine.finished` with `run.delivery: "delivered"`, followed at once by `creature.deliveries`), on any session of no creature, on a turn completed before contract 1.41, and from a host that keeps no storehouse. Since contract 1.41. |
 
 ### turn.interrupted
@@ -267,7 +412,7 @@ Fires whenever the list of prompts waiting behind the active turn changes.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `queued` | `QueuedPrompt[]` | Each `{ id, text, behavior, origin? }`; `behavior` is `steer` or `queue`, and `origin` is the same as on `turn.started`. |
+| `queued` | `QueuedPrompt[]` | Each `{ id, text, behavior, origin?, images? }`; `behavior` is `steer` or `queue`, and `origin` and `images` are the same as on `turn.started`. A waiting prompt's pictures are told here but cannot be asked for until its turn starts, and a prompt cancelled or set aside takes its pictures with it (`images` since contract 1.48). |
 
 Steered prompts always come before queued ones. A thread's summary (a `creature` origin) runs
 exactly like an injected prompt: it starts a turn when the conversation is idle and joins the
@@ -374,7 +519,8 @@ and an unanswered ask times out as a headless denial (after seven days by defaul
 and never replayed. The session journal keeps each ask as a `permission_ask` entry holding
 `{ tool, callId, rule, rules, change? }`, where `change` is `{ creates, linesBefore,
 linesAfter }` from the preview; the arguments already ride the assistant message, and the
-preview's text is never journaled ([`backlog/122`](backlog/122-tool-decision-evidence.md)).
+preview's text is never journaled ([`backlog/122`](backlog/122-tool-decision-evidence.md)). It keeps
+the ask's `questions`, `reason` and `choices` too.
 
 Since contract 1.41 an unanswered ask outlives the engine stopping. The server keeps each one in
 its workspace state until it is answered or lapses; a server that stops, or dies, ends the turn
@@ -388,7 +534,7 @@ when it is given.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `ask` | `PermissionAsk` | `{ tool, callId, arguments, rule, rules, preview? }`. |
+| `ask` | `PermissionAsk` | `{ tool, callId, arguments, rule, rules, preview?, questions?, reason?, choices? }`. |
 
 `rule` says why the gate is asking: `policy` (a configured rule says ask) or `default` (the
 tool mutates and no rule covers it). `always` (since contract 1.38) is a call that acts on the
@@ -431,13 +577,40 @@ only propose, for binary content, or when either side is over 256 KiB of UTF-8: 
 would misstate the consequence, so a client falls back to the arguments. `GET /asks` carries
 the same `preview` on the pending ask.
 
+`questions` (since contract 1.47) makes the ask a question put to the keeper instead of a request
+for leave: one or more `{ id, text, header?, choices, many?, free? }`, `choices` being
+`{ label, detail? }` rows. He picks one choice, several when `many`, and may answer in his own words
+when `free` or when there are no choices. It is granted by answering: `POST /asks/{callId}` with
+`answers`, `{ "<question id>": ["<choice label or his own words>"] }`, one entry for every question.
+An answer left out, empty, given twice, longer than 4000 characters or not among the choices is
+refused with a sentence and the ask stays open. Declining it is a plain denial. No rule, preset,
+posture, quiet session, standing grant, promoted rule class or time-saving decider answers a
+question for him, and no answer to one is evidence for the keeper decider. `permission_ask` keeps the
+`questions`. The engine asks this way when an MCP server elicits a form that its defaults cannot fill
+and that is made of choices and text only; a form that needs a number or a date without a default is
+declined to the server as before, and so is any such form where nobody can answer it. Carried through a stop, the turn that
+follows tells the creature the questions and the answers in words, and lets no call through.
+
+`rule` is `outside` (since contract 1.47) when an agent program working for the creature asks before a
+step of its own. The engine did not raise it and does not weigh it: no preset, default, posture,
+promoted rule class or decider answers it. Only what the keeper set himself comes first: a rule of his
+that denies, or a bot's `tools`, refuses it with no `gate.ask`, and an allow of his that stands (a
+grant, an allow rule, a quiet session) answers it. `reason` is why the program asks, in its own words.
+`choices` are the answers it takes, in its order and its words, each
+`{ id, label, note?, verdict: "granted" | "denied" }`. The keeper's pick goes back as `choice` on
+`POST /asks/{callId}`, with that choice's `verdict`; what a choice promises beyond this once, such as
+not asking again in this session, the program keeps and the engine does not. With no `choice` the
+verdict alone is the program's plain allow or decline. `rules` is empty. One request of the program is
+one ask, also when it covers several files: `arguments.changes` then lists them all and `preview` shows
+them together. Carried through a stop it has no `choices`, since the program that offered them is gone.
+
 ### gate.permission
 
 Fires when the trust gate decides on a tool call.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `decision` | `PermissionDecision` | `{ tool, callId, verdict, gate, scope?, asked?, reason?, note? }`. |
+| `decision` | `PermissionDecision` | `{ tool, callId, verdict, gate, scope?, asked?, reason?, note?, answers?, choice? }`. |
 
 `verdict` is `granted` or `denied`. `gate` says who decided: `policy` (a preset rule),
 `default` (the preset's fallback), `user` (an interactive answer) or `headless` (no one to
@@ -457,6 +630,13 @@ answer's would. `write`, `edit` and anything else still fire `gate.ask`. It is a
 purpose: a client that tallies a person's answers, and `keywork sessions decisions`, never count
 a quiet grant as one. Turning quiet off revokes nothing it granted, and `keywork run` and every
 other headless gate never go quiet.
+
+`gate` is `outside` (since contract 1.47) when an agent program running for a creature did something
+it did not ask about, as its settings or its `mode` have it: always `granted` with `asked: false`, no
+`scope` and no `gate.ask` before it. It fires when the step is over, just before its `tool.finished`,
+since only then is it known that the program did not ask. The keeper approved nothing: it is never his
+verdict in the keeper decider's ledger, and `keywork sessions decisions` says `by: "program"`.
+
 The decision carries an optional `scope` when a person's grant decided it: `once`,
 `session` or `workspace` on the answer to an ask (`POST /asks/{callId}`), and `session` or
 `workspace` with `gate: "user"` on a later call an earlier grant covered without asking, whether
@@ -495,10 +675,17 @@ decision, but the model reads `not approved: nobody answered the ask in time, so
 probably stepped away and the call was refused` instead, since someone could have answered
 (since contract 1.7). Asks a closing or recomposing server refuses keep the headless line.
 
+`answers` is what the keeper answered when the ask carried `questions`, by question id. Only on a
+grant. Since contract 1.47.
+
+`choice` is the `id` of the answer he picked when the ask carried `choices`, on a grant or a denial.
+Absent when the client sent a verdict alone. An ask that covered several steps settles with one
+`gate.permission` for each of them, all with the same `verdict` and `choice`. Since contract 1.47.
+
 A question that waited through a stop (`carried: true` in `GET /asks`) settles on its session's stream
 exactly as a live one does: when the keeper answers it, `gate.permission` fires for that `callId`
 with `gate: "user"`, `asked: true`, and `scope: "once"` on a grant (or the denial's `reason` and
-`note`), before the turn that carries the work on starts, and the session's journal keeps it, so a
+`note`, or the `answers` to its questions), before the turn that carries the work on starts, and the session's journal keeps it, so a
 session read again shows the call answered. Since contract 1.41.
 
 ### gate.preset
@@ -736,7 +923,7 @@ Fires after `POST /trash/{id}/restore` moves a session back from the trash. It a
 ### session.state
 
 The one server event that belongs to a session: its `sessionId` is the session's id, not the
-empty string. Fires after every session verb (`prompt`, `model`, `thinking`, `effort`,
+empty string. Fires after every session verb (`prompt`, `model`, `thinking`, `effort`, `mode`,
 `compact`, `undo`, `redo`, `restore`, `rename`, `quiet`, `flush`, `forget`) and again once a turn's messages are persisted, carrying
 the whole current state rather than what changed, so a client replaces its copy. It replaces
 nothing in the engine vocabulary: `turn.started` still opens a turn and `queue.changed` still
@@ -747,6 +934,7 @@ announces the queue.
 | `model` | `string`, optional | The model in force as `provider/model`; absent when the provider declares no model id and the session recorded no choice. |
 | `thinking` | `boolean` | Whether extended thinking is requested for the next prompt. |
 | `effort` | `EffortLevel`, optional | The reasoning effort in force; absent means the provider default. |
+| `mode` | `string`, optional | The mode the keeper chose for the agent program this session works through, by its `id` in `agents[].modes`; absent when he chose none, and the program follows his own settings for it. Since contract 1.47. |
 | `title` | `string` | The session's title, pinned or not. |
 | `leafId` | `string \| null` | The session entry the next message will follow; `null` for an empty session. |
 | `arc` | `string`, optional | The arc the session is bound to; absent when unbound. |
@@ -1396,7 +1584,7 @@ when an effect was in flight; such an effect is never replayed). Since contract 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `run` | `RunRow` | The whole run row, exactly as `GET /creatures/{slug}/routines/{id}/runs` serves it. |
+| `run` | `RunRow` | The whole run row, exactly as `GET /creatures/{slug}/routines/{id}/runs` serves it. Its `usage.planTokens` (since contract 1.47) counts the tokens a plan covered, cache reads and writes included: the chore's dollar budget cannot measure those, so its minutes budget is what held, and a run its minutes ended says so in `reason`. |
 | `disabled` | `string \| null` | Set when this run's failure turned the chore off (five failures in a row by default): the reason, also shown on the chore as `schedule.disabled.reason`. |
 
 `RunRow` fields that matter to a client:
@@ -1505,13 +1693,28 @@ that node rather than merging a delta: after a probe learned something it did no
 1.41 a probe that learned the same again fires nothing), after a node manifest advertised a different
 server list, or when a server's health moved (a breaker opening or closing), and, since contract
 1.41, when the keeper's connections changed on disk (`keywork connect` saved one while the server
-ran) and the server reloaded them. The payload carries no detail on purpose; `GET /models?node=` is
-the source of truth. Since contract 1.8.
+ran) and the server reloaded them. Since contract 1.47 also with `reason: agents`, when what the
+agent programs on this machine report (`agents` in `GET /models` without `?node=`) moved: the first
+reading came in, one was signed in or out, its models changed, or a whole percent of any one of its plan's
+limits did. That is told at most once a minute, and the last change is always told. The payload carries
+no detail on purpose; `GET /models?node=`, or `GET /models` for `agents`, is the source of truth. Since contract 1.8.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `node` | `string` | The node whose model servers changed. |
-| `reason` | `"probe" \| "manifest" \| "health" \| "connections"` | What changed it. |
+| `reason` | `"probe" \| "manifest" \| "health" \| "connections" \| "agents"` | What changed it. `agents` since contract 1.47. |
+
+### jobs.changed
+
+Fires when what `GET /jobs` would answer may have changed: a turn began or ended, a request was asked
+or answered, a job's name, model, effort or changed lines moved, a conversation was opened or
+removed, a creature or its bound projects changed, a bound project's work moved or its server stopped
+or began answering, or a branch read in the background was not the one last answered. It is gathered
+to at most twice a second, and may fire when nothing the answer holds is different. It carries
+nothing on purpose; `GET /jobs` is the source of truth. A change in a bound project fires on the
+home once the home has read it. Since contract 1.47.
+
+The payload is `{}`.
 
 ### mesh.listener
 
@@ -1944,7 +2147,7 @@ transcript draws the creature line in the prompt's place; a report has no `kind`
 The session takes the creature's name as its title until the creature's first reply titles it.
 Since contract 1.11. The keeper's answer to a question that waited through a stop is written the
 same way in any session, a creature's or not, with `origin` `{ kind: "answer", callId, tool,
-verdict, reason?, note? }` (see `turn.started`): a client draws it from those fields, never as
+verdict, reason?, note?, answers? }` (see `turn.started`): a client draws it from those fields, never as
 the words the creature is told, and never as the keeper's typed words (since contract 1.41).
 
 The keeper's review of a thread's delivery lives on the same session as journal-only entries. A
@@ -2050,7 +2253,7 @@ sessions with something in flight:
 | `working` | `boolean` | A turn runs, settles or has a prompt in its queue: `working` on `GET /sessions`. |
 | `queued` | `number` | Prompts waiting in its queue. |
 | `asks` | `number` | Asks pending on it. |
-| `children` | `number` | Delegated children its turn is running. |
+| `children` | `number` | Delegated children its turn is running, and since contract 1.47 the helpers its agent program sent off that are still out, though its turn is over. |
 
 The top-level `asks` and `children` count every pending ask and running child in the server.
 

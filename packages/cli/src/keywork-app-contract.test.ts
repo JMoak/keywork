@@ -21,6 +21,7 @@ const routesTheAppCalls = [
   ["POST", "/sessions/{id}/inject", "injectPrompt"],
   ["POST", "/sessions/{id}/abort", "abortSession"],
   ["GET", "/sessions/{id}/entries", "readSessionEntries"],
+  ["GET", "/sessions/{id}/images/{imageId}", "readSessionImage"],
   ["POST", "/sessions/{id}/fork", "forkSession"],
   ["POST", "/sessions/{id}/label", "labelSessionEntry"],
   ["POST", "/sessions/{id}/leaf", "moveSessionLeaf"],

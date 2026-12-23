@@ -379,6 +379,59 @@ describe("product runtime lifecycle", () => {
     expect(operations).toEqual(["install", "start", "uninstall"]);
   });
 
+  it("brings an engine on another contract forward in one step, with its served home and history", async () => {
+    await compatibleInstall();
+    await compatibleInstall("stead", "b");
+    const home = prepareManagedHome(root);
+    const config = nodePaths(root).config;
+    writeNodeConfig(config, {
+      ...readNodeConfig(config),
+      workspaces: [{ cwd: home, slug: null, home: true }],
+    });
+    const history = join(home, "history.jsonl");
+    writeFileSync(history, "retained\n");
+    authorizedWork = true;
+    const old = artifact;
+    useCandidate("0.3.0");
+    artifact = { ...artifact, contract: "1.26" };
+    const upgrade = ["--product", "stead", "--installation", "b", "--contract", "1.26"];
+    expect(await run(["upgrade", "--check", ...upgrade])).toBe(0);
+    expect(JSON.parse(out.at(-1) ?? "{}")).toMatchObject({
+      kind: "needed",
+      from: { version: old.version },
+      to: { version: "0.3.0", contract: "1.26" },
+    });
+    expect(operations).toEqual(["install", "start"]);
+    expect(await run(["upgrade", ...upgrade])).toBe(0);
+    expect(JSON.parse(out.at(-1) ?? "{}")).toMatchObject({
+      kind: "brought-forward",
+      left: [{ product: "keywork", version: old.version }],
+    });
+    expect(operations).toEqual(["install", "start", "stop", "uninstall", "install", "start"]);
+    expect((await inspect()).runtime).toEqual(artifact);
+    expect((await inspect()).consumers.map(({ id }) => id)).toEqual(["stead:b"]);
+    expect(readNodeConfig(config).workspaces).toEqual([{ cwd: home, slug: null, home: true }]);
+    expect(readFileSync(history, "utf8")).toBe("retained\n");
+  });
+
+  it("starts the engine it had when the one brought forward does not start", async () => {
+    await compatibleInstall();
+    const old = artifact;
+    useCandidate("0.3.0");
+    artifact = { ...artifact, contract: "1.26" };
+    const manager = requiredManager();
+    const { start } = manager;
+    manager.start = async () => refused("start failed");
+    const upgrade = ["--installation", "a", "--contract", "1.26"];
+    expect(await run(["upgrade", ...upgrade])).toBe(3);
+    expect(errors.at(-1)).toContain("went-back");
+    expect((await inspect()).runtime).toEqual(old);
+    expect(await manager.program(manager.defaultName)).toBe(old.binary);
+    manager.start = start;
+    expect(await run(["upgrade", ...upgrade])).toBe(0);
+    expect((await inspect()).runtime).toEqual(artifact);
+  });
+
   it("upgrades a retained home only after explicit workspace removal and preserves its files", async () => {
     await install();
     await run(["consumer", "install", "--product", "stead", "--installation", "b"]);

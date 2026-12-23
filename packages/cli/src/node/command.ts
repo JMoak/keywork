@@ -61,7 +61,7 @@ export async function nodeCommand(
   overrides: Partial<NodeCommandDeps> = {},
   io: CommandIo = {},
 ): Promise<number> {
-  if (args[0] === "consumer" || args[0] === "client" || args[0] === "stop")
+  if (["consumer", "client", "stop", "upgrade"].includes(args[0] ?? ""))
     return runtimeCommand(args, overrides, io);
   if (args[0] === "policy") return nodePolicyCommand(args.slice(1), overrides, io);
   const out = resolveCommandIo(io);

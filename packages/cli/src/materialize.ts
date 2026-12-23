@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { type Provider, scopeContains, toolScope } from "@keywork/engine";
 import {
@@ -13,9 +13,17 @@ import { type AnchorMemory, fileAnchorMemory } from "./anchor.ts";
 export function materializeWorkspace(root: string, name: string = basename(root)): Workspace {
   writeWorkspaceDeclaration(root, { name });
   mkdirSync(join(root, ".keywork", "memory"), { recursive: true });
+  keepOutOfGit(root);
   const workspace = openWorkspace(root);
   if (workspace === undefined) throw new Error(`workspace at ${root} is missing right after setup`);
   return workspace;
+}
+
+/** What is made here belongs to this machine, so a project's own git never lists it. */
+function keepOutOfGit(root: string): void {
+  const file = join(root, ".keywork", ".gitignore");
+  if (existsSync(file)) return;
+  writeFileSync(file, "/.gitignore\n/memory/\n/workspace.json\n");
 }
 
 export interface DeferredMaterializationOptions {

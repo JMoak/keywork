@@ -96,6 +96,7 @@ export class FakeRunner implements RoutineRunner {
   readonly started: StartedRun[] = [];
   refuseWith: string | undefined;
   finishAtOnce: Partial<RunnerResult> | undefined;
+  planTokens: number | undefined;
 
   async start(request: RunRequest, signals: RunSignals): Promise<RunHandle> {
     if (this.refuseWith !== undefined) throw new Error(this.refuseWith);
@@ -118,7 +119,12 @@ export class FakeRunner implements RoutineRunner {
       finished,
       stop: async () => {
         run.stops += 1;
-        settle({ ...completed, ended: "stopped", output: "" });
+        settle({
+          ...completed,
+          ended: "stopped",
+          output: "",
+          ...(this.planTokens !== undefined && { planTokens: this.planTokens }),
+        });
       },
       deny: async (callId) => {
         run.denied.push(callId);

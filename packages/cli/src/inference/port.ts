@@ -4,6 +4,8 @@ import {
   formatTokenCount,
   type InferenceRegistry,
   licenseAcknowledgementCapability,
+  outsideAgentCapability,
+  outsideDialects,
   type ProviderRegistration,
   protocols,
   type ResolutionFailure,
@@ -45,8 +47,12 @@ export function nextActionFor(
       return failure.reference === ""
         ? `pick one with ${commands.model} or set "model" in keywork.json`
         : "qualify it as provider/model";
-    case "unknown-provider":
-      return `run ${commands.connect} ${failure.provider} to add it`;
+    case "unknown-provider": {
+      const outside = outsideDialects.find(({ id }) => id === failure.provider);
+      return outside === undefined
+        ? `run ${commands.connect} ${failure.provider} to add it`
+        : `${outside.label} works only behind keywork serve, once \`${outside.program}\` is installed; pick another model with ${commands.model}`;
+    }
     case "unknown-model":
       return failure.provider === undefined
         ? `use a provider-qualified reference like provider/model, or ${commands.connect} a provider`
@@ -58,6 +64,7 @@ export function nextActionFor(
     case "unsupported-protocol":
       return `set it to one of ${protocols.join(", ")}`;
     case "missing-capability":
+      if (failure.capability === outsideAgentCapability) return "choose another model for this";
       return failure.capability === licenseAcknowledgementCapability
         ? "acknowledge the license in the mills pane or with keywork models ack"
         : `declare models["${failure.model}"].${failure.capability}: true once the model supports it`;

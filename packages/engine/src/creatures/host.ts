@@ -73,11 +73,13 @@ export interface DayUsage {
   date: string;
   sessions: number;
   costNanos: number | null;
+  planTokens?: number;
 }
 
 export interface WorkedDay {
   sessions: readonly string[];
   costNanos: number | null;
+  planTokens?: number;
 }
 
 export interface CreatureDetail extends Omit<CreatureSummary, "conversation" | "threads"> {
@@ -204,7 +206,12 @@ export function creatureHost(seams: CreatureHostSeams): CreatureHost {
       ...owned.filter((session) => session.lastActivityAt.startsWith(date)).map(({ id }) => id),
       ...(worked?.sessions ?? []),
     ]);
-    return { date, sessions: sessions.size, costNanos: worked?.costNanos ?? null };
+    return {
+      date,
+      sessions: sessions.size,
+      costNanos: worked?.costNanos ?? null,
+      ...(worked?.planTokens !== undefined && { planTokens: worked.planTokens }),
+    };
   };
   const removalOf = (
     creature: Creature,

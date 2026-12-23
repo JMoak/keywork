@@ -61,13 +61,40 @@ new capability or delegation to the selected engine, with an explicit migration 
 
 ## Different contracts
 
-A different contract still requires the maintenance procedure below. New apps cannot
-reinterpret old registrations or share an engine they do not understand. Unlike a compatible
-stopped upgrade, this procedure removes incompatible requirements and served workspaces
-before the replacement starts. It preserves existing state and does not provide automatic
-cross-contract migration or rollback.
+An app whose bundled engine is newer brings the shared engine forward itself, in one step the
+keeper agrees to. It asks first what that would mean, which changes nothing:
 
-## Before maintenance
+```sh
+keywork node upgrade --check --product stead --installation "STEAD_INSTALLATION_ID" --contract <contract> --json
+```
+
+`not-needed` means the ordinary consumer installation is enough. `needed` names both engines
+(`from`, `to`), the products with a window `open` on the old one, the folders where a
+conversation is `working` this moment, and how many folders the engine `serves`. The app says
+this in its own words and asks once. The same command without `--check` then does it:
+
+1. It refuses with `active-clients` while a window is open, and changes nothing.
+2. It checks that the disk has room, then verifies and stores the new engine. Nothing has
+   stopped yet.
+3. It stops the old engine and every process it recorded. Work under way ends as it does at
+   any stop, and a question that waits keeps waiting.
+4. It copies the saved state to `.keywork/backups/before-<version>`, without the engines, the
+   logs and earlier copies.
+5. It lets go of products registered on the old contract, which it names in `left`. Each
+   registers again once it is updated. Served folders stay on the list.
+6. It registers and starts the new engine, and waits up to 90 seconds until every folder the old
+   engine answered for answers again.
+
+If step 6 fails, the new state is moved aside inside that backup, the copy is put back, the old
+registrations return and the old engine starts again. The command then answers `went-back`
+with the reason. If the old engine does not start either, the message says where the whole copy
+is. Backups are never deleted by the engine.
+
+An interrupted upgrade is finished by running the same command again. The engine is never
+taken backwards this way. The manual procedure below remains for an old CLI that has no
+`node upgrade`, and for removing a product by hand.
+
+## Before maintenance by hand
 
 Obtain installers supporting the target contract and keep a working `keywork` CLI available outside the
 app directories you may uninstall. Use a CLI that supports `node consumer` and
@@ -167,3 +194,32 @@ not added as an ordinary project. Reopening restores serving over the existing f
 Confirm the expected creatures, memory, history, and project bindings before resuming
 chores. Review interrupted work before resubmitting it; the upgrade does not replay a
 partially completed task on your behalf.
+
+## State written for work through the keeper's own agent program
+
+A conversation whose model is `codex/<model>` is worked on by the agent program the keeper
+installed and signed in to. That adds three things to saved state, all decided on 2026-12-22:
+
+- One session entry, `keywork.outside-session`, with the program's name, its own name for
+  the conversation, the folder and the time. It is never sent to a model and never shown.
+- One session entry, `keywork.outside-mode`, for each time the keeper chooses a mode, with the
+  program's name and the mode's own name in that program. The last one counts, also after an undo,
+  until the conversation moves to another program. It is never written to `keywork.json`.
+- The reference itself, in `model_change` entries, in a creature's file, and in `keywork.json`
+  when the keeper picks it as the starting model. The engine never writes it there on its own.
+
+**An older engine over newer state.** It keeps both entries without reading them, though a session
+tree may list them as entries of an unknown kind. It knows no provider named `codex`: a
+creature's conversation says so when it is asked to work, any other conversation falls back
+to the starting model, and an unusable starting model is reported as one that needs choosing.
+Nothing is lost, and choosing another model puts it right.
+
+**A newer engine over older state.** There is nothing to migrate. No old entry changes meaning.
+
+**Recovery.** The engine's own record of a conversation is always complete without the program.
+If the program is gone, was signed out, or no longer has the conversation, the next message
+starts a new one in it and retells the last of what was said. After an undo, a rewritten or
+forgotten message, a compaction, a fork, or a turn by another model, the older conversation is
+never resumed, because it heard something this one no longer says. Deleting its entry has the
+same effect. A mode the program no longer offers fails the turn in a sentence that names it, until
+another is chosen. The program's own files are never opened, changed or removed.

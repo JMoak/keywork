@@ -11,6 +11,7 @@ export interface NodePaths {
   mutations: string;
   registry: string;
   runtime: string;
+  backups: string;
   machineId: string;
   logs: string;
   nodeLog: string;
@@ -33,6 +34,7 @@ export function nodePaths(userRoot?: string): NodePaths {
     mutations: join(state, "mutations.sqlite"),
     registry: join(state, "runtime.sqlite"),
     runtime: join(userState, "runtime"),
+    backups: join(userState, "backups"),
     machineId: join(state, "machine-id"),
     logs,
     nodeLog: join(logs, "node.log"),

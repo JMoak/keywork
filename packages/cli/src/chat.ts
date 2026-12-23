@@ -203,6 +203,7 @@ class Repl {
       history,
       sessionId: this.store.header.id,
       spills: this.store.spills(),
+      pictures: this.store.pictures(),
     });
     wireStreamingOutput(agent, this.io);
     agent.settleTurnsWith(() => this.afterTurn(agent));

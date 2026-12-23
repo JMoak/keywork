@@ -1,4 +1,5 @@
 import type { ModelSpec, Protocol, ProviderRegistration } from "../../inference/types.ts";
+import { isOutsideRegistration } from "../../outside/provider.ts";
 import { ratesFor } from "../../pricing.ts";
 import { eligibilityOrder, eligibleClasses, missingFor } from "../capabilities/eligibility.ts";
 import { knownValue } from "../capabilities/index.ts";
@@ -35,6 +36,7 @@ export function marketOf(
   const checkedAt = now.toISOString();
   return registrations
     .filter((registration) => localityOf(registration.endpoint) === "cloud")
+    .filter((registration) => !isOutsideRegistration(registration))
     .map((registration) =>
       marketServer(registration, marketHealth(registration, answers, checkedAt)),
     );

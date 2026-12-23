@@ -13,6 +13,7 @@ import {
   settleTurn,
   type TurnSettlement,
 } from "@keywork/engine";
+import { toError } from "@keywork/shared";
 import type { AgentComposition } from "./compose.ts";
 
 export interface SettlingSession {
@@ -23,6 +24,23 @@ export interface SettlingSession {
 }
 
 export type SessionFlushes = Pick<AgentComposition, "flushFor">;
+
+export async function flushOutsideNow(
+  flush: MemoryFlush | undefined,
+  history: readonly Message[],
+  label: string,
+): Promise<Pick<TurnSettlement, "notices"> & { flushed: number }> {
+  try {
+    const kept = await flush?.flushNow(history);
+    if (kept?.persisted === true) return { flushed: kept.messages.length, notices: [] };
+    return { flushed: 0, notices: [`${label} had nothing new that is worth keeping`] };
+  } catch (cause) {
+    return {
+      flushed: 0,
+      notices: [`${label} could not say what is worth keeping · ${toError(cause).message}`],
+    };
+  }
+}
 
 export type SweepFlush = () => Promise<unknown>;
 

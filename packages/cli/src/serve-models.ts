@@ -12,11 +12,13 @@ import {
   creatureTagOf,
   formatReference,
   type InferenceBinding,
+  isOutsideRegistration,
   ledgerConversationOf,
   localityOf,
   type ModelClass,
   type ModelNeed,
   type ModelReference,
+  type OutsideAgentReport,
   type PolicyEnvironment,
   type Provider,
   type ProviderRegistration,
@@ -50,6 +52,7 @@ export interface CreatureModelOptions {
 export interface ConfiguredModelsOptions {
   registrations?: (() => readonly ProviderRegistration[]) | undefined;
   conversation?: (() => ConversationModel) | undefined;
+  agents?: (() => readonly OutsideAgentReport[] | undefined) | undefined;
   capabilities?:
     | Pick<CapabilityCache, "recordsFor" | "record" | "store" | "kindOf" | "toolChecks">
     | undefined;
@@ -129,9 +132,13 @@ export function configuredModels(
             );
           }
           const report = await models.list(filter);
-          return filter.node === undefined && options.conversation !== undefined
-            ? { ...report, conversation: options.conversation() }
-            : report;
+          if (filter.node !== undefined) return report;
+          const agents = options.agents?.();
+          return {
+            ...report,
+            ...(options.conversation !== undefined && { conversation: options.conversation() }),
+            ...(agents !== undefined && { agents }),
+          };
         }),
     },
   };
@@ -252,6 +259,7 @@ export function selectedCreatureProvider(
   return (store, binding) => {
     const inference = options.inference;
     if (inference === undefined) throw new Error("No inference registry is available.");
+    if (isOutsideRegistration(binding.registration)) return inference.provider(binding);
     const tag = creatureTagOf(store.entries());
     const projectWork = options.projectWork?.(store) === true;
     const environment = {
@@ -377,6 +385,10 @@ export function modelCheckedCreatures<Host extends Pick<CreatureHost, "update">>
   creatures: Host,
   check: ModelChoiceCheck | undefined,
   reported?: () => Promise<readonly ModelReference[]>,
+  checkFor: (slug: string, check: ModelChoiceCheck) => Promise<ModelChoiceCheck> = async (
+    _slug,
+    unchanged,
+  ) => unchanged,
 ): Host {
   if (check === undefined) return creatures;
   return {
@@ -384,7 +396,7 @@ export function modelCheckedCreatures<Host extends Pick<CreatureHost, "update">>
     update: async (slug: string, patch: CreaturePatch) => {
       for (const [modelClass, slot] of Object.entries(patch.models ?? {})) {
         if (slot === undefined || slot === "inherit") continue;
-        await refuseUnusable(check, modelClass as ModelClass, slot, reported);
+        await refuseUnusable(await checkFor(slug, check), modelClass as ModelClass, slot, reported);
       }
       return creatures.update(slug, patch);
     },

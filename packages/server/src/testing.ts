@@ -4,11 +4,16 @@ import {
   ArcExistsError,
   ArcNotActiveError,
   type ContextEditEntry,
+  carriesItsBytes,
   contextBudgetFor,
   contextEntriesFor,
   contextMessages,
   declaredContextWindow,
   type EffortLevel,
+  type HeldPicture,
+  imageAmong,
+  imageBytes,
+  imagesRefusedBy,
   McpServerNotFoundError,
   MemoryGraph,
   MemorySearch,
@@ -28,6 +33,7 @@ import {
   type ToolGuard,
   titleKey,
   toolScope,
+  turnsCounted,
 } from "@keywork/engine";
 import { type CompleteTheme, requiresConfirmation, type TrustDecision } from "@keywork/shared";
 import { AskQueue } from "./asks.ts";
@@ -299,16 +305,26 @@ export function memorySessionHost(options: MemoryHostOptions): SessionHost {
       sessions.set(id, session);
       return summaryOf(id, session);
     },
-    prompt: (id, text, behavior) =>
+    prompt: (id, text, behavior, images = []) =>
       verb(id, (session) => {
         const outcome = session.agent.busy() ? "queued" : "started";
         session.staged = undefined;
         session.agent
-          .send(text, { ...(behavior !== undefined && { behavior }) })
+          .send(text, { ...(behavior !== undefined && { behavior }), images })
           .catch(() => undefined)
           .then(() => announce(id, session));
         announce(id, session);
         return outcome;
+      }),
+    refusesImages: async (id) => {
+      const session = sessions.get(id);
+      return session === undefined ? undefined : imagesRefusedBy(session.agent.provider);
+    },
+    image: (id, imageId) =>
+      verb(id, ({ agent }): HeldPicture | "unknown-image" => {
+        const held = imageAmong(agent.history(), imageId);
+        if (held === undefined || !carriesItsBytes(held)) return "unknown-image";
+        return { mediaType: held.mediaType, bytes: imageBytes(held) };
       }),
     inject: (id, text, origin) =>
       verb(id, (session) => {
@@ -359,6 +375,7 @@ export function memorySessionHost(options: MemoryHostOptions): SessionHost {
         announce(id, session);
         return { effort: level };
       }),
+    setMode: (id) => verb(id, () => ({ refused: "this session works through no agent program" })),
     compact: (id) =>
       verb(id, (session): CompactionReport | "busy" => {
         if (session.agent.busy()) return "busy";
@@ -455,12 +472,12 @@ export function memorySessionHost(options: MemoryHostOptions): SessionHost {
           ...(modelId !== undefined && { modelId }),
           ...(cacheMiss !== undefined && { cacheMiss }),
           models:
-            spentTurns(rollup) === 0
+            turnsCounted(rollup) === 0
               ? []
               : [
                   {
                     reference: modelReferenceOf(agent.provider) ?? agent.provider.name,
-                    turns: spentTurns(rollup),
+                    turns: turnsCounted(rollup),
                     usage,
                     rollup,
                   },
@@ -565,8 +582,8 @@ export function memorySessionHost(options: MemoryHostOptions): SessionHost {
     queue,
     lifecycle: memoryTrash(sessions, trashed, summaryOf),
     asks: async () => asks.list(),
-    answerAsk: async (callId, verdict, scope, denial) =>
-      asks.answer(callId, verdict, scope, denial),
+    answerAsk: async (callId, verdict, scope, denial, answers, choice) =>
+      asks.answer(callId, verdict, scope, denial, answers, choice),
     permissions: async () => ({ ...ledger.view(), quiet: ledger.quietSessions() }),
     grantWorkspaceRule: async (rule) => ledger.record("", "workspace", [rule]),
     grantSessionRule: async (sessionId, rule) => {
@@ -858,10 +875,6 @@ function readinessOf(trust: TrustDecision): WorkspaceReadiness {
 const nothingToCompact = "nothing to compact yet · the recent turns are all that's here";
 
 const noMemoryToFlush = "nothing flushed · the memory host keeps no memory";
-
-function spentTurns(rollup: CostReport["rollup"]): number {
-  return rollup.pricedTurns + rollup.unpricedTurns;
-}
 
 function isForgettable(entry: SessionEntry): boolean {
   if (entry.type !== "message") return false;

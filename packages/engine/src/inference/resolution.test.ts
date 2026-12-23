@@ -233,3 +233,17 @@ describe("resolution bindings (IR-02, IR-04)", () => {
     ]);
   });
 });
+
+describe("a model of an agent program", () => {
+  it("is never taken for a model of that name on another provider while the program is gone", () => {
+    for (const others of [[openrouter], [openai, local], []]) {
+      const bound = bindModel(others, "codex/gpt-5");
+      expect(bound).toMatchObject({
+        ok: false,
+        failure: { code: "unknown-provider", message: "Codex is not on this machine now" },
+      });
+      expect(resolveModel(others, { default: "codex/gpt-5" })).toEqual(bound);
+    }
+    expect(boundReference(bindModel([openrouter], "openai/gpt-5"))).toBe("openrouter/openai/gpt-5");
+  });
+});

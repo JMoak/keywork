@@ -1,6 +1,6 @@
 import { type Message, messageText, type Part, type ToolCallPart, toolCalls } from "../messages.ts";
 import type { ProviderRequest, ToolDefinition } from "../provider.ts";
-import { imageDataUrl } from "./wire-parts.ts";
+import { imageDataUrl, loadedImages } from "./wire-parts.ts";
 
 export function toChatRequest(request: ProviderRequest, model: string): object {
   return {
@@ -45,7 +45,10 @@ function userContentPart(part: Part): object[] {
     case "text":
       return [{ type: "text", text: part.text }];
     case "image":
-      return [{ type: "image_url", image_url: { url: imageDataUrl(part) } }];
+      return loadedImages(part).map((image) => ({
+        type: "image_url",
+        image_url: { url: imageDataUrl(image) },
+      }));
     default:
       return [];
   }

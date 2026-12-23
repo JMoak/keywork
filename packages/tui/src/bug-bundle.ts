@@ -2,8 +2,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
+  carriesItsBytes,
   type EngineEvents,
   type EventBus,
+  type ImagePart,
+  type ImageReference,
   type Message,
   type NamedSecret,
   type Part,
@@ -230,7 +233,7 @@ function partShape(part: Part): PartShape {
     case "text":
       return { type: "text", chars: part.text.length };
     case "image":
-      return { type: "image", mediaType: part.mediaType, chars: part.data.length };
+      return { type: "image", mediaType: part.mediaType, chars: heldChars(part) };
     case "thinking":
       return { type: "thinking", chars: part.thinking.length };
     case "visible-thinking":
@@ -242,6 +245,10 @@ function partShape(part: Part): PartShape {
     case "tool-result":
       return { type: "tool-result", chars: part.output.length, isError: part.isError };
   }
+}
+
+function heldChars(image: ImagePart | ImageReference): number {
+  return carriesItsBytes(image) ? image.data.length : 0;
 }
 
 function writeBundleFile(path: string, text: string): void {

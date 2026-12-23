@@ -1,24 +1,50 @@
 import { createHash } from "node:crypto";
 import { isSlug, type JsonFileStore, jsonFileStore } from "@keywork/shared";
 import { z } from "zod";
+import { imageParts, imageReferenceOf, sentImages } from "../images.ts";
+import { effortLevels } from "../provider.ts";
 
 const identity = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/);
 const slug = z.string().refine(isSlug);
 const creatureHandleSchema = z.strictObject({ workspace: identity, slug });
 const sessionRefSchema = z.strictObject({ workspace: identity, session: identity });
 const requestId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
-const text = z.string().trim().min(1).max(16_000);
+const words = z.string().trim().max(16_000);
+const text = words.min(1);
 
-export const projectThreadInput = z.strictObject({
+const projectWords = z.strictObject({
   requestId,
   text,
   source: sessionRefSchema.optional(),
 });
-export const projectDiscussionInput = projectThreadInput.extend({ source: sessionRefSchema });
-export const projectWorkRequest = projectThreadInput.extend({
-  creature: creatureHandleSchema,
-  project: identity,
+
+const threadWork = projectWords.extend({
+  text: words.describe("What the thread is asked. It may be empty only beside `images`"),
+  images: sentImages.describe("Pictures that go with the text to the model").optional(),
+  model: z
+    .string()
+    .trim()
+    .min(1)
+    .max(256)
+    .describe("The model the thread runs on, `provider/model`")
+    .optional(),
+  effort: z.enum(effortLevels).describe("How much the model thinks").optional(),
+  mode: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .describe("The mode of the agent program the thread works through, by its `id`")
+    .optional(),
 });
+
+const wordsOrPictures = "the text may be empty only when pictures go with it";
+
+export const projectThreadInput = threadWork.refine(saysSomething, wordsOrPictures);
+export const projectDiscussionInput = projectWords.extend({ source: sessionRefSchema });
+export const projectWorkRequest = threadWork
+  .extend({ creature: creatureHandleSchema, project: identity })
+  .refine(saysSomething, wordsOrPictures);
 export const projectThreadJsonSchema = z.toJSONSchema(projectThreadInput);
 export const projectDiscussionJsonSchema = z.toJSONSchema(projectDiscussionInput);
 export const projectWorkJsonSchema = z.toJSONSchema(projectWorkRequest);
@@ -78,6 +104,9 @@ export type CreatureProjectRefusal =
   | "unbound-project"
   | "missing-session"
   | "request-conflict"
+  | "unusable-model"
+  | "unusable-mode"
+  | "unusable-images"
   | "unavailable"
   | "share-root"
   | "share-home"
@@ -90,6 +119,9 @@ const refusalMessages: Record<CreatureProjectRefusal, string> = {
   "unbound-project": "bind the project to the creature first",
   "missing-session": "the selected session does not exist in this project",
   "request-conflict": "this request ID is already used for different creature work",
+  "unusable-model": "this project cannot use the chosen model",
+  "unusable-mode": "this work cannot run in the chosen mode",
+  "unusable-images": "the model this work would run on takes no pictures",
   unavailable: "the project context is temporarily unavailable",
   "share-root": "the project is a whole drive, which is never shared into a sealed workshop",
   "share-home":
@@ -141,6 +173,13 @@ export class CreatureProjectContext implements CreatureProjectsPort {
       state.requests.filter((row) => sameOwner(row, owner)).map((row) => row.project),
     );
     return [...projects].map((project) => bindingOf(state, owner, project));
+  }
+
+  async bound(slug: string): Promise<string[]> {
+    const owner = await this.owner(slug);
+    return this.read()
+      .bindings.filter((row) => sameOwner(row, owner) && row.active)
+      .map(({ project }) => project);
   }
 
   bind(slug: string, project: string): Promise<CreatureProjectBinding> {
@@ -242,7 +281,10 @@ export class CreatureProjectContext implements CreatureProjectsPort {
         state.requests.push(record);
         this.write(state);
       }
-      const answer = await send(request, owner.generation);
+      const answer = await send(request, owner.generation).catch((cause: unknown) => {
+        if (madeNothing(cause)) this.forget(state, record);
+        throw cause;
+      });
       const expected = kind === "thread" ? project : owner.creature.workspace;
       const session = sessionRefSchema.safeParse(answer);
       if (!session.success || session.data.workspace !== expected)
@@ -251,6 +293,11 @@ export class CreatureProjectContext implements CreatureProjectsPort {
       this.write(state);
       return session.data;
     });
+  }
+
+  private forget(state: ProjectState, record: RequestRecord): void {
+    state.requests.splice(state.requests.indexOf(record), 1);
+    this.write(state);
   }
 
   private async owner(candidate: string): Promise<Owner> {
@@ -366,8 +413,24 @@ function parsedRequest(
   return checked.data;
 }
 
+function madeNothing(cause: unknown): boolean {
+  return cause instanceof CreatureProjectError && refusedBeforeAThread.has(cause.code);
+}
+
+const refusedBeforeAThread: ReadonlySet<CreatureProjectRefusal> = new Set([
+  "unusable-model",
+  "unusable-mode",
+  "unusable-images",
+]);
+
+function saysSomething(work: { text: string; images?: readonly unknown[] | undefined }): boolean {
+  return work.text !== "" || (work.images?.length ?? 0) > 0;
+}
+
 function digestOf(kind: RequestKind, request: ProjectWorkRequest): string {
-  const { creature, project, requestId, text, source } = request;
+  const { creature, project, requestId, text, source, model, effort, mode } = request;
+  const chosen = [model ?? null, effort ?? null, ...(mode === undefined ? [] : [mode])];
+  const pictures = imageParts(request.images).map((image) => imageReferenceOf(image).id);
   return createHash("sha256")
     .update(
       JSON.stringify([
@@ -379,6 +442,8 @@ function digestOf(kind: RequestKind, request: ProjectWorkRequest): string {
         text,
         source?.workspace,
         source?.session,
+        ...(chosen.every((each) => each === null) ? [] : chosen),
+        ...(pictures.length === 0 ? [] : [pictures]),
       ]),
     )
     .digest("hex");

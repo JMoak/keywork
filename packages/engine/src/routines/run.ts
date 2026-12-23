@@ -13,6 +13,7 @@ export type RunKind = "agent";
 export interface RunUsage {
   inputTokens: number;
   outputTokens: number;
+  planTokens?: number;
 }
 
 export interface RunNotice {

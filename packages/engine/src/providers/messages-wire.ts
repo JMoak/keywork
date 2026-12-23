@@ -16,6 +16,7 @@ import {
   type ToolDefinition,
 } from "../provider.ts";
 import { claudeSupports } from "./claude-models.ts";
+import { loadedImages } from "./wire-parts.ts";
 
 export interface MessagesRequestShape {
   maxTokens: number;
@@ -251,7 +252,7 @@ function userBlock(part: Part): object[] {
     case "text":
       return part.text === "" ? [] : [{ type: "text", text: part.text }];
     case "image":
-      return [imageBlock(part)];
+      return loadedImages(part).map(imageBlock);
     default:
       return [];
   }

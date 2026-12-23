@@ -6,6 +6,7 @@ export interface AskWords {
   who: string | null;
   tool: string;
   arguments: unknown;
+  question?: string | undefined;
 }
 
 export interface ChoreNeedWords {
@@ -22,12 +23,12 @@ export interface ChoreRunWords {
   chore: string;
 }
 
-export function askNoticeTitle({ who, tool, arguments: args }: AskWords): string {
-  return `${who ?? "A conversation"} asks to ${askedActivity(tool, args)}`;
+export function askNoticeTitle({ who, tool, arguments: args, question }: AskWords): string {
+  return `${who ?? "A conversation"} ${askLineOf(tool, args, question)}`;
 }
 
-export function askLineOf(tool: string, args: unknown): string {
-  return `asks to ${askedActivity(tool, args)}`;
+export function askLineOf(tool: string, args: unknown, question?: string): string {
+  return question === undefined ? `asks to ${askedActivity(tool, args)}` : `asks: ${question}`;
 }
 
 export function choreNeedNoticeTitle(words: ChoreNeedWords): string {

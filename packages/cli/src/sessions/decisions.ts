@@ -77,7 +77,7 @@ export interface AskFacts {
   change?: AskedChange;
 }
 
-export type AnsweredBy = "person" | "headless" | "grant" | "rule" | "unknown";
+export type AnsweredBy = "person" | "headless" | "grant" | "rule" | "program" | "unknown";
 
 export interface AnswerFacts {
   at: string;
@@ -129,6 +129,7 @@ export function toolDecisionsOf(
     const call = journal.calls.get(decision.callId);
     if (call === undefined) return [];
     const ask = journal.asks.get(decision.callId);
+    if (ask?.ask.questions !== undefined) return [];
     const isError = journal.results.get(decision.callId);
     const record: ToolDecisionRecord = {
       schema: toolDecisionSchema,
@@ -342,6 +343,7 @@ function answerFactsOf(
 }
 
 function answeredBy(decision: PermissionDecision, askJournaled: boolean): AnsweredBy {
+  if (decision.gate === "outside") return "program";
   if (decision.asked === true || askJournaled) {
     return decision.gate === "headless" ? "headless" : "person";
   }

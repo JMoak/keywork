@@ -42,6 +42,24 @@ describe("a chore's thread watch", () => {
     ]);
   });
 
+  it("counts what a plan covered while the session has no cost to report", async () => {
+    const { signals, observe, settled } = watching(null);
+    const usage = { inputTokens: 100, outputTokens: 5, cacheReadInputTokens: 20, billed: "plan" };
+    observe("turn.delta", { delta: { type: "done", usage } });
+    observe("turn.completed", { message: reply("done"), usage: zero });
+    await settled();
+
+    expect(signals).toEqual([
+      { kind: "spend", costUsd: null, planTokens: 125 },
+      {
+        kind: "turn-completed",
+        text: "done",
+        usage: { inputTokens: 100, outputTokens: 5, planTokens: 125 },
+        costUsd: null,
+      },
+    ]);
+  });
+
   it("passes on interruptions, failures, asks and the keeper's answers, in order", async () => {
     const { signals, observe, settled } = watching(null);
     observe("gate.ask", { ask: { tool: "write", callId: "c1", arguments: {}, rule: "default" } });

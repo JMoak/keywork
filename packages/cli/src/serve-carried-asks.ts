@@ -2,7 +2,10 @@ import { join } from "node:path";
 import {
   type AnsweredAsk,
   type AnswerOrigin,
+  answeredWords,
   type KeeperContext,
+  type Question,
+  questionLineOf,
   toolActivityOf,
 } from "@keywork/engine";
 import type { AskKeeping, CarriedAnswer, KeptAsk } from "@keywork/server";
@@ -25,12 +28,23 @@ export function askKeepingAt(file: string): AskKeeping {
   };
 }
 
-export function carriedPrompt(ask: KeptAsk, answer: CarriedAnswer): string {
+export function carriedPrompt(
+  ask: KeptAsk,
+  answer: CarriedAnswer,
+  asker: "engine" | "program" = "engine",
+): string {
+  if (ask.questions !== undefined) return carriedAnswer(ask.questions, answer);
   const call = toolActivityOf(ask.tool, ask.arguments);
+  if (answer.verdict === "granted" && asker === "program") {
+    return `${answeredWhileStopped} they allowed ${call}. Do exactly that again now, unchanged, and it runs this once without asking. Then carry on with the work.`;
+  }
   if (answer.verdict === "granted") {
     return `${answeredWhileStopped} they allowed ${call}. Make that call again now, the ${ask.tool} tool with exactly these arguments, and it runs this once without asking: ${JSON.stringify(ask.arguments)}. Then carry on with the work.`;
   }
   const said = answer.denial.note === undefined ? "" : ` They said: "${answer.denial.note}"`;
+  if (asker === "program") {
+    return `${answeredWhileStopped} they declined ${call}${reasonOf(answer)}.${said} It did not run and changed nothing.`;
+  }
   return `${answeredWhileStopped} they declined ${call}${reasonOf(answer)}.${said} It did not run and changed nothing. Do not ask for it again; carry on without it, or say plainly what you cannot do.`;
 }
 
@@ -42,6 +56,7 @@ export function answerOriginOf(ask: KeptAsk, answer: CarriedAnswer): AnswerOrigi
     verdict: answer.verdict,
     ...(answer.denial.reason !== undefined && { reason: answer.denial.reason }),
     ...(answer.denial.note !== undefined && { note: answer.denial.note }),
+    ...(answer.answers !== undefined && { answers: answer.answers }),
   };
 }
 
@@ -58,6 +73,7 @@ export function carriedVerdict(
       rule: ask.rule,
       rules: ask.rules,
       ...(ask.preview !== undefined && { preview: ask.preview }),
+      ...(ask.questions !== undefined && { questions: ask.questions }),
     },
     decision: {
       tool: ask.tool,
@@ -68,6 +84,7 @@ export function carriedVerdict(
       ...(answer.verdict === "granted" && { scope: "once" as const }),
       ...(answer.denial.reason !== undefined && { reason: answer.denial.reason }),
       ...(answer.denial.note !== undefined && { note: answer.denial.note }),
+      ...(answer.answers !== undefined && { answers: answer.answers }),
     },
     session: ask.sessionId,
     context: facts.context,
@@ -97,6 +114,14 @@ export function unansweredCalls(
 
 const answeredWhileStopped =
   "The keeper answered the question that waited while the engine was stopped:";
+
+function carriedAnswer(questions: readonly Question[], answer: CarriedAnswer): string {
+  if (answer.verdict === "granted") {
+    return `${answeredWhileStopped} ${answeredWords(questions, answer.answers ?? {})} The call that asked did not finish, so nothing came of it. Carry on with the work from these answers, and do not ask this again.`;
+  }
+  const said = answer.denial.note === undefined ? "" : ` They said: "${answer.denial.note}"`;
+  return `${answeredWhileStopped} they gave no answer to "${questionLineOf(questions)}"${reasonOf(answer)}.${said} Do not ask it again; carry on without it, or say plainly what you cannot do.`;
+}
 
 function reasonOf({ denial }: CarriedAnswer): string {
   switch (denial.reason) {

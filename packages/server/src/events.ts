@@ -46,7 +46,7 @@ export type EngineEventType = keyof EngineEvents;
 
 export interface ModelsChanged {
   node: string;
-  reason: "probe" | "manifest" | "health" | "connections";
+  reason: "probe" | "manifest" | "health" | "connections" | "agents";
 }
 
 export interface ServerEvents extends NotificationEvents {
@@ -76,6 +76,7 @@ export interface ServerEvents extends NotificationEvents {
   "workshop.changed": WorkshopChange;
   "workshop.raising": WorkshopRaise;
   "models.changed": ModelsChanged;
+  "jobs.changed": Record<string, never>;
   "mesh.listener": MeshListenerChange;
   "mesh.pairing": MeshPairingChange;
   "mesh.pair": MeshPairChange;
@@ -118,6 +119,7 @@ export const serverEventTypes = [
   "workshop.changed",
   "workshop.raising",
   "models.changed",
+  "jobs.changed",
   "mesh.listener",
   "mesh.pairing",
   "mesh.pair",

@@ -1,7 +1,18 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { renameOver } from "@keywork/shared";
 import type { PromptOrigin } from "../bus.ts";
-import { type Message, messageText, type Usage } from "../messages.ts";
+import { imageAmong, imageBytes } from "../images.ts";
+import {
+  carriesItsBytes,
+  type ImagePart,
+  type ImageReference,
+  isImageReference,
+  type Message,
+  messageText,
+  type Part,
+  type Usage,
+} from "../messages.ts";
 import { type CostRollup, sessionCost } from "../pricing.ts";
 import {
   type BindingEntry,
@@ -39,6 +50,7 @@ import {
   summaryMarksOf,
   type ThinkingLevelChangeEntry,
 } from "./entries.ts";
+import { PictureStore } from "./pictures.ts";
 import {
   type ReviewVerdict,
   reviewVerdictType,
@@ -79,6 +91,11 @@ export interface SessionMarks extends MessageMarks {
 
 export const creatureReportType = "keywork.creature.report";
 
+export interface HeldPicture {
+  mediaType: string;
+  bytes: Buffer;
+}
+
 export interface CompactionInput {
   summary: string;
   firstKeptEntryId: string;
@@ -103,6 +120,7 @@ export class SessionStore {
   private prepareFile: () => Promise<void> = () => this.writeHeader();
   private writes: Promise<unknown> = Promise.resolve();
   private spillStore: SpillStore | undefined;
+  private pictureStore: PictureStore | undefined;
 
   private constructor(
     readonly file: string,
@@ -150,13 +168,16 @@ export class SessionStore {
     checkpoint?: string,
     submissionId?: string,
   ): Promise<MessageEntry> {
-    return this.appendEntry({
-      type: "message",
-      message,
-      ...(usage !== undefined && { usage }),
-      ...(checkpoint !== undefined && { checkpoint }),
-      ...(submissionId !== undefined && { submissionId }),
-    });
+    return this.appendEntry(
+      {
+        type: "message",
+        message,
+        ...(usage !== undefined && { usage }),
+        ...(checkpoint !== undefined && { checkpoint }),
+        ...(submissionId !== undefined && { submissionId }),
+      },
+      () => this.movePicturesToFiles(message),
+    );
   }
 
   async appendCompaction(input: CompactionInput): Promise<CompactionEntry> {
@@ -195,7 +216,33 @@ export class SessionStore {
     if (!isContextEditable(target)) {
       throw new Error(`session entry ${targetId} is a ${target.type} and adds no model context`);
     }
-    return this.appendEntry({ type: "context_edit", targetId, replacement });
+    const kept = Array.isArray(replacement) ? await this.kept(replacement) : replacement;
+    return this.appendEntry({ type: "context_edit", targetId, replacement: kept });
+  }
+
+  /** For good: out of the log, and out of the folder when no other message holds the same picture. */
+  dropImages(entryId: string): Promise<number> {
+    const dropping = this.writes.then(() => this.rewriteWithoutImages(entryId));
+    this.writes = dropping.catch(() => undefined);
+    return dropping;
+  }
+
+  pictures(): PictureStore {
+    this.pictureStore ??= PictureStore.beside(this.file);
+    return this.pictureStore;
+  }
+
+  /** A picture some message of this log holds, by its id: `missing` when its file is gone. */
+  async picture(id: string): Promise<HeldPicture | "missing" | undefined> {
+    const held = imageAmong(loggedMessages(this.log), id);
+    if (held === undefined) return undefined;
+    const { mediaType } = held;
+    const bytes = carriesItsBytes(held) ? imageBytes(held) : await this.pictures().bytes(held);
+    return bytes === undefined ? "missing" : { mediaType, bytes };
+  }
+
+  pictureNow(reference: ImageReference): ImagePart | undefined {
+    return this.pictures().loadNow(reference);
   }
 
   async setName(name: string, pinned = false): Promise<SessionInfoEntry> {
@@ -366,9 +413,11 @@ export class SessionStore {
     if (path.length === 0) throw new Error("cannot clone an empty session path");
     const clone = await SessionStore.create(targetFile, this.header.cwd, new Date(), this.file);
     await clone.materialize();
-    const lines = path.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+    const copied: SessionEntry[] = [];
+    for (const entry of path) copied.push(await clone.withPicturesFrom(this, entry));
+    const lines = copied.map((entry) => `${JSON.stringify(entry)}\n`).join("");
     await appendFile(targetFile, lines, "utf8");
-    clone.adopt(path);
+    clone.adopt(copied);
     return clone;
   }
 
@@ -391,10 +440,33 @@ export class SessionStore {
 
   private appendEntry<T extends SessionEntry>(
     body: Omit<T, "id" | "parentId" | "timestamp">,
+    first: () => Promise<void> = async () => undefined,
   ): Promise<T> {
-    const write = this.writes.then(() => this.persistAsLeaf<T>(body));
+    const write = this.writes.then(first).then(() => this.persistAsLeaf<T>(body));
     this.writes = write.catch(() => undefined);
     return write;
+  }
+
+  /** The log keeps a picture's reference, so the message it was handed keeps no more than that. */
+  private async movePicturesToFiles(message: Message): Promise<void> {
+    if (message.parts.some(carriesItsBytes)) message.parts = await this.kept(message.parts);
+  }
+
+  /** One after another, so that a picture a message carries twice is written once. */
+  private async kept(parts: readonly Part[]): Promise<Part[]> {
+    const kept: Part[] = [];
+    for (const part of parts) {
+      kept.push(carriesItsBytes(part) ? await this.pictures().keep(part) : part);
+    }
+    return kept;
+  }
+
+  private async withPicturesFrom(source: SessionStore, entry: SessionEntry): Promise<SessionEntry> {
+    if (entry.type !== "message" || !entry.message.parts.some(isImage)) return entry;
+    for (const reference of entry.message.parts.filter(isImageReference)) {
+      await source.pictures().copyTo(this.pictures(), reference);
+    }
+    return { ...entry, message: { ...entry.message, parts: await this.kept(entry.message.parts) } };
   }
 
   private async persistAsLeaf<T extends SessionEntry>(
@@ -411,6 +483,27 @@ export class SessionStore {
     this.index(entry);
     this.leaf = entry.id;
     return entry;
+  }
+
+  private async rewriteWithoutImages(entryId: string): Promise<number> {
+    const entry = this.byId.get(entryId);
+    if (entry?.type !== "message") return 0;
+    const dropped = entry.message.parts.filter(isImage);
+    if (dropped.length === 0) return 0;
+    await this.materialize();
+    const lines = (await readFile(this.file, "utf8")).split("\n");
+    const rewritten = `${this.file}.rewriting`;
+    await writeFile(rewritten, lines.map(withoutImagesOf(entryId)).join("\n"), "utf8");
+    await renameOver(rewritten, this.file);
+    entry.message = withoutImages(entry.message);
+    await this.dropFilesNothingHolds(dropped.filter(isImageReference));
+    return dropped.length;
+  }
+
+  private async dropFilesNothingHolds(references: readonly ImageReference[]): Promise<void> {
+    const messages = loggedMessages(this.log);
+    const orphaned = references.filter(({ id }) => imageAmong(messages, id) === undefined);
+    await Promise.all(orphaned.map((reference) => this.pictures().drop(reference)));
   }
 
   private materialize(): Promise<void> {
@@ -450,6 +543,45 @@ export class SessionStore {
     if (entry === undefined) throw new Error(`no session entry with id ${id}`);
     return entry;
   }
+}
+
+function withoutImagesOf(entryId: string): (line: string) => string {
+  return (line) => {
+    if (!line.includes(entryId)) return line;
+    const entry = messageEntryIn(line);
+    if (entry?.id !== entryId) return line;
+    return JSON.stringify({ ...entry, message: withoutImages(entry.message) });
+  };
+}
+
+function messageEntryIn(line: string): MessageEntry | undefined {
+  try {
+    const entry = JSON.parse(line) as Partial<MessageEntry>;
+    return entry.type === "message" && entry.message !== undefined
+      ? (entry as MessageEntry)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function withoutImages(message: Message): Message {
+  const kept = message.parts.filter((part) => !isImage(part));
+  const dropped = message.parts.length - kept.length;
+  return { ...message, parts: kept.length > 0 ? kept : [forgottenPictures(dropped)] };
+}
+
+function forgottenPictures(count: number): Part {
+  const what = count === 1 ? "a picture" : `${count} pictures`;
+  return { type: "text", text: `(${what}, since forgotten)` };
+}
+
+function isImage(part: Part): part is ImagePart | ImageReference {
+  return part.type === "image";
+}
+
+function loggedMessages(entries: readonly SessionEntry[]): Message[] {
+  return entries.flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
 }
 
 function freshHeader(cwd: string, now: Date): SessionHeader {
@@ -542,4 +674,5 @@ const promptOriginKinds: ReadonlySet<string> = new Set([
   "keeper",
   "answer",
   "reach",
+  "program",
 ]);

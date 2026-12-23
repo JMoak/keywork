@@ -6,6 +6,7 @@ import {
   debugEnabled,
   type PermissionResolver,
   type Provider,
+  type ProviderRegistration,
   ResolutionError,
   type ResolutionFailure,
 } from "@keywork/engine";
@@ -34,10 +35,16 @@ import { nextActionFor, shellCommands } from "./inference/port.ts";
 import { closingRole, roleProvider } from "./inference/roles.ts";
 import { composeInference, connectHint } from "./inference/runtime.ts";
 import { type LiveInference, openInferenceState } from "./inference-state.ts";
-import { defaultSessionDir, ensureStateLayout, prepareManagedHome } from "./paths.ts";
+import {
+  defaultSessionDir,
+  ensureStateLayout,
+  outsideReadingsDir,
+  prepareManagedHome,
+} from "./paths.ts";
 import { isPresetName, permissionsResolver, presetResolver, userPresetSwitch } from "./presets.ts";
 import { conclude, exitCodeOf, runHeadless } from "./run.ts";
 import type { HostOptions } from "./serve.ts";
+import type { OutsideHosting } from "./serve-outside.ts";
 import { firstModelSetupFor } from "./setup-model.ts";
 import { terminalConfirm } from "./terminal-input.ts";
 import { versionLine } from "./version.ts";
@@ -161,7 +168,7 @@ interface CommandContext {
   trustStore: TrustStore;
   projectTrusted: boolean;
   managedHome: boolean;
-  openInference(): Promise<LiveInference>;
+  openInference(outside?: () => readonly ProviderRegistration[]): Promise<LiveInference>;
 }
 
 type Command = (context: CommandContext, invocation: ParsedInvocation) => Promise<number>;
@@ -220,7 +227,7 @@ async function openCommandContext(
     trustStore,
     projectTrusted,
     managedHome,
-    openInference: () =>
+    openInference: (outside) =>
       openInferenceState({
         cwd,
         projectTrusted,
@@ -228,6 +235,7 @@ async function openCommandContext(
         warn: io.printError,
         compose: io.composeInference,
         localServers: capabilities,
+        outside,
       }),
   };
 }
@@ -362,7 +370,13 @@ ${usage}`);
     );
     return exitCodes.usage;
   }
-  const hosting = await servedHostOptions(context, values, preset);
+  const { outsideHosting } = await import("./serve-outside.ts");
+  const outside = outsideHosting({
+    env: io.env,
+    notice: (text) => io.printError(`keywork serve: ${text}`),
+    readings: outsideReadingsDir(),
+  });
+  const hosting = await servedHostOptions(context, values, preset, outside);
   if (!hosting.ok) {
     io.printError(hosting.problem);
     return exitCodes.unresolved;
@@ -378,6 +392,7 @@ ${usage}`);
           await openCommandContext(io, context.workspaceSlug, context.managedHome),
           values,
           preset,
+          outside,
         );
         if (!reopened.ok) throw new Error(reopened.problem);
         return reopened.options;
@@ -395,12 +410,15 @@ async function servedHostOptions(
   context: CommandContext,
   values: ParsedInvocation["values"],
   preset: PresetName | undefined,
+  outside: OutsideHosting,
 ): Promise<ServedHostOptions> {
   const { cwd, projectTrusted, workspaceSlug } = context;
-  const live = await context.openInference();
+  const live = await context.openInference(() => outside.registrations());
   const { config, runtime, memoryDecider } = live.current();
   const bound = runtime.resolve({ override: values.model, default: config.model });
-  if (!bound.ok && (!context.managedHome || values.model !== undefined)) {
+  // With an agent program installed there is work to do here before any model is connected.
+  const opensWithoutModel = context.managedHome || outside.registrations().length > 0;
+  if (!bound.ok && (!opensWithoutModel || values.model !== undefined)) {
     return {
       ok: false,
       problem: `${bound.failure.message} · ${nextActionFor(bound.failure, shellCommands)}
@@ -458,6 +476,8 @@ ${connectHint}`,
       models: config.models,
       thinking: config.thinking,
       theme: startupThemeName(config),
+      outside,
+      outsideAgents: outside.agents,
     },
   };
 }

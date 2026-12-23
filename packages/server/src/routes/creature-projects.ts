@@ -1,6 +1,7 @@
 import {
   CreatureProjectError,
   type CreatureProjectRefusal,
+  imagesSent,
   projectDiscussionInput,
   projectDiscussionJsonSchema,
   projectThreadInput,
@@ -9,7 +10,7 @@ import {
   projectWorkRequest,
 } from "@keywork/engine";
 import { servedBy } from "./answers.ts";
-import { bodyOf, json, type RouteFamily, type RouteSpec } from "./family.ts";
+import { bodyOf, fieldsOf, json, type RouteFamily, type RouteSpec } from "./family.ts";
 
 const refusals = {
   "400": "Invalid creature, project, request, or qualified session reference.",
@@ -19,6 +20,9 @@ const refusals = {
     "The project is unbound, the request ID was used for different work, or the creature's workshop is sealed and the project's folder may never be shared into it (`code` `share-root`, `share-home` or `share-state`, with the reason in `error`).",
   "503": "This host cannot serve the creature project context.",
 } as const;
+
+const unusableModel =
+  "The project cannot give this work to `model`: it is not connected there, or it cannot do project work (`code` `unusable-model`, with the reason in `error`). Or the agent program the work would go through has no such `mode`, or it goes through none (`code` `unusable-mode`). Or the work carries `images` and the model it would run on takes none (`code` `unusable-images`, with a sentence naming the model in `error`). No thread was made, and the request ID is free again.";
 
 const projectPath = "/creatures/{slug}/projects/{project}";
 
@@ -52,10 +56,14 @@ export const creatureProjectRoutes = [
     path: `${projectPath}/threads`,
     operationId: "startCreatureProjectThread",
     summary:
-      "Start a thread in the authorized project's runtime. Retry with the same request ID and input.",
+      "Start a thread in the authorized project's runtime. Retry with the same request ID and input. `model` (`provider/model`) and `effort` (`low`, `medium`, `high`, `xhigh` or `max`) put the thread on them from its first turn; left out, it takes what the project inherits. `mode` is the `id` of one of the modes the agent program behind that model offers (`agents[].modes` in `GET /models`), and the thread works in it from its first turn; left out, the program follows the keeper's own settings for it. All three since contract 1.47. `images` sends pictures with the text, as `POST /sessions/{id}/prompt` takes them: at most 8, each `{ mediaType, data }` with `mediaType` one of `image/png`, `image/jpeg`, `image/gif` or `image/webp` and `data` its bytes in base64 with no `data:` prefix, at most 5 MiB once decoded. `text` may be empty only beside at least one picture. A retry must carry the same pictures. Since contract 1.48.",
     authenticated: true,
     requestBody: projectThreadJsonSchema,
-    responses: { "202": "The qualified project session reference.", ...refusals },
+    responses: {
+      "202": "The qualified project session reference.",
+      "422": unusableModel,
+      ...refusals,
+    },
   },
   {
     method: "POST",
@@ -84,7 +92,11 @@ export const creatureProjectRoutes = [
       "Run an authorized home creature request using this project's own session, tools and permission gate.",
     authenticated: true,
     requestBody: projectWorkJsonSchema,
-    responses: { "202": "The qualified project session reference.", ...refusals },
+    responses: {
+      "202": "The qualified project session reference.",
+      "422": unusableModel,
+      ...refusals,
+    },
   },
 ] as const satisfies readonly RouteSpec[];
 
@@ -114,8 +126,9 @@ export const creatureProjectFamily = {
         ),
       ),
       startCreatureProjectThread: projects(async (port, request, { slug, project }) => {
-        const input = projectThreadInput.safeParse(await bodyOf(request));
-        if (!input.success) return invalidBody();
+        const body = await bodyOf(request);
+        const input = projectThreadInput.safeParse(body);
+        if (!input.success) return invalidBody(pictureProblemIn(body));
         return projectResponse(
           202,
           async () => ({
@@ -156,6 +169,9 @@ const statusOf: Record<CreatureProjectRefusal, number> = {
   "unbound-project": 409,
   "missing-session": 404,
   "request-conflict": 409,
+  "unusable-model": 422,
+  "unusable-mode": 422,
+  "unusable-images": 422,
   unavailable: 503,
   "share-root": 409,
   "share-home": 409,
@@ -177,6 +193,11 @@ async function projectResponse(
   }
 }
 
-function invalidBody(): Response {
-  return json(400, { error: "invalid creature project request", code: "bad-input" });
+function invalidBody(error = "invalid creature project request"): Response {
+  return json(400, { error, code: "bad-input" });
+}
+
+function pictureProblemIn(body: unknown): string | undefined {
+  const sent = imagesSent(fieldsOf<{ images: unknown }>(body)?.images);
+  return "refused" in sent ? sent.refused : undefined;
 }

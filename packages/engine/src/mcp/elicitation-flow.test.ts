@@ -1,7 +1,9 @@
 import { fileURLToPath } from "node:url";
 import type { McpServerConfig } from "@keywork/shared";
 import { afterEach, describe, expect, it } from "vitest";
+import type { ToolGuard } from "../agent.ts";
 import type { ToolCallPart } from "../messages.ts";
+import type { PermissionAsk, PermissionDecision } from "../session/journal.ts";
 import type { Tool } from "../tools.ts";
 import { connectStdioServer, type McpConnection, type StdioServerSpec } from "./client.ts";
 import type { ElicitationHandler, ElicitationRequest } from "./elicitation.ts";
@@ -120,6 +122,48 @@ describe("askGateElicitation", () => {
     expect(calls).toEqual([]);
     expect(result.isError).toBe(true);
     expect(result.text).toContain("asked for handle is required and keywork has no way to collect");
+  });
+
+  it("asks for what a required field needs where answers can be taken, and sends them back", async () => {
+    const asked: PermissionAsk[] = [];
+    const decided: PermissionDecision[] = [];
+    const guard: ToolGuard = {
+      takesAnswers: true,
+      confirm: async (_call, ask) => {
+        const answers = Object.fromEntries((ask?.questions ?? []).map(({ id }) => [id, ["osk"]]));
+        return { approved: true, gate: "user", scope: "once", answers };
+      },
+    };
+    const connection = await connect(
+      askGateElicitation(guard, {
+        onAsk: (ask) => asked.push(ask),
+        onDecision: (decision) => decided.push(decision),
+      }),
+    );
+
+    const result = await connection.callTool("register", {});
+
+    expect(result).toEqual({ text: "registered osk", isError: false });
+    expect(asked).toEqual([
+      expect.objectContaining({
+        tool: elicitationToolName,
+        rule: "always",
+        questions: [
+          { id: "handle", text: "Pick a handle", header: "handle", choices: [], free: true },
+        ],
+      }),
+    ]);
+    expect(decided).toEqual([
+      {
+        tool: elicitationToolName,
+        callId: asked[0]?.callId,
+        verdict: "granted",
+        gate: "user",
+        scope: "once",
+        asked: true,
+        answers: { handle: ["osk"] },
+      },
+    ]);
   });
 
   it("surfaces a url elicitation as the printed link and asks before accepting", async () => {

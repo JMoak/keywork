@@ -8,22 +8,34 @@ import {
   createTailnet,
   type FeedItem,
   type FeedPage,
+  formatReference,
+  imageParts,
   MockProvider,
   type PermissionResolver,
   type Provider,
+  parseReference,
   type Setting,
   textTurn,
   toolCallTurn,
 } from "@keywork/engine";
-import { EventLog, listen, writeServerTicket } from "@keywork/server";
+import { installOutsideProgram, pngOf, recordingProvider } from "@keywork/engine/testing";
+import {
+  EventLog,
+  type JobsReport,
+  listen,
+  type SessionInference,
+  writeServerTicket,
+} from "@keywork/server";
 import { TrustStore } from "@keywork/shared";
 import { scratchDirs } from "@keywork/shared/testing";
 import { describe, expect, it } from "vitest";
 import { pingFailure } from "../../engine/src/mesh/transport/ping.ts";
 import { parseStatus } from "../../engine/src/mesh/transport/status.ts";
 import { recordedText } from "../../engine/src/mesh/transport/testing/recorded.ts";
+import { composeInference } from "./inference/runtime.ts";
 import { prepareManagedHome, workspaceIdentity } from "./paths.ts";
 import { servedHost, workspaceTicketFile } from "./serve.ts";
+import { type OutsideHosting, outsideHosting } from "./serve-outside.ts";
 import { keyworkVersion } from "./version.ts";
 
 const tempDir = scratchDirs("keywork-serve-visiting-");
@@ -354,6 +366,255 @@ describe("a home creature working in a bound project", () => {
   });
 });
 
+describe("a home creature's jobs in a bound project", () => {
+  it("lists the project once bound, then its work as it stands, and what was last read once its server is gone", async () => {
+    const { project, home } = await steadAndProject({ repository: true });
+    await writeFile(join(project.cwd, ".git", "HEAD"), "ref: refs/heads/sundays\n");
+    const runtime = await listeningRuntime(
+      project,
+      new MockProvider([]),
+      ({ name }) => (name === "write" ? "ask" : "allow"),
+      inferenceOver({
+        "house/big": new MockProvider([call("w1", "write", { path: "plan.md", content: "plan" })]),
+      }),
+    );
+    const stead = await listeningStead(home);
+    const jobs = () => stead.call<JobsReport>("GET", "/jobs");
+    const id = workspaceIdentity(project.cwd);
+    try {
+      await stead.call("POST", "/creatures", { name: "Lark" });
+      await stead.call("PUT", `/creatures/lark/projects/${id}`);
+      await until(async () => (await jobs()).projects[0]?.branch !== undefined);
+      expect(await jobs()).toEqual({
+        jobs: [],
+        projects: [
+          {
+            project: id,
+            name: "visiting",
+            root: project.cwd,
+            branch: "sundays",
+            answering: true,
+            readAt: expect.any(String),
+          },
+        ],
+      });
+
+      const { session } = await stead.call<{ session: { session: string } }>(
+        "POST",
+        `/creatures/lark/projects/${id}/threads`,
+        { requestId: "job-1", text: "Write the plan.", model: "house/big", effort: "high" },
+      );
+      const asking = {
+        session: session.session,
+        project: id,
+        creature: "lark",
+        kind: "thread",
+        title: "Write the plan.",
+        createdAt: expect.any(String),
+        lastActivityAt: expect.any(String),
+        working: true,
+        waiting: { asks: 1, tools: ["write"] },
+        directory: project.cwd,
+        branch: "sundays",
+        model: { provider: "house", model: "big" },
+        effort: "high",
+      };
+      await until(async () => (await jobs()).jobs[0]?.waiting.asks === 1);
+      expect((await jobs()).jobs).toEqual([asking]);
+      expect(stead.payloadsOf("jobs.changed")).toContainEqual({});
+
+      await runtime.close();
+      await until(async () => (await jobs()).projects[0]?.answering === false);
+      expect((await jobs()).jobs).toMatchObject([{ session: session.session, working: false }]);
+    } finally {
+      await stead.close();
+      await runtime.close();
+    }
+  });
+
+  it("puts a job in the mode it was given, and says which there are when it has none of that name", async () => {
+    const { project, home } = await steadAndProject({ repository: true });
+    const shim = installOutsideProgram(await tempDir(), "codex", { turns: [] });
+    const outside = outsideHosting({
+      env: { PATH: shim.searchPath },
+      home: home.userRoot,
+      notice: () => undefined,
+    });
+    await outside.agents.report();
+    const { registry, provider } = composeInference({
+      env: {},
+      config: {},
+      credentials: {},
+      outside: outside.registrations(),
+    });
+    const inference = { bind: (reference: string) => registry.bind(reference), provider };
+    const runtime = await listeningRuntime(
+      project,
+      new MockProvider([]),
+      () => "allow",
+      inference,
+      outside,
+    );
+    const stead = await listeningStead(home);
+    const threads = `/creatures/lark/projects/${workspaceIdentity(project.cwd)}/threads`;
+    const work = { requestId: "job-1", text: "Look.", model: "codex/gpt-first" };
+    const jobs = () => stead.call<JobsReport>("GET", "/jobs");
+    try {
+      await stead.call("POST", "/creatures", { name: "Lark" });
+      await stead.call("PUT", threads.replace("/threads", ""));
+
+      expect(await stead.answer("POST", threads, { ...work, mode: "yolo" })).toEqual({
+        status: 422,
+        body: {
+          error: 'Codex has no mode "yolo" here. It has: own, read-only, auto, full-access.',
+          code: "unusable-mode",
+        },
+      });
+      expect(await runtime.call("GET", "/sessions")).toMatchObject({ sessions: [] });
+
+      const answer = await stead.answer("POST", threads, { ...work, mode: "read-only" });
+      expect(answer).toMatchObject({ status: 202 });
+      await until(async () => (await jobs()).jobs[0]?.mode === "read-only");
+      await until(async () => shim.heard().some(({ method }) => method === "thread/start"));
+      expect(shim.heard().find(({ method }) => method === "thread/start")?.params).toMatchObject({
+        approvalPolicy: "on-request",
+        sandbox: "read-only",
+      });
+    } finally {
+      await stead.close();
+      await runtime.close();
+      await outside.close();
+    }
+  });
+
+  it("refuses a model the project cannot use, makes no thread, and takes the same request with another", async () => {
+    const { project, home } = await steadAndProject({ repository: true });
+    const runtime = await listeningRuntime(
+      project,
+      new MockProvider([]),
+      () => "allow",
+      inferenceOver({ "house/big": new MockProvider([textTurn("Done.")]) }),
+    );
+    const stead = await listeningStead(home);
+    const threads = `/creatures/lark/projects/${workspaceIdentity(project.cwd)}/threads`;
+    const work = { requestId: "job-1", text: "Say hello." };
+    try {
+      await stead.call("POST", "/creatures", { name: "Lark" });
+      await stead.call("PUT", threads.replace("/threads", ""));
+
+      expect(await stead.answer("POST", threads, { ...work, model: "house/gone" })).toEqual({
+        status: 422,
+        body: { error: "no model matches house/gone", code: "unusable-model" },
+      });
+      const inAMode = { ...work, model: "house/big", mode: "auto" };
+      expect(await stead.answer("POST", threads, inAMode)).toEqual({
+        status: 422,
+        body: {
+          error:
+            "This works through no agent program, and only such a program has modes to choose from.",
+          code: "unusable-mode",
+        },
+      });
+      expect(await runtime.call("GET", "/sessions")).toMatchObject({ sessions: [] });
+
+      expect(await stead.answer("POST", threads, { ...work, model: "house/big" })).toMatchObject({
+        status: 202,
+      });
+      expect(await stead.answer("POST", threads, work)).toMatchObject({ status: 409 });
+    } finally {
+      await stead.close();
+      await runtime.close();
+    }
+  });
+
+  it("gives a job the pictures sent with it, and refuses them for a model that takes none before any thread is made", async () => {
+    const { project, home } = await steadAndProject({ repository: true });
+    const seeing = {
+      ...recordingProvider([textTurn("The title is cut off.")], { name: "house", modelId: "eyes" }),
+      capabilities: { input: ["text", "image"], toolCalls: true } as const,
+    };
+    const blind = {
+      ...recordingProvider([], { name: "house", modelId: "blind" }),
+      capabilities: { input: ["text"], toolCalls: true } as const,
+    };
+    const runtime = await listeningRuntime(
+      project,
+      new MockProvider([]),
+      () => "allow",
+      inferenceOver({ "house/eyes": seeing, "house/blind": blind }),
+    );
+    const stead = await listeningStead(home);
+    const threads = `/creatures/lark/projects/${workspaceIdentity(project.cwd)}/threads`;
+    const [window, other] = [pngOf(2048, 1), pngOf(2048, 2)];
+    const work = { requestId: "job-1", text: "", images: [window] };
+    try {
+      await stead.call("POST", "/creatures", { name: "Lark" });
+      await stead.call("PUT", threads.replace("/threads", ""));
+
+      expect(await stead.answer("POST", threads, { ...work, model: "house/blind" })).toEqual({
+        status: 422,
+        body: {
+          error:
+            "house/blind takes no pictures here, so nothing was sent; send the message without them, or choose a model that takes pictures.",
+          code: "unusable-images",
+        },
+      });
+      expect(await runtime.call("GET", "/sessions")).toMatchObject({ sessions: [] });
+
+      const seen = { ...work, model: "house/eyes" };
+      const started = await stead.answer("POST", threads, seen);
+      expect(started).toMatchObject({ status: 202 });
+      await until(async () => runtime.payloadsOf("turn.completed").length > 0);
+      expect(seeing.requests[0]?.messages.at(-1)?.parts).toEqual(imageParts([window]));
+      expect(await stead.answer("POST", threads, seen)).toEqual(started);
+      expect(await stead.answer("POST", threads, { ...seen, images: [other] })).toMatchObject({
+        status: 409,
+      });
+    } finally {
+      await stead.close();
+      await runtime.close();
+    }
+  });
+
+  it("never moves a job off the model it was put on to the server's own when that model has gone", async () => {
+    const { project, home } = await steadAndProject({ repository: true });
+    const before = await listeningRuntime(
+      project,
+      new MockProvider([]),
+      () => "allow",
+      inferenceOver({ "house/big": new MockProvider([textTurn("Done.")]) }),
+    );
+    const stead = await listeningStead(home);
+    const id = workspaceIdentity(project.cwd);
+    let after: typeof before | undefined;
+    try {
+      await stead.call("POST", "/creatures", { name: "Lark" });
+      await stead.call("PUT", `/creatures/lark/projects/${id}`);
+      const { session } = await stead.call<{ session: { session: string } }>(
+        "POST",
+        `/creatures/lark/projects/${id}/threads`,
+        { requestId: "job-1", text: "Say hello.", model: "house/big" },
+      );
+      await until(async () => before.payloadsOf("turn.completed").length > 0);
+      await before.close();
+
+      const serversOwn = new MockProvider([textTurn("Paid for by the token.")]);
+      after = await listeningRuntime(project, serversOwn, () => "allow", inferenceOver({}));
+      const reopened = after;
+      await reopened.call("POST", `/sessions/${session.session}/prompt`, { text: "Go on." });
+      await until(async () => reopened.payloadsOf("engine.error").length > 0);
+      expect(reopened.payloadsOf("engine.error")).toMatchObject([
+        { error: { message: "no model matches house/big" } },
+      ]);
+      expect(reopened.payloadsOf("turn.completed")).toEqual([]);
+    } finally {
+      await stead.close();
+      await before.close();
+      await after?.close();
+    }
+  });
+});
+
 interface Place {
   cwd: string;
   sessionDir: string;
@@ -382,6 +643,38 @@ async function placeIn(userRoot: string): Promise<Place> {
   return { cwd, sessionDir: await tempDir(), userRoot };
 }
 
+function inferenceOver(providers: Readonly<Record<string, Provider>>): SessionInference {
+  return {
+    bind: (named) => {
+      const reference = parseReference(named);
+      if (reference === undefined || providers[named] === undefined) {
+        const message = `no model matches ${named}`;
+        const known = Object.keys(providers);
+        const failure = { code: "unknown-model", message, reference: named, known } as const;
+        return { ok: false, failure: { ...failure, provider: reference?.provider } };
+      }
+      const spec = { id: reference.model, origin: "declared" } as const;
+      const protocol = "chat-completions" as const;
+      const registration = {
+        name: reference.provider,
+        protocol,
+        endpoint: "https://example.test/v1",
+        credential: { kind: "none" } as const,
+        models: [spec],
+        openCatalog: true,
+        enabled: true,
+      };
+      const capabilities = { input: ["text" as const], toolCalls: true };
+      const credential = undefined;
+      return {
+        ok: true,
+        binding: { reference, registration, spec, protocol, capabilities, credential },
+      };
+    },
+    provider: ({ reference }) => providers[formatReference(reference)] ?? new MockProvider([]),
+  };
+}
+
 function call(callId: string, name: string, args: Record<string, unknown>) {
   return toolCallTurn({ type: "tool-call", callId, name, arguments: args });
 }
@@ -408,7 +701,12 @@ function recordedTailnet() {
 async function listening(
   place: Place,
   provider: Provider,
-  seat: { managedHome: boolean; permissions: PermissionResolver },
+  seat: {
+    managedHome: boolean;
+    permissions: PermissionResolver;
+    inference?: SessionInference;
+    outside?: OutsideHosting;
+  },
 ) {
   const log = new EventLog();
   const host = await servedHost({
@@ -418,6 +716,8 @@ async function listening(
     provider,
     tailnet: recordedTailnet(),
     permissions: seat.permissions,
+    ...(seat.inference !== undefined && { inference: seat.inference }),
+    ...(seat.outside !== undefined && { outside: seat.outside }),
     checkpoints: "off",
     log,
   });
@@ -426,30 +726,46 @@ async function listening(
     url: served.url,
     token,
   });
-  const call = async <Shape>(method: string, path: string, body?: unknown): Promise<Shape> => {
+  const answer = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(new URL(path, served.url), {
       method,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });
-    expect(response.status, `${method} ${path}`).toBeLessThan(300);
     const text = await response.text();
-    return (text === "" ? undefined : JSON.parse(text)) as Shape;
+    return { status: response.status, body: text === "" ? undefined : JSON.parse(text) };
+  };
+  const call = async <Shape>(method: string, path: string, body?: unknown): Promise<Shape> => {
+    const answered = await answer(method, path, body);
+    expect(answered.status, `${method} ${path}`).toBeLessThan(300);
+    return answered.body as Shape;
   };
   const payloadsOf = (type: string) =>
     log
       .since(0)
       .filter((envelope) => envelope.type === type)
       .map((envelope) => envelope.payload);
-  return { call, payloadsOf, close: () => served.close() };
+  let closing: Promise<void> | undefined;
+  const close = () => {
+    closing ??= served.close();
+    return closing;
+  };
+  return { answer, call, payloadsOf, close };
 }
 
 async function listeningRuntime(
   place: Place,
   provider: Provider,
   permissions: PermissionResolver = () => "allow",
+  inference?: SessionInference,
+  outside?: OutsideHosting,
 ) {
-  const runtime = await listening(place, provider, { managedHome: false, permissions });
+  const runtime = await listening(place, provider, {
+    managedHome: false,
+    permissions,
+    ...(inference !== undefined && { inference }),
+    ...(outside !== undefined && { outside }),
+  });
   return {
     ...runtime,
     proposed: () =>

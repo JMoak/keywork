@@ -18,7 +18,9 @@ import {
   type MemoryDecision,
   mergeCostRollups,
   modelReferenceOf,
+  planWords,
   readAgentContext,
+  turnsCounted,
   type Usage,
 } from "@keywork/engine";
 import { contextReadout } from "./context-map.ts";
@@ -64,7 +66,7 @@ export class SessionLedger {
   costReport(agent: Agent | undefined): string {
     if (agent === undefined) return "no provider · nothing to meter";
     const { usage, cost } = this.sessionTotals(agent);
-    if (!carriesUsage(usage) && cost.unpricedTurns === 0) {
+    if (!carriesUsage(usage) && turnsCounted(cost) === 0) {
       return "no usage yet · send a prompt first";
     }
     const rows = this.rows(agent);
@@ -177,18 +179,22 @@ function spendLine(cost: CostRollup, modelId: string | undefined): string {
   const basis = costBasis(cost, modelId);
   if (known !== undefined) return `cost ${formatCostNanos(known)} · ${basis}`;
   if (cost.pricedTurns > 0) return `cost ${formatCostNanos(cost.nanos)} across ${basis}`;
+  if (cost.unpricedTurns === 0 && planWords(cost) !== undefined) return `no cost · ${basis}`;
   return `cost unknown · ${basis}`;
 }
 
 function modelLine(reference: string, totals: ModelTotals): string {
   const known = knownCostNanos(totals.cost);
-  const turns = totals.cost.pricedTurns + totals.cost.unpricedTurns;
-  const spend =
+  const turns = turnsCounted(totals.cost);
+  const paid =
     known !== undefined
       ? formatCostNanos(known)
       : totals.cost.pricedTurns > 0
         ? `${formatCostNanos(totals.cost.nanos)} + ${totals.cost.unpricedTurns} unpriced`
-        : "no pricing";
+        : totals.cost.unpricedTurns > 0
+          ? "no pricing"
+          : undefined;
+  const spend = [paid, planWords(totals.cost)].filter(Boolean).join(" · ") || "no pricing";
   return `  ${reference} · ${turns} ${turns === 1 ? "turn" : "turns"} · ${totals.usage.inputTokens}▸${totals.usage.outputTokens} · ${spend}`;
 }
 

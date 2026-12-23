@@ -23,6 +23,12 @@ export interface ParkingPolicy {
 
 export const parkingPolicy: ParkingPolicy = { idleMs: 60 * 60_000, sweepMs: 5 * 60_000 };
 
+/**
+ * A folder watch can drop a write that comes within a moment of another, or of its own start, and
+ * then a folder just opened would wait for the sweep. So every change is looked at once more.
+ */
+export const secondLookMs = 500;
+
 export interface ServingOptions {
   supervisor: Pick<Supervisor, "add" | "remove" | "park" | "wake" | "status">;
   source: ServedSource;
@@ -38,6 +44,7 @@ export class Serving {
   private readonly policy: ParkingPolicy;
   private queue: Promise<unknown> = Promise.resolve();
   private sweepTimer: Cancel | undefined;
+  private secondLook: Cancel | undefined;
   private unwatch: () => void = () => {};
 
   constructor(private readonly options: ServingOptions) {
@@ -50,9 +57,9 @@ export class Serving {
   }
 
   start(): () => void {
-    this.unwatch = this.options.source.watch(() => void this.reconcile());
+    this.unwatch = this.options.source.watch(() => this.look());
     this.scheduleSweep();
-    void this.reconcile();
+    this.look();
     return () => this.stop();
   }
 
@@ -64,6 +71,15 @@ export class Serving {
 
   sweep(): Promise<void> {
     return this.serially(() => this.sweepNow());
+  }
+
+  private look(): void {
+    void this.reconcile();
+    this.secondLook?.();
+    this.secondLook = this.options.clock.at(this.now() + secondLookMs, () => {
+      this.secondLook = undefined;
+      void this.reconcile();
+    });
   }
 
   private async reconcileNow(): Promise<ServedNow | undefined> {
@@ -147,6 +163,8 @@ export class Serving {
     this.unwatch();
     this.sweepTimer?.();
     this.sweepTimer = undefined;
+    this.secondLook?.();
+    this.secondLook = undefined;
   }
 
   private serially<Result>(work: () => Promise<Result>): Promise<Result> {
@@ -200,7 +218,10 @@ async function creatureCount(ticket: ServerTicket, fetcher: typeof fetch): Promi
   return Array.isArray(body.creatures) ? body.creatures.length : 0;
 }
 
-async function anySessionWorking(ticket: ServerTicket, fetcher: typeof fetch): Promise<boolean> {
+export async function anySessionWorking(
+  ticket: ServerTicket,
+  fetcher: typeof fetch,
+): Promise<boolean> {
   const rows = await keyworkClient(ticket, { fetch: fetcher }).sessions();
   return rows.some((row) => row.working);
 }

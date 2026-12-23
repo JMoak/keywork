@@ -19,6 +19,7 @@ import {
 import { type ActivePreset, type CompleteTheme, completeTheme } from "@keywork/shared";
 import { scratchDirs } from "@keywork/shared/testing";
 import { describe, expect, it } from "vitest";
+import { AskQueue } from "./asks.ts";
 import type { ChangesSource } from "./changes.ts";
 import { keyworkClient } from "./client.ts";
 import { type BusEnvelope, type EngineEventType, EventLog, engineEventTypes } from "./events.ts";
@@ -571,6 +572,71 @@ describe("asks", () => {
     });
     await collect(reader, (event) => event === "turn.completed");
     await reader.close();
+  });
+
+  it("takes the answers to a question by its id, and says which one is wrong", async () => {
+    const queue = new AskQueue();
+    const h = harness();
+    const server = createKeyworkServer({
+      token,
+      log: h.log,
+      version: "0.0.1-test",
+      host: {
+        ...memorySessionHost({ log: h.log, provider: new MockProvider([]) }),
+        asks: async () => queue.list(),
+        answerAsk: async (...answer) => queue.answer(...answer),
+      },
+    });
+    const answer = (body: unknown) =>
+      server.fetch(
+        new Request(`${origin}/asks/q1`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+    const given = queue.ask(
+      "s1",
+      { type: "tool-call", callId: "q1", name: "question", arguments: {} },
+      {
+        tool: "question",
+        callId: "q1",
+        arguments: {},
+        rule: "always",
+        rules: [],
+        questions: [{ id: "days", text: "Which days?", choices: [{ label: "Sundays" }] }],
+      },
+    );
+
+    expect((await answer({ verdict: "granted", answers: { days: "Sundays" } })).status).toBe(400);
+    const refused = await answer({ verdict: "granted", answers: { days: ["Mondays"] } });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      question: "days",
+      error: '"Mondays" is not one of the choices for "Which days?": Sundays',
+    });
+    const answers = { days: ["Sundays"] };
+    expect((await answer({ verdict: "granted", answers })).status).toBe(200);
+    expect(await given).toMatchObject({ approved: true, answers });
+
+    const picked = queue.ask(
+      "s1",
+      { type: "tool-call", callId: "q1", name: "bash", arguments: {} },
+      {
+        tool: "bash",
+        callId: "q1",
+        arguments: {},
+        rule: "outside",
+        rules: [],
+        choices: [{ id: "always", label: "Allow from now on", verdict: "granted" }],
+      },
+    );
+    const mistaken = await answer({ verdict: "denied", choice: "always" });
+    expect(mistaken.status).toBe(400);
+    expect(await mistaken.json()).toMatchObject({ error: expect.stringContaining("`choices`") });
+    expect((await answer({ verdict: "granted", choice: "always" })).status).toBe(200);
+    expect(await picked).toMatchObject({ approved: true, choice: "always" });
+    await server.close();
   });
 });
 
@@ -2254,6 +2320,8 @@ describe("session verbs (118 K1) over the memory host", () => {
     expect(await client.setThinking(id, true)).toEqual({ thinking: true });
     expect(await client.setEffort(id, "low")).toEqual({ effort: "low" });
     expect(await client.setEffort(id, null)).toEqual({ effort: null });
+    await expect(client.setMode(id, "auto")).rejects.toThrow("works through no agent program");
+    expect(await client.setMode("nobody", "auto")).toBeUndefined();
     expect(await client.compact(id, "focus")).toMatchObject({ compacted: null });
     expect(await client.setModel(id, "mock/m2")).toEqual({
       model: { provider: "mock", model: "m2" },

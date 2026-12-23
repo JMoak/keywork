@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { LocalServerDirectory } from "@keywork/engine";
+import type { LocalServerDirectory, ProviderRegistration } from "@keywork/engine";
 import { type KeyworkConfig, loadConfig } from "@keywork/shared";
 import type { ConnectionsPort } from "@keywork/tui";
 import {
@@ -47,6 +47,7 @@ export interface InferenceStateOptions {
   warn(line: string): void;
   compose?: typeof composeInference;
   localServers?: LocalServerDirectory | undefined;
+  outside?: (() => readonly ProviderRegistration[]) | undefined;
 }
 
 export async function openInferenceState(options: InferenceStateOptions): Promise<LiveInference> {
@@ -97,6 +98,7 @@ async function loadInferenceState(
     credentials,
     observations,
     localServers: options.localServers,
+    outside: options.outside?.(),
     persistCredential: (provider, credential) =>
       saveCredential(provider, credential, defaultAuthDir(), secrets).then(() => {}),
   });

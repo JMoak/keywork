@@ -29,7 +29,7 @@ export interface FocusedPermissionsPort {
   lastQuietRun(): QuietRun | undefined;
 }
 
-export type QuietReason = "trusted" | "quiet" | "session" | "workspace";
+export type QuietReason = "trusted" | "quiet" | "outside" | "session" | "workspace";
 
 export interface QuietRun {
   summary: string;
@@ -116,6 +116,7 @@ export function quietReasonOf(decision: PermissionDecision): QuietReason | undef
   if (decision.verdict !== "granted" || decision.asked === true) return undefined;
   if (decision.gate === "trusted") return "trusted";
   if (decision.gate === "quiet") return "quiet";
+  if (decision.gate === "outside") return "outside";
   if (decision.gate === "user" && decision.scope !== undefined && decision.scope !== "once") {
     return decision.scope;
   }
@@ -296,6 +297,8 @@ export function quietReasonLabel(reason: QuietReason): string {
       return "trusted reads";
     case "quiet":
       return "quiet mode";
+    case "outside":
+      return "the agent program's own settings allowed this";
     case "session":
       return "session grant";
     case "workspace":

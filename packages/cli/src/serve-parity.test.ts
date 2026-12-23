@@ -15,6 +15,8 @@ import {
   type ModelCapabilities,
   meshPairingFile,
   messageText,
+  type OutsideAgentReport,
+  type OutsideAgents,
   type ProbeHttp,
   type Provider,
   type ProviderRequest,
@@ -500,6 +502,46 @@ describe("serve parity: the node ports", () => {
     }
   });
 
+  it("lists the agents on this machine from the last reading and says when a new one is in", async () => {
+    let finish: (reports: readonly OutsideAgentReport[]) => void = () => undefined;
+    const reading = new Promise<readonly OutsideAgentReport[]>((resolve) => {
+      finish = resolve;
+    });
+    const world = await servedWorld(parityProvider([]), {
+      modelProbe: unreachableServers,
+      outsideAgents: { report: () => reading },
+    });
+    try {
+      const reader = await world.events();
+      expect(await world.json<object>("/models")).not.toHaveProperty("agents");
+      const agent: OutsideAgentReport = {
+        id: "codex",
+        label: "Codex",
+        program: "codex",
+        standing: "ready",
+        models: [{ id: "some-model", label: "Some Model", efforts: ["low", "high"] }],
+        plan: {
+          windows: [
+            { id: "week", label: "This week", usedPercent: 40 },
+            { id: "big", label: "This week", usedPercent: 71, model: "Big" },
+          ],
+          readAt: "2026-12-22T09:00:00.000Z",
+        },
+      };
+      finish([agent]);
+      const seen = await framesUntil(reader, (frame) => frame.event === "models.changed");
+      await reader.close();
+
+      expect(payloadsOf(seen.map(envelopeOf), "models.changed")).toEqual([
+        { node: expect.any(String), reason: "agents" },
+      ]);
+      expect(await world.json("/models")).toMatchObject({ agents: [agent] });
+      expect(await world.json<object>("/models?node=here")).not.toHaveProperty("agents");
+    } finally {
+      await world.close();
+    }
+  });
+
   it("keeps a creature's conversation out of the trash while the creature exists", async () => {
     const world = await servedWorld(parityProvider([]));
     try {
@@ -735,6 +777,7 @@ interface WorldOptions {
   permissions?: HostOptions["permissions"];
   inference?: SessionInference;
   bots?: Record<string, string>;
+  outsideAgents?: OutsideAgents;
   modelProbe?: ProbeHttp;
 }
 
@@ -760,6 +803,7 @@ async function servedWorld(provider: Provider, options: WorldOptions = {}) {
     log,
     ...(options.inference !== undefined && { inference: options.inference }),
     ...(options.modelProbe !== undefined && { modelProbe: options.modelProbe }),
+    ...(options.outsideAgents !== undefined && { outsideAgents: options.outsideAgents }),
   };
   const host = await servedHost(hostOptions);
   const server = createKeyworkServer({ token, host, log, version: "test" });

@@ -40,7 +40,7 @@ function previewable(side: string | null): boolean {
   return side === null || (!side.includes("\0") && Buffer.byteLength(side) <= previewCapBytes);
 }
 
-function shownPath(scope: ToolScope, target: string): string {
+export function shownPath(scope: ToolScope, target: string): string {
   const inside = relative(scope.cwd, target);
   const outside = inside === "" || inside.startsWith("..") || isAbsolute(inside);
   return outside ? target : inside.split(sep).join("/");

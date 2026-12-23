@@ -273,6 +273,28 @@ it belongs to.
 - [ ] **Live smoke.** Not run; the route's only Anthropic request is the existing `GET /v1/models`
   check, and it makes no paid request.
 
+## Re-run 2026-12-23 (pictures kept as files beside the log, contract 1.48)
+
+Diff scope: `packages/engine/src/providers/messages-wire.ts` maps an image part to an image block
+only when the part carries its bytes; a part that is a bare reference to a kept file
+(`{ type: "image", mediaType, bytes, id }`) is mapped to nothing, through `loadedImages` in
+`packages/engine/src/providers/wire-parts.ts`. What asks a model (`Agent`) loads each kept picture
+from its file before the request is built, so the request body for a loaded picture is what it
+was. Endpoint, headers and key handling are untouched.
+
+- [x] **Zero OAuth code paths.** The G1 scan over `anthropic.ts`, `messages-wire.ts` and
+  `wire-parts.ts` returns no matches.
+- [x] **Zero subscription endpoints or client-ID spoofing.** No host, path or credential changed.
+- [x] **No headers imitating Claude Code.** The diff touches no line that builds a header.
+- [x] **Key handling is never logged.** No new code reads credentials.
+- [x] **Credential precedence, `/connect`, user docs, influencer code.** Unchanged; `NOTICE`
+  untouched. The work is original.
+- [x] **Focused validation.** `messages-wire.test.ts` ("carries images as base64 source blocks"),
+  `anthropic.test.ts` and `agent.test.ts` pass, the last with a kept picture loaded for the request
+  and a note in place of one whose file is gone. `bun run check:guardrails` reports no violations;
+  guardrail patterns are unchanged.
+- [ ] **Live smoke.** Not run; a loaded picture is sent as before.
+
 ## Deviation of record
 
 The overlay named the official `@anthropic-ai/sdk`. The landed provider uses keywork's own

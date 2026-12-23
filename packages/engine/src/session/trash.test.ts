@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { scratchDirs } from "@keywork/shared/testing";
 import { describe, expect, it } from "vitest";
 import { childDirFor } from "./children.ts";
+import { pictureDirFor } from "./pictures.ts";
 import { spillDirFor } from "./spill.ts";
 import { SessionFileCollisionError, SessionTrash, sessionFileSet } from "./trash.ts";
 
@@ -31,6 +32,7 @@ describe("SessionTrash", () => {
     expect(sessionFileSet("/sessions/1-0001-9.jsonl")).toEqual({
       log: "/sessions/1-0001-9.jsonl",
       spills: join("/sessions", "1-0001-9.spills"),
+      pictures: join("/sessions", "1-0001-9.pictures"),
       children: join("/sessions", "1-0001-9.children"),
     });
   });
@@ -90,6 +92,29 @@ describe("SessionTrash", () => {
     expect(existsSync(file)).toBe(true);
     expect(existsSync(join(spillDirFor(file), "spill.txt"))).toBe(true);
     expect(await trash.files()).toEqual([]);
+  });
+
+  it("takes a session's pictures where its log goes: to the trash, back, and away for good", async () => {
+    const dir = await tempDir();
+    const file = await sessionOn(dir, "1-0001-1", false);
+    const neighbour = await sessionOn(dir, "2-0001-1", false);
+    const picture = (of: string) => join(pictureDirFor(of), `${"a".repeat(32)}.png`);
+    for (const session of [file, neighbour]) {
+      await mkdir(pictureDirFor(session), { recursive: true });
+      await writeFile(picture(session), "png bytes");
+    }
+    const trash = new SessionTrash(dir);
+
+    const trashed = await trash.put(file);
+    expect(existsSync(pictureDirFor(file))).toBe(false);
+    expect(existsSync(picture(trashed))).toBe(true);
+
+    expect(await trash.restore(trashed)).toBe(file);
+    expect(existsSync(picture(file))).toBe(true);
+
+    await trash.discard(await trash.put(file));
+    expect(existsSync(pictureDirFor(trashed))).toBe(false);
+    expect(existsSync(picture(neighbour))).toBe(true);
   });
 
   it("refuses to overwrite at either end and moves nothing", async () => {

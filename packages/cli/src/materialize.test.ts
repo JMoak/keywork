@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Provider } from "@keywork/engine";
@@ -73,6 +73,18 @@ describe("deferredMaterialization", () => {
 
     expect(deferred.materialized()).toBe(false);
     expect(existsSync(join(repo, ".keywork"))).toBe(false);
+  });
+
+  it("keeps what it makes out of the project's own git, and leaves the keeper's own list alone", () => {
+    const list = join(repo, ".keywork", ".gitignore");
+    materializeWorkspace(repo, "kept");
+    expect(readFileSync(list, "utf8").split("\n")).toEqual([
+      ...["/.gitignore", "/memory/", "/workspace.json", ""],
+    ]);
+
+    writeFileSync(list, "/memory/\n");
+    materializeWorkspace(repo, "kept");
+    expect(readFileSync(list, "utf8")).toBe("/memory/\n");
   });
 
   it("leaves an already declared workspace alone", async () => {

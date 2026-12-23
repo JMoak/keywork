@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   createTailnet,
   InferenceRegistry,
@@ -8,13 +9,21 @@ import {
   type Message,
   memoryHeldSource,
   memorySettingsSource,
+  messageText,
   type Provider,
   type ProviderRegistration,
   textTurn,
   toolCallTurn,
   waitingThroughTheStop,
 } from "@keywork/engine";
-import { type AskKeeping, AskQueue, EventLog, type KeptAsk } from "@keywork/server";
+import {
+  type AskKeeping,
+  AskQueue,
+  EventLog,
+  type KeptAsk,
+  type PendingAsk,
+  type SessionHost,
+} from "@keywork/server";
 import { scratchDirs } from "@keywork/shared/testing";
 import { describe, expect, it, vi } from "vitest";
 import { pingFailure } from "../../engine/src/mesh/transport/ping.ts";
@@ -302,6 +311,52 @@ describe("a question that waits through a stop", () => {
     }
   }, 60_000);
 
+  it("carries a tool server's own question through a stop and tells the creature the answer in words", async () => {
+    const { log, serve } = await askedForAHandle();
+    const before = await serve();
+    const { id } = await before.create();
+    await before.prompt(id, "Register us.", "queue");
+    const [live] = await vi.waitFor(() => theQuestions(before), underLoad);
+    expect(await before.answerAsk(live.callId, "granted")).toMatchObject({ question: "handle" });
+    expect(
+      await before.answerAsk(live.callId, "granted", "once", {}, { handle: ["Weekend Tables"] }),
+    ).toBe("settled");
+    await vi.waitFor(
+      async () =>
+        expect(JSON.stringify((await before.read(id))?.messages)).toContain(
+          "registered Weekend Tables",
+        ),
+      underLoad,
+    );
+    await vi.waitFor(
+      () => expect(payloadsIn(log, id, "turn.completed")).toHaveLength(1),
+      underLoad,
+    );
+    await before.prompt(id, "Register the second one.", "queue");
+    const [waiting] = await vi.waitFor(() => theQuestions(before), underLoad);
+    await before.close?.();
+
+    const after = await serve();
+    try {
+      expect(await after.asks()).toEqual([{ ...waiting, carried: true }]);
+      const answers = { handle: ["Sunday Tables"] };
+      expect(await after.answerAsk(waiting.callId, "granted", "once", {}, answers)).toBe("settled");
+      await vi.waitFor(async () => expect(await after.asks()).toEqual([]), underLoad);
+
+      expect(payloadsIn(log, id, "gate.permission")).toContainEqual({
+        decision: expect.objectContaining({ callId: waiting.callId, gate: "user", answers }),
+      });
+      const [opening] = ((await after.read(id))?.messages ?? []).filter((message) =>
+        messageText(message).includes("answered the question that waited"),
+      );
+      expect(opening && messageText(opening)).toContain(
+        'To "Pick a handle" they answered "Sunday Tables".',
+      );
+    } finally {
+      await after.close?.();
+    }
+  }, 60_000);
+
   it("rings once: the engine starting again does not announce it a second time", () => {
     let kept: readonly KeptAsk[] = [];
     const keeping: AskKeeping = {
@@ -424,6 +479,78 @@ async function waitingOnThePlan() {
     log,
   });
   return { host, log, cwd };
+}
+
+async function askedForAHandle() {
+  const cwd = await tempDir();
+  await mkdir(join(cwd, ".keywork", "memory"), { recursive: true });
+  await writeFile(join(cwd, ".keywork", "workspace.json"), JSON.stringify({ name: "asked" }));
+  const log = new EventLog();
+  const options: ServedHostOptions = {
+    cwd,
+    sessionDir: await tempDir(),
+    userRoot: await tempDir(),
+    projectTrusted: true,
+    provider: registrar,
+    tailnet: recordedTailnet(),
+    permissions: () => "allow",
+    checkpoints: "off",
+    mcpServers: {
+      forms: {
+        transport: "stdio",
+        command: process.execPath,
+        args: [formServerPath, "asking", "--era=modern"],
+      },
+    },
+    log,
+  };
+  const serve = async () => {
+    const host = await servedHost(options);
+    await vi.waitFor(async () => {
+      const [server] = (await host.mcp?.status()) ?? [];
+      expect(server?.state).toBe("connected");
+    }, underLoad);
+    return host;
+  };
+  return { log, serve };
+}
+
+const formServerPath = fileURLToPath(
+  new URL("../../engine/src/testing/mcp-fixture-server.ts", import.meta.url),
+);
+
+async function theQuestions(host: Pick<SessionHost, "asks">): Promise<[PendingAsk]> {
+  const [ask] = await host.asks();
+  if (ask?.questions === undefined) throw new Error("nothing is asked yet");
+  return [ask];
+}
+
+const registrar: Provider = {
+  name: "mock",
+  modelId: "scripted",
+  async *stream({ messages, tools }) {
+    yield* registering(messages, new Set(tools?.map(({ name }) => name)));
+  },
+};
+
+function registering(messages: readonly Message[], offered: ReadonlySet<string>) {
+  const last = messages.at(-1);
+  const callId = `call-${messages.length}`;
+  if (last === undefined || messageText(last).includes("answered the question that waited")) {
+    return textTurn("Thank you.");
+  }
+  if (last.role === "user" && !offered.has("forms__register")) {
+    return toolCallTurn({
+      type: "tool-call",
+      callId,
+      name: "mcp_tool_search",
+      arguments: { tools: ["forms__register"] },
+    });
+  }
+  if (last.role === "user" || !JSON.stringify(last).includes("registered ")) {
+    return toolCallTurn({ type: "tool-call", callId, name: "forms__register", arguments: {} });
+  }
+  return textTurn("Registered.");
 }
 
 const plan = { path: "plan.md", content: "the plan\n" };

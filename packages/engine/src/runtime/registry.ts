@@ -42,7 +42,8 @@ export type RuntimeConflictCode =
   | "active-clients"
   | "active-work"
   | "runtime-running"
-  | "client-conflict";
+  | "client-conflict"
+  | "went-back";
 
 export type RuntimeRecovery =
   | "start-runtime"
@@ -228,6 +229,27 @@ export class RuntimeRegistry {
     }
   }
 
+  /** Lets go of the products that cannot use this engine. Each registers again once it is updated. */
+  leaveBehind(candidate: RuntimeVersion, keeping: string): RuntimeConsumer[] {
+    return transaction(this.database, () => {
+      const left = this.consumers().filter(
+        (consumer) => consumer.id !== keeping && !runtimeSatisfies(candidate, consumer),
+      );
+      for (const { id } of left) this.removeConsumer(id);
+      return left;
+    });
+  }
+
+  /** The registry as it stood before an engine that did not take over. */
+  reinstate(runtime: ManagedRuntime, consumers: readonly RuntimeConsumer[]): void {
+    transaction(this.database, () => {
+      this.database.run("DELETE FROM runtime_state WHERE id = 'installation'");
+      this.database.run("DELETE FROM runtime_consumers");
+      this.recordRuntime(runtime);
+      for (const consumer of consumers) this.recordConsumer(consumer);
+    });
+  }
+
   removeConsumer(id: string): boolean {
     return this.database.run("DELETE FROM runtime_consumers WHERE id = ?", id).changes > 0;
   }
@@ -344,10 +366,18 @@ export class RuntimeRegistry {
   }
 
   private recordInstallation(runtime: ManagedRuntime, consumer: RuntimeConsumer): void {
+    this.recordRuntime(runtime);
+    this.recordConsumer(consumer);
+  }
+
+  private recordRuntime(runtime: ManagedRuntime): void {
     this.database.run(
       "INSERT INTO runtime_state (id, record) VALUES ('runtime', ?) ON CONFLICT(id) DO UPDATE SET record = excluded.record",
       JSON.stringify(runtime),
     );
+  }
+
+  private recordConsumer(consumer: RuntimeConsumer): void {
     this.database.run(
       "INSERT INTO runtime_consumers (id, record) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record = excluded.record",
       consumer.id,
@@ -384,7 +414,7 @@ export function runtimeSatisfies(
   );
 }
 
-function newerRuntime(candidate: string, current: string): boolean {
+export function newerRuntime(candidate: string, current: string): boolean {
   const left = stableVersion(candidate);
   const right = stableVersion(current);
   for (const index of [0, 1, 2] as const) {

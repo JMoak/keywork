@@ -20,6 +20,7 @@ export interface NormalizedUsage {
   tokS: number | null;
   cost: number | null;
   costSource: CostSource | null;
+  billed?: "plan" | "unknown";
 }
 
 export type UsageShape =

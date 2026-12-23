@@ -121,7 +121,7 @@ export const routineRoutes = [
     method: "GET",
     path: "/creatures/{slug}/routines/{id}/runs",
     operationId: "listRoutineRuns",
-    summary: `The chore's run journal, newest first, as ${runRow}. \`process\` (completed, failed, cancelled, timed-out, blocked), \`delivery\` (delivered, unknown, failed, none) and \`verified\` are separate on purpose: a run that ended is not a result that arrived. Skipped and dropped slots are rows too, each with its reason. \`?limit=\` takes 1 to 500 (default 50).`,
+    summary: `The chore's run journal, newest first, as ${runRow}. \`process\` (completed, failed, cancelled, timed-out, blocked), \`delivery\` (delivered, unknown, failed, none) and \`verified\` are separate on purpose: a run that ended is not a result that arrived. Skipped and dropped slots are rows too, each with its reason. \`usage.planTokens\` counts the tokens a plan covered (since contract 1.47): the dollar budget cannot measure those, so the minutes budget is what held. \`?limit=\` takes 1 to 500 (default 50).`,
     authenticated: true,
     responses: {
       "200": "`{ runs }`.",

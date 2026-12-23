@@ -12,6 +12,7 @@ import type {
   Resolution,
   ResolutionFailure,
 } from "../../inference/types.ts";
+import { isOutsideRegistration, outsideRefusal } from "../../outside/provider.ts";
 import {
   blankRecord,
   type CapabilityRecord,
@@ -128,9 +129,18 @@ export function bindForClass(
 ): Resolution {
   const registration = registrations.find(({ name }) => name === candidate.provider);
   if (registration === undefined) return unknownProvider(candidate, registrations);
+  const unfit = isOutsideRegistration(registration) ? unfitFor[modelClass] : undefined;
+  if (unfit !== undefined) {
+    return { ok: false, failure: outsideRefusal(registration, candidate, unfit) };
+  }
   if (modelClass === "decide") return bindDecisionModel(registration, candidate);
   return bindModel(registrations, formatReference(candidate));
 }
+
+const unfitFor: Partial<Record<ModelClass, string>> = {
+  decide: "so it cannot be asked for a single decision",
+  vision: "so it cannot be asked what a picture shows",
+};
 
 export function declaredFingerprint({
   registration,

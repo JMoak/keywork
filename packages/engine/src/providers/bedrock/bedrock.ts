@@ -10,7 +10,7 @@ import {
 } from "../../provider.ts";
 import { ProviderStreamError } from "../errors.ts";
 import { type FetchLike, postForStream } from "../transport.ts";
-import { ToolCallAssembler } from "../wire-parts.ts";
+import { loadedImages, ToolCallAssembler } from "../wire-parts.ts";
 import { type EventStreamMessage, eventStreamMessages } from "./eventstream.ts";
 import { type AwsCredentials, rfc3986Encode, signRequest } from "./sigv4.ts";
 
@@ -114,7 +114,9 @@ function converseBlock(part: Part): object[] {
     case "text":
       return [{ text: part.text }];
     case "image":
-      return [{ image: { format: imageFormat(part), source: { bytes: part.data } } }];
+      return loadedImages(part).map((image) => ({
+        image: { format: imageFormat(image), source: { bytes: image.data } },
+      }));
     case "tool-call":
       return [{ toolUse: { toolUseId: part.callId, name: part.name, input: part.arguments } }];
     case "tool-result":

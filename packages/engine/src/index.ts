@@ -8,11 +8,15 @@ export {
   type CutReplyMeter,
   type DelegatedOutcome,
   type DelegatedTurn,
+  type GatedTool,
   type GrantedScope,
   type MessageKeeper,
   NestedRefusalError,
+  type OutsideCall,
   type PermissionResolver,
   type PermissionRuling,
+  type Permit,
+  type PicturesKept,
   permissionOf,
   QueuedPromptCancelledError,
   type QueueMove,
@@ -23,6 +27,7 @@ export {
   stoppedWhileItRan,
   type ToolBatchSettler,
   type ToolGuard,
+  type ToolOutcome,
   type ToolPermission,
   type ToolSource,
   type TurnCompleter,
@@ -46,6 +51,7 @@ export {
   type EngineEvents,
   EventBus,
   type KeeperOrigin,
+  type ProgramOrigin,
   type PromptOrigin,
   type QueuedPrompt,
   type ReachOrigin,
@@ -213,6 +219,35 @@ export {
   skillTool,
 } from "./extensions/skills.ts";
 export * from "./feed/index.ts";
+export {
+  type ImageMediaType,
+  type ImagesSent,
+  imageAmong,
+  imageBytes,
+  imageMediaTypes,
+  imageParts,
+  imageReferenceOf,
+  imageReferencesIn,
+  imagesRefusedBy,
+  imagesSent,
+  isImageId,
+  largestImageBytes,
+  mostImages,
+  type PictureSource,
+  pictureLeftOut,
+  pictureMissing,
+  pictureUnseen,
+  type SentImage,
+  type ServedEntry,
+  sentImages,
+  sentImagesJsonSchema,
+  servedEntry,
+  servedMessage,
+  servedPart,
+  takesImages,
+  withPicturesLoaded,
+  withPicturesNoted,
+} from "./images.ts";
 export {
   type AdapterOptions,
   type CredentialMaterial,
@@ -902,7 +937,10 @@ export {
   withFallback as withTransportFallback,
 } from "./mesh/transport/index.ts";
 export {
+  carriesItsBytes,
   type ImagePart,
+  type ImageReference,
+  isImageReference,
   type Message,
   messageText,
   ownedBy,
@@ -910,6 +948,8 @@ export {
   type ProviderStateOwner,
   type RedactedThinkingPart,
   type Role,
+  type ServedMessage,
+  type ServedPart,
   type SpillReference,
   type TemperamentFact,
   type TextPart,
@@ -939,6 +979,40 @@ export * from "./models/licenses/index.ts";
 export * from "./models/policy/index.ts";
 export { followMutations, mutatingToolNames } from "./mutations.ts";
 export * from "./notices/index.ts";
+export type { OutsideDialect } from "./outside/dialect.ts";
+export { outsideDialects } from "./outside/dialects.ts";
+export { type ChosenMode, outsideModeOf, recordOutsideMode } from "./outside/mode.ts";
+export { outsideAgentLabel } from "./outside/names.ts";
+export { findProgram, type ProgramCommand } from "./outside/program.ts";
+export { inSections } from "./outside/prompt.ts";
+export {
+  AskedAsideProvider,
+  isOutsideProvider,
+  isOutsideRegistration,
+  type OutsideProvider,
+  outsideAgentCapability,
+  outsideCannot,
+  outsideRefusal,
+  outsideRegistration,
+} from "./outside/provider.ts";
+export { OutsideReporter } from "./outside/report.ts";
+export { outsideSessionOf, recordOutsideSession } from "./outside/session.ts";
+export { type ReadingShelf, readingShelf } from "./outside/shelf.ts";
+export type { OutsidePlace } from "./outside/tools.ts";
+export { OutsideConversations, type OutsideSeat, type OutsideTimes } from "./outside/turns.ts";
+export type {
+  AskChoice,
+  OutsideAgentReport,
+  OutsideAgents,
+  OutsideMode,
+  OutsideModel,
+  OutsideStanding,
+  PlanReading,
+  PlanWindow,
+  Question,
+  QuestionAnswers,
+  QuestionChoice,
+} from "./outside/types.ts";
 export {
   memoryGrants,
   PermissionLedger,
@@ -952,22 +1026,27 @@ export {
   carriesUsage,
   costBasis,
   costNanosOf,
+  coveredByPlan,
   emptyCostRollup,
   formatCostNanos,
   groupCosts,
   knownCostNanos,
   type ModelRates,
   mergeCostRollups,
+  planTokensOf,
+  planWords,
   ratesFor,
   retirementOf,
   type SessionCostSource,
   sessionCost,
+  turnsCounted,
   withTurnCost,
 } from "./pricing.ts";
 export { processExists } from "./proc.ts";
 export * from "./promises/index.ts";
 export {
   buildSystemPrompt,
+  keeperSections,
   keyworkIdentity,
   loadProjectInstructions,
   type SystemPromptOptions,
@@ -1044,6 +1123,14 @@ export {
   type StreamingPost,
 } from "./providers/transport.ts";
 export {
+  answeredWords,
+  answersRefusal,
+  answersTo,
+  longestAnswerChars,
+  type QuestionRefusal,
+  questionLineOf,
+} from "./questions.ts";
+export {
   RepoMap,
   type RepoMapFacts,
   type RepoMapOptions,
@@ -1057,6 +1144,7 @@ export * from "./routines/index.ts";
 export { acquireRuntimeOwnership, type RuntimeOwnership } from "./runtime/ownership.ts";
 export {
   type ManagedRuntime,
+  newerRuntime,
   type RuntimeClient,
   type RuntimeConflictCode,
   RuntimeConflictError,
@@ -1224,6 +1312,7 @@ export {
   replayJournalEntry,
   tapJournal,
 } from "./session/journal.ts";
+export { PictureStore, pictureDirFor } from "./session/pictures.ts";
 export { replaySession } from "./session/replay.ts";
 export {
   type HunkReference,
@@ -1270,6 +1359,7 @@ export {
   type BranchSummaryInput,
   type CompactionInput,
   creatureReportType,
+  type HeldPicture,
   type ReportMark,
   reportMarksOf,
   type SessionMarks,

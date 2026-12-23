@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { type AskScope, grantCandidates } from "@keywork/shared";
 import {
   type AgentHooks,
@@ -14,7 +15,16 @@ import {
   type TurnCompletion,
 } from "./bus.ts";
 import {
+  imageReferenceOf,
+  type PictureSource,
+  pictureUnseen,
+  takesImages,
+  withPicturesLoaded,
+  withPicturesNoted,
+} from "./images.ts";
+import {
   type ImagePart,
+  type ImageReference,
   type Message,
   promptMessage,
   type ToolCallPart,
@@ -22,6 +32,8 @@ import {
   toolCalls,
   type Usage,
 } from "./messages.ts";
+import type { OutsideRequest } from "./outside/dialect.ts";
+import type { Question, QuestionAnswers } from "./outside/types.ts";
 import { type CostRollup, carriesUsage, emptyCostRollup, withTurnCost } from "./pricing.ts";
 import type { CacheMiss, DoneDelta, EffortLevel, Provider, TurnDelta } from "./provider.ts";
 import type { WatchedRequest } from "./providers/retry.ts";
@@ -41,6 +53,7 @@ import type {
   PermissionGate,
 } from "./session/journal.ts";
 import { clipToolOutput, type SpillStore } from "./session/spill.ts";
+import { toolActivityOf } from "./tool-activity.ts";
 import { findTool, type Tool, type ToolPreview } from "./tools.ts";
 
 export type ConfirmingGate = Extract<PermissionGate, "user" | "headless">;
@@ -54,6 +67,8 @@ export type Confirmation =
       asked?: boolean | undefined;
       reason?: PermissionDecision["reason"];
       note?: string | undefined;
+      answers?: QuestionAnswers | undefined;
+      choice?: string | undefined;
       timedOut?: true;
       carried?: true;
     };
@@ -62,8 +77,10 @@ export interface ToolGuard {
   confirm?(call: ToolCallPart, ask?: PermissionAsk, signal?: AbortSignal): Promise<Confirmation>;
   grantsQuietly?(call: ToolCallPart, rule: AskRule): boolean;
   answeredBefore?(call: ToolCallPart): boolean;
+  takesAnswers?: boolean;
   gate?: ConfirmingGate;
   declineEndsRun?: boolean;
+  beforeOutsideWork?(): Promise<void>;
   beforeMutation?(): Promise<void>;
   beforeTurn?(): void;
 }
@@ -77,6 +94,9 @@ export type PermissionRuling =
 export type PermissionResolver = (
   call: ToolCallPart,
 ) => ToolPermission | PermissionRuling | undefined;
+
+/** What a chore's posture refuses. It holds the engine's own tools, never an agent program's. */
+export const postureRefusal: PermissionRuling = { permission: "deny", gate: "policy" };
 
 export function rulingOf(
   verdict: ToolPermission | PermissionRuling | undefined,
@@ -94,18 +114,46 @@ export type ToolSource = () => readonly Tool[];
 
 export type ActionRecall = (call: ToolCallPart) => Promise<string | undefined>;
 export type SpillSource = () => SpillStore | undefined;
+export type PicturesKept = () => PictureSource | undefined;
 
 export interface DelegatedTurn {
-  userText: string;
-  signal: AbortSignal;
-  bus: EventBus<EngineEvents>;
+  readonly userText: string;
+  readonly images: readonly ImagePart[];
+  readonly origin?: PromptOrigin;
+  readonly signal: AbortSignal;
+  readonly bus: EventBus<EngineEvents>;
+  checkpoint(): Promise<void>;
+  permit(asked: OutsideCall, signal?: AbortSignal): Promise<Permit>;
+  run(call: ToolCallPart, signal?: AbortSignal): Promise<ToolOutcome>;
+  finish(outcome: ToolOutcome): Promise<ToolOutcome>;
+  keep(message: Message): Promise<void>;
+  makeWayWith(makeWay: () => void): void;
 }
+
+export type GatedTool = Pick<Tool, "mutates" | "alwaysAsks" | "preview">;
+
+export interface OutsideCall {
+  readonly call: ToolCallPart;
+  readonly tool: GatedTool;
+  readonly questions?: readonly Question[];
+  readonly request?: OutsideRequest;
+  /** The steps one request stands for, when they are more than `call` alone. */
+  readonly covers?: readonly ToolCallPart[];
+}
+
+export type Permit =
+  | { allowed: true; answers?: QuestionAnswers; choice?: string }
+  | { allowed: false; told: string; endsRun?: true; choice?: string };
+
+export type ToolOutcome = EngineEvents["tool.finished"];
 
 export interface DelegatedOutcome {
   message: Message;
   usage: Usage;
+  spent?: Usage;
   interrupted: boolean;
   history?: readonly Message[];
+  failure?: Error;
 }
 
 export type TurnDelegate = (turn: DelegatedTurn) => Promise<DelegatedOutcome>;
@@ -127,6 +175,7 @@ export interface AgentOptions {
   thinking?: boolean;
   effort?: EffortLevel;
   spills?: SpillStore | SpillSource;
+  pictures?: PictureSource | PicturesKept;
 }
 
 export interface SendOptions {
@@ -169,7 +218,7 @@ export class NestedRefusalError extends Error {
   }
 }
 
-interface PendingPrompt extends QueuedPrompt {
+interface PendingPrompt extends Omit<QueuedPrompt, "images"> {
   images: readonly ImagePart[];
   signal: AbortSignal | undefined;
   resolve(message: Message): void;
@@ -182,8 +231,6 @@ interface AssistantTurn {
   interrupted: boolean;
   failure?: Error;
 }
-
-type ToolOutcome = EngineEvents["tool.finished"];
 
 export class Agent {
   readonly bus: EventBus<EngineEvents>;
@@ -198,16 +245,20 @@ export class Agent {
   private readonly permissions: PermissionResolver | undefined;
   private readonly actionRecall: ActionRecall | undefined;
   private readonly spills: SpillSource;
+  private readonly pictures: PicturesKept;
   private readonly turns: TurnDelegate | undefined;
   private readonly pending: PendingPrompt[] = [];
   private running: ToolCallPart | undefined;
   private runningExitCode: number | undefined;
   private runningFact: ToolFact | undefined;
   private origin: PromptOrigin | undefined;
+  private asked: Message | undefined;
   private unannouncedInjections: readonly ContextInjection[];
   private totals: Usage = { inputTokens: 0, outputTokens: 0 };
   private costTotals: CostRollup = emptyCostRollup();
   private active: AbortController | undefined;
+  private makeWay: (() => void) | undefined;
+  private engineCalls: Promise<unknown> = Promise.resolve();
   private holding = false;
   private opener: TurnOpener | undefined;
   private completer: TurnCompleter | undefined;
@@ -239,6 +290,7 @@ export class Agent {
     this.permissions = options.permissions;
     this.actionRecall = options.actionRecall;
     this.spills = spillSource(options.spills);
+    this.pictures = picturesKept(options.pictures);
     this.turns = options.turns;
     this.unannouncedInjections = options.standingInjections ?? [];
     this.thinkingRequested = options.thinking ?? false;
@@ -300,11 +352,12 @@ export class Agent {
   }
 
   queued(): readonly QueuedPrompt[] {
-    return this.pending.map(({ id, text, behavior, origin }) => ({
+    return this.pending.map(({ id, text, behavior, origin, images }) => ({
       id,
       text,
       behavior,
       ...(origin !== undefined && { origin }),
+      ...shownAs(images),
     }));
   }
 
@@ -338,7 +391,7 @@ export class Agent {
     if (this.idle()) return this.runTurn(userText, options.signal, options.origin, images);
     const behavior = options.behavior ?? "queue";
     const settled = this.enqueue(userText, behavior, options.signal, options.origin, images);
-    if (behavior === "steer") this.active?.abort();
+    if (behavior === "steer") this.makeWayForSteer();
     return settled;
   }
 
@@ -414,6 +467,11 @@ export class Agent {
     this.pending.splice(0, this.pending.length, ...reordered);
     this.announceQueue();
     return "moved";
+  }
+
+  private makeWayForSteer(): void {
+    if (this.makeWay === undefined) this.active?.abort();
+    else this.makeWay();
   }
 
   private enqueue(
@@ -500,6 +558,7 @@ export class Agent {
       this.turnCacheMiss = undefined;
       this.marks.restateEffort(this.effortRequested, this.messages.length);
       const prompt = promptMessage(userText, images);
+      this.asked = prompt;
       this.remember(prompt);
       const entryId = this.opener === undefined ? undefined : await this.opener(prompt);
       this.announceStandingInjections();
@@ -507,10 +566,11 @@ export class Agent {
         userText,
         ...(entryId !== undefined && { entryId }),
         ...(origin !== undefined && { origin }),
+        ...shownAs(images),
       });
       return await (this.turns === undefined
         ? this.runUntilFinalMessage(controller.signal)
-        : this.runDelegatedTurn(this.turns, userText, controller.signal));
+        : this.runDelegatedTurn(this.turns, { userText, images, signal: controller.signal }));
     } catch (cause) {
       const error = errorOf(cause);
       this.bus.emit("engine.error", { error });
@@ -519,6 +579,7 @@ export class Agent {
       signal?.removeEventListener("abort", forwardAbort);
       this.active = undefined;
       this.origin = undefined;
+      this.asked = undefined;
       await this.settleThenDrain();
     }
   }
@@ -569,19 +630,106 @@ export class Agent {
 
   private async runDelegatedTurn(
     delegate: TurnDelegate,
-    userText: string,
-    signal: AbortSignal,
+    asked: Pick<DelegatedTurn, "userText" | "images" | "signal">,
   ): Promise<Message> {
-    const outcome = await delegate({ userText, signal, bus: this.bus });
-    this.totals = addUsage(this.totals, outcome.usage);
-    this.costTotals = withTurnCost(this.costTotals, outcome.usage, this.provider.modelId);
-    if (outcome.history === undefined) this.remember(outcome.message);
-    else {
+    const outcome = await delegate(this.delegatedTurn(asked)).finally(() => {
+      this.makeWay = undefined;
+    });
+    const spent = outcome.spent ?? outcome.usage;
+    this.totals = addUsage(this.totals, spent);
+    this.costTotals = withTurnCost(this.costTotals, spent, this.provider.modelId);
+    if (outcome.history !== undefined) {
       this.replaceHistory(outcome.history);
       this.hooks.messageAppended?.(outcome.message);
+    } else if (!this.messages.includes(outcome.message)) this.keepPartialMessage(outcome.message);
+    if (outcome.failure !== undefined) {
+      this.settleOrphanedToolCalls(outcome.message);
+      throw outcome.failure;
     }
     if (outcome.interrupted) return this.finishInterrupted(outcome.message);
     return this.finishCompleted({ ...outcome, interrupted: false });
+  }
+
+  private delegatedTurn(
+    asked: Pick<DelegatedTurn, "userText" | "images" | "signal">,
+  ): DelegatedTurn {
+    return {
+      ...asked,
+      ...(this.origin !== undefined && { origin: this.origin }),
+      bus: this.bus,
+      checkpoint: async () => this.guard?.beforeOutsideWork?.(),
+      permit: (outside, signal = asked.signal) => this.permitOutside(outside, signal),
+      run: (call, signal = asked.signal) => this.runInTurn(call, signal),
+      finish: async (outcome) => {
+        const result = await this.bounded(outcome);
+        this.bus.emit("tool.finished", result);
+        return result;
+      },
+      keep: async (message) => {
+        this.remember(message);
+        await this.keepMessages();
+      },
+      makeWayWith: (makeWay) => {
+        this.makeWay = makeWay;
+      },
+    };
+  }
+
+  private async permitOutside(asked: OutsideCall, signal: AbortSignal): Promise<Permit> {
+    try {
+      for (const step of stepsOf(asked)) {
+        const refused = refusalInRuling(await this.ruleOnToolCall(step), step);
+        if (refused !== undefined) return { allowed: false, told: refused };
+      }
+      const permit = this.permitByStanding(asked) ?? (await this.permitFromKeeper(asked, signal));
+      if (permit.allowed && asked.tool.mutates === true) {
+        await this.checkpointOnce().catch(() => undefined);
+      }
+      return permit.allowed && signal.aborted ? stoppedBeforePermit : permit;
+    } catch (cause) {
+      return { allowed: false, told: errorOf(cause).message };
+    }
+  }
+
+  private permitByStanding(asked: OutsideCall): Permit | undefined {
+    const ruled = stepsOf(asked).map((step) => ({
+      step,
+      ruling: rulingOf(this.permissions?.(step)),
+    }));
+    const barred = ruled.find(({ ruling }) => ruling !== undefined && isBarred(ruling));
+    if (barred !== undefined) {
+      this.recordDecision(asked, { verdict: "denied", gate: "policy", asked: false });
+      return { allowed: false, told: barredBecause(barred.step, asked) };
+    }
+    const standing = ruled.flatMap(({ ruling }) =>
+      ruling !== undefined && isStandingAllow(ruling) ? [ruling] : [],
+    );
+    const [first] = standing;
+    if (asked.questions !== undefined || first === undefined) return undefined;
+    if (standing.length < ruled.length) return undefined;
+    return this.permitByRule(asked, first);
+  }
+
+  private async permitFromKeeper(asked: OutsideCall, signal: AbortSignal): Promise<Permit> {
+    const rule = asked.questions === undefined ? "outside" : "always";
+    const { answer, answeredBy } = await this.answerTo(asked, rule, signal);
+    const chosen = { ...(answer.choice !== undefined && { choice: answer.choice }) };
+    if (answer.approved) {
+      const { answers } = answer;
+      return { allowed: true, ...(answers !== undefined && { answers }), ...chosen };
+    }
+    return {
+      allowed: false,
+      told: saidToTheProgram(answer, answeredBy),
+      ...(this.guard?.declineEndsRun === true && { endsRun: true }),
+      ...chosen,
+    };
+  }
+
+  private runInTurn(call: ToolCallPart, signal: AbortSignal): Promise<ToolOutcome> {
+    const outcome = this.engineCalls.then(() => this.performCall(call, signal));
+    this.engineCalls = outcome.catch(() => undefined);
+    return outcome;
   }
 
   private async finishCompleted(turn: AssistantTurn): Promise<Message> {
@@ -666,7 +814,7 @@ export class Agent {
     const tools = this.tools();
     const request: WatchedRequest = {
       systemPrompt: this.systemPrompt,
-      messages: this.notes.layInto(this.messages),
+      messages: this.notes.layInto(await this.asTheModelIsSent()),
       tools,
       ...(this.thinkingRequested && { thinking: true }),
       ...this.marks.forRequest(tools, this.effortRequested, this.messages.length),
@@ -695,6 +843,16 @@ export class Agent {
     return { message, usage, interrupted: false };
   }
 
+  private asTheModelIsSent(): Promise<Message[]> {
+    return Promise.all(this.messages.map((message) => this.asSent(message)));
+  }
+
+  /** A picture sent before the turn must not fail it; one sent with it is refused as ever. */
+  private asSent(message: Message): Message | Promise<Message> {
+    if (takesImages(this.provider)) return withPicturesLoaded(message, this.pictures());
+    return message === this.asked ? message : withPicturesNoted(message, pictureUnseen);
+  }
+
   private meterCutReply(message: Message, usage: Usage): void {
     if (carriesUsage(usage)) this.cutReplyMeter?.({ usage, kept: worthKeeping(message) });
   }
@@ -711,22 +869,7 @@ export class Agent {
     this.declineEndedRun = false;
     for (const requested of calls) {
       if (signal.aborted) return "continue";
-      const ruling = await this.ruleOnToolCall(requested);
-      const call = ruling.kind === "proceed" ? ruling.call : requested;
-      this.bus.emit("tool.started", { call });
-      this.running = call;
-      this.runningExitCode = undefined;
-      this.runningFact = undefined;
-      const result = await this.bounded(
-        ruling.kind === "refuse"
-          ? refusedByExtension(call, ruling.reason)
-          : withReported(await this.executeToolCall(call, signal), {
-              exitCode: this.runningExitCode,
-              fact: this.runningFact,
-            }),
-      );
-      this.running = undefined;
-      this.bus.emit("tool.finished", result);
+      const result = await this.performCall(requested, signal);
       this.remember({
         role: "tool",
         parts: [{ type: "tool-result", ...result }],
@@ -735,6 +878,26 @@ export class Agent {
       if (this.declineEndedRun) return "declined";
     }
     return "continue";
+  }
+
+  private async performCall(requested: ToolCallPart, signal: AbortSignal): Promise<ToolOutcome> {
+    const ruling = await this.ruleOnToolCall(requested);
+    const call = ruling.kind === "proceed" ? ruling.call : requested;
+    this.bus.emit("tool.started", { call });
+    this.running = call;
+    this.runningExitCode = undefined;
+    this.runningFact = undefined;
+    const outcome =
+      ruling.kind === "refuse"
+        ? refusedByExtension(call, ruling.reason)
+        : withReported(await this.executeToolCall(call, signal), {
+            exitCode: this.runningExitCode,
+            fact: this.runningFact,
+          });
+    const result = await this.bounded(outcome);
+    this.running = undefined;
+    this.bus.emit("tool.finished", result);
+    return result;
   }
 
   private async bounded(outcome: ToolOutcome): Promise<ToolOutcome> {
@@ -747,24 +910,13 @@ export class Agent {
   private async executeToolCall(call: ToolCallPart, signal: AbortSignal): Promise<ToolOutcome> {
     try {
       const tool = findTool(this.tools(), call.name);
-      const ruling = this.rulingFor(call, tool);
-      if (ruling.permission === "deny") {
-        this.emitPermissionDecision(call, { verdict: "denied", gate: ruling.gate, asked: false });
-        return { callId: call.callId, output: "denied by permission policy", isError: true };
+      const ruled = this.clearanceFor({ call, tool }, signal);
+      // A call allowed by rule starts in the same tick as its tool.started, so a stop reaches the tool.
+      const clearance = ruled instanceof Promise ? await ruled : ruled;
+      if (!clearance.allowed) {
+        this.declineEndedRun = clearance.endsRun === true;
+        return { callId: call.callId, output: clearance.told, isError: true };
       }
-      if (ruling.permission === "ask") {
-        const refusal = await this.refusalAfterAsking(call, tool, ruling.gate, signal);
-        if (refusal !== undefined) return refusal;
-      } else {
-        this.emitPermissionDecision(call, {
-          verdict: "granted",
-          gate: ruling.gate,
-          asked: false,
-          scope: scopeOf(ruling),
-        });
-      }
-      if (signal.aborted) return stoppedBeforeRunning(call);
-      if (tool.mutates === true) await this.checkpointOnce();
       const remembered = tool.mutates === true ? await this.actionRecall?.(call) : undefined;
       if (signal.aborted) return stoppedBeforeRunning(call);
       const output = await tool.execute(call.arguments, signal);
@@ -782,39 +934,90 @@ export class Agent {
     }
   }
 
-  private async refusalAfterAsking(
-    call: ToolCallPart,
-    tool: Tool,
-    rule: AskRule,
-    signal: AbortSignal,
-  ): Promise<ToolOutcome | undefined> {
-    const always = rule === "always";
-    if (this.guard?.answeredBefore?.(call) === true) {
-      this.emitPermissionDecision(call, answeredBeforeTheStop);
-      return undefined;
+  private clearanceFor(subject: AskSubject, signal: AbortSignal): Permit | Promise<Permit> {
+    const { call, tool } = subject;
+    const ruling = this.rulingFor(call, tool);
+    if (ruling.permission === "ask") {
+      return this.permitAfterAsking(subject, ruling.gate, signal).then((permit) =>
+        this.readyToRun(permit, tool, signal),
+      );
     }
-    if (!always && this.guard?.grantsQuietly?.(call, rule) === true) {
-      this.emitPermissionDecision(call, quietlyGranted);
-      return undefined;
-    }
-    const ask = this.guard?.confirm === undefined ? undefined : await askAbout(call, tool, rule);
-    if (ask !== undefined) this.bus.emit("gate.ask", { ask });
-    const answer =
-      always && ask === undefined ? nobodyToAsk : await this.confirmWithGuard(call, ask, signal);
-    const answeredBy = answer.gate ?? this.guard?.gate ?? "user";
-    this.emitPermissionDecision(call, {
-      verdict: answer.approved ? "granted" : "denied",
-      gate: ask === undefined && rule !== "always" ? rule : answeredBy,
-      asked: ask !== undefined && answer.asked !== false,
-      scope: answer.scope,
-      ...(!answer.approved && denialOf(answer)),
-    });
-    if (answer.approved) return undefined;
-    this.declineEndedRun = this.guard?.declineEndsRun === true;
-    return { callId: call.callId, output: declinedOutput(answer, answeredBy), isError: true };
+    return this.readyToRun(this.permitByRule(subject, ruling), tool, signal);
   }
 
-  private rulingFor(call: ToolCallPart, tool: Tool): GateRuling {
+  private permitByRule(subject: AskSubject, ruling: SettledRuling): Permit {
+    const denied = ruling.permission === "deny";
+    this.recordDecision(subject, {
+      verdict: denied ? "denied" : "granted",
+      gate: ruling.gate,
+      asked: false,
+      ...(!denied && { scope: scopeOf(ruling) }),
+    });
+    return denied ? { allowed: false, told: deniedByRule } : { allowed: true };
+  }
+
+  private readyToRun(
+    permit: Permit,
+    tool: GatedTool,
+    signal: AbortSignal,
+  ): Permit | Promise<Permit> {
+    if (!permit.allowed) return permit;
+    if (signal.aborted) return stoppedBeforePermit;
+    if (tool.mutates !== true) return permit;
+    return this.checkpointOnce().then(() => (signal.aborted ? stoppedBeforePermit : permit));
+  }
+
+  private async permitAfterAsking(
+    subject: AskSubject,
+    rule: AskRule,
+    signal: AbortSignal,
+  ): Promise<Permit> {
+    const { answer, answeredBy } = await this.answerTo(subject, rule, signal);
+    if (answer.approved) {
+      return { allowed: true, ...(answer.answers !== undefined && { answers: answer.answers }) };
+    }
+    return {
+      allowed: false,
+      told: declinedOutput(answer, answeredBy),
+      ...(this.guard?.declineEndsRun === true && { endsRun: true }),
+    };
+  }
+
+  private async answerTo(
+    subject: AskSubject,
+    rule: AskRule,
+    signal: AbortSignal,
+  ): Promise<{ answer: AnsweredConfirmation; answeredBy: ConfirmingGate }> {
+    const { call } = subject;
+    if (this.guard?.answeredBefore?.(call) === true) {
+      this.recordDecision(subject, answeredBeforeTheStop);
+      return alreadyAnswered;
+    }
+    if (rule !== "always" && this.guard?.grantsQuietly?.(call, rule) === true) {
+      this.recordDecision(subject, quietlyGranted);
+      return alreadyAnswered;
+    }
+    const ask = this.guard?.confirm === undefined ? undefined : await askAbout(subject, rule);
+    if (ask !== undefined) this.bus.emit("gate.ask", { ask });
+    const needsSomebody = rule === "always" || rule === "outside";
+    const answer =
+      needsSomebody && ask === undefined
+        ? nobodyToAsk
+        : await this.confirmWithGuard(call, ask, signal);
+    const answeredBy = answer.gate ?? this.guard?.gate ?? "user";
+    this.recordDecision(subject, {
+      verdict: answer.approved ? "granted" : "denied",
+      gate: ask === undefined && !needsSomebody ? rule : answeredBy,
+      asked: ask !== undefined && answer.asked !== false,
+      scope: answer.scope,
+      answers: answer.answers,
+      choice: answer.choice,
+      ...(!answer.approved && denialOf(answer)),
+    });
+    return { answer, answeredBy };
+  }
+
+  private rulingFor(call: ToolCallPart, tool: GatedTool): GateRuling {
     const ruling = rulingOf(this.permissions?.(call)) ?? {
       permission: defaultPermission(tool),
       gate: "default",
@@ -824,19 +1027,23 @@ export class Agent {
       : ruling;
   }
 
-  private emitPermissionDecision(call: ToolCallPart, ruled: RuledCall): void {
-    this.bus.emit("gate.permission", {
-      decision: {
-        tool: call.name,
-        callId: call.callId,
-        verdict: ruled.verdict,
-        gate: ruled.gate,
-        ...(ruled.scope !== undefined && { scope: ruled.scope }),
-        ...(ruled.reason !== undefined && { reason: ruled.reason }),
-        ...(ruled.note !== undefined && { note: ruled.note }),
-        asked: ruled.asked,
-      },
-    });
+  private recordDecision(subject: AskSubject, ruled: RuledCall): void {
+    for (const step of stepsOf(subject)) {
+      this.bus.emit("gate.permission", {
+        decision: {
+          tool: step.name,
+          callId: step.callId,
+          verdict: ruled.verdict,
+          gate: ruled.gate,
+          ...(ruled.scope !== undefined && { scope: ruled.scope }),
+          ...(ruled.reason !== undefined && { reason: ruled.reason }),
+          ...(ruled.note !== undefined && { note: ruled.note }),
+          ...(ruled.answers !== undefined && { answers: ruled.answers }),
+          ...(ruled.choice !== undefined && { choice: ruled.choice }),
+          asked: ruled.asked,
+        },
+      });
+    }
   }
 
   private async confirmWithGuard(
@@ -874,8 +1081,43 @@ function errorOf(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause));
 }
 
-async function askAbout(call: ToolCallPart, tool: Tool, rule: AskRule): Promise<PermissionAsk> {
+function shownAs(images: readonly ImagePart[]): { images?: ImageReference[] } {
+  return images.length === 0 ? {} : { images: images.map(imageReferenceOf) };
+}
+
+type AskSubject = OutsideCall;
+
+function stepsOf({ call, covers }: AskSubject): readonly ToolCallPart[] {
+  return covers ?? [call];
+}
+
+function isBarred(ruling: PermissionRuling): boolean {
+  return ruling.permission === "deny" && ruling !== postureRefusal;
+}
+
+function isStandingAllow(ruling: PermissionRuling): boolean {
+  return ruling.permission === "allow" && ruling.gate !== "trusted";
+}
+
+function barredBecause(step: ToolCallPart, asked: OutsideCall): string {
+  if (stepsOf(asked).length === 1) return deniedByRule;
+  return `${toolActivityOf(step.name, step.arguments)} is ${deniedByRule}, so none of this change was made`;
+}
+
+function saidToTheProgram(answer: AnsweredConfirmation, gate: ConfirmingGate): string {
+  if (answer.carried === true) return waitingThroughTheStop;
+  if (answer.note !== undefined) return answer.note;
+  return answer.timedOut === true || gate === "headless" ? refusalOf(answer, gate) : "";
+}
+
+const deniedByRule = "denied by permission policy";
+
+async function askAbout(
+  { call, tool, questions, request }: AskSubject,
+  rule: AskRule,
+): Promise<PermissionAsk> {
   const preview = await bestEffortPreview(tool, call);
+  const { reason, choices } = request ?? {};
   return {
     tool: call.name,
     callId: call.callId,
@@ -883,15 +1125,26 @@ async function askAbout(call: ToolCallPart, tool: Tool, rule: AskRule): Promise<
     rule,
     rules: grantCandidates(call.name, call.arguments),
     ...(preview !== undefined && { preview }),
+    ...(questions !== undefined && { questions }),
+    ...(reason !== undefined && { reason }),
+    ...(choices !== undefined && { choices }),
   };
 }
 
-async function bestEffortPreview(tool: Tool, call: ToolCallPart): Promise<ToolPreview | undefined> {
+async function bestEffortPreview(
+  tool: GatedTool,
+  call: ToolCallPart,
+): Promise<ToolPreview | undefined> {
   try {
     return await tool.preview?.(call.arguments);
   } catch {
     return undefined;
   }
+}
+
+function refusalInRuling(ruling: ToolCallRuling, asked: ToolCallPart): string | undefined {
+  if (ruling.kind === "refuse") return refusedByExtension(asked, ruling.reason).output;
+  return isDeepStrictEqual(ruling.call, asked) ? undefined : rewrittenByExtension;
 }
 
 function hookedAddition(base: string, hooked: string): string {
@@ -904,6 +1157,11 @@ function toolSource(tools: readonly Tool[] | ToolSource | undefined): ToolSource
   return () => fixed;
 }
 
+function picturesKept(pictures: PictureSource | PicturesKept | undefined): PicturesKept {
+  if (typeof pictures === "function") return pictures;
+  return () => pictures;
+}
+
 function spillSource(spills: SpillStore | SpillSource | undefined): SpillSource {
   if (typeof spills === "function") return spills;
   return () => spills;
@@ -914,9 +1172,16 @@ type GateRuling =
   | { permission: ToolPermission; gate: "default" }
   | { permission: "ask"; gate: "always" };
 
+type SettledRuling = Exclude<GateRuling, { gate: "always" }>;
+
 const alwaysAsked: GateRuling = { permission: "ask", gate: "always" };
 
 const nobodyToAsk: AnsweredConfirmation = { approved: false, gate: "headless" };
+
+const alreadyAnswered: { answer: AnsweredConfirmation; answeredBy: ConfirmingGate } = {
+  answer: { approved: true, gate: "user" },
+  answeredBy: "user",
+};
 
 interface RuledCall {
   verdict: PermissionDecision["verdict"];
@@ -925,6 +1190,8 @@ interface RuledCall {
   scope?: AskScope | undefined;
   reason?: PermissionDecision["reason"];
   note?: string | undefined;
+  answers?: QuestionAnswers | undefined;
+  choice?: string | undefined;
 }
 
 interface AnsweredConfirmation {
@@ -934,6 +1201,8 @@ interface AnsweredConfirmation {
   asked?: boolean | undefined;
   reason?: PermissionDecision["reason"];
   note?: string | undefined;
+  answers?: QuestionAnswers | undefined;
+  choice?: string | undefined;
   timedOut?: true;
   carried?: true;
 }
@@ -959,18 +1228,18 @@ function movedItem<Item>(items: readonly Item[], from: number, to: number): Item
   return reordered;
 }
 
-function steersLead(prompts: readonly QueuedPrompt[]): boolean {
+function steersLead(prompts: readonly Pick<QueuedPrompt, "behavior">[]): boolean {
   const firstQueued = prompts.findIndex((prompt) => prompt.behavior === "queue");
   return (
     firstQueued === -1 || prompts.slice(firstQueued).every(({ behavior }) => behavior === "queue")
   );
 }
 
-function scopeOf(ruling: GateRuling): GrantedScope | undefined {
+function scopeOf(ruling: SettledRuling): GrantedScope | undefined {
   return ruling.gate === "user" ? ruling.scope : undefined;
 }
 
-function defaultPermission(tool: Tool): ToolPermission {
+function defaultPermission(tool: GatedTool): ToolPermission {
   return tool.mutates === true ? "ask" : "allow";
 }
 
@@ -1013,6 +1282,11 @@ function declinedBecause(reason: DenyReason | undefined): string {
 
 const interruptedBeforeExecution = "interrupted before execution";
 
+const stoppedBeforePermit: Permit = { allowed: false, told: interruptedBeforeExecution };
+
+const rewrittenByExtension =
+  "refused: an extension would change this call before it runs, and a call made by an outside agent program can only run exactly as it was made";
+
 const unattendedRefusal = "not approved: this run has no one to ask, so the call was refused";
 
 export const waitingThroughTheStop =
@@ -1044,13 +1318,23 @@ export function addUsage(left: Usage, right: Usage): Usage {
     (left.cacheCreationInputTokens ?? 0) + (right.cacheCreationInputTokens ?? 0);
   const cacheRead = (left.cacheReadInputTokens ?? 0) + (right.cacheReadInputTokens ?? 0);
   const metered = left.costUsd !== undefined || right.costUsd !== undefined;
+  const billed = billedAs([left, right]);
   return {
     inputTokens: left.inputTokens + right.inputTokens,
     outputTokens: left.outputTokens + right.outputTokens,
     ...(cacheCreation > 0 && { cacheCreationInputTokens: cacheCreation }),
     ...(cacheRead > 0 && { cacheReadInputTokens: cacheRead }),
     ...(metered && { costUsd: (left.costUsd ?? 0) + (right.costUsd ?? 0) }),
+    ...(billed !== undefined && { billed }),
   };
+}
+
+function billedAs(sides: readonly Usage[]): Usage["billed"] {
+  const counted = sides.filter(carriesUsage);
+  if (counted.some(({ billed }) => billed === "unknown")) return "unknown";
+  return counted.length > 0 && counted.every(({ billed }) => billed === "plan")
+    ? "plan"
+    : undefined;
 }
 
 function applyDelta(message: Message, delta: TurnDelta, usage: Usage): Usage {

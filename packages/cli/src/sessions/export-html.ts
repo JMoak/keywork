@@ -1,13 +1,18 @@
 import {
+  carriesItsBytes,
   costNanosOf,
+  coveredByPlan,
   describeBinding,
   describeContextEdit,
   formatCostNanos,
+  type ImagePart,
+  type ImageReference,
   isJournalOnly,
   isMemoryFlushEntry,
   knownCostNanos,
   type Message,
   type Part,
+  planWords,
   type SessionEntry,
   type SessionHeader,
   type SessionTreeNode,
@@ -26,6 +31,7 @@ export interface ExportableSession {
   activePath(): SessionEntry[];
   tree(): SessionTreeNode[];
   labels(): ReadonlyMap<string, string>;
+  pictureNow?(reference: ImageReference): ImagePart | undefined;
 }
 
 export function sessionHtml(
@@ -39,6 +45,7 @@ export function sessionHtml(
     labels: session.labels(),
     results: resultsByCallId(entries),
     modelId: undefined,
+    picture: (reference) => session.pictureNow?.(reference),
   };
   const body =
     scope === "path" ? chainOf(entries, rendering) : levelHtml(session.tree(), rendering);
@@ -49,6 +56,7 @@ interface Rendering {
   labels: ReadonlyMap<string, string>;
   results: ReadonlyMap<string, ToolResultPart>;
   modelId: string | undefined;
+  picture(reference: ImageReference): ImagePart | undefined;
 }
 
 const glyphs = { user: "█", agent: "▓", external: "░" } as const;
@@ -98,9 +106,15 @@ function masthead(
 function costLine(entries: readonly SessionEntry[]): string {
   const rollup = sessionCost(entries);
   const known = knownCostNanos(rollup);
-  if (known !== undefined) return formatCostNanos(known);
-  if (rollup.pricedTurns === 0) return "unpriced";
-  return `${formatCostNanos(rollup.nanos)} plus ${rollup.unpricedTurns} unpriced`;
+  const covered = planWords(rollup);
+  if (rollup.pricedTurns + rollup.unpricedTurns === 0 && covered !== undefined) return covered;
+  const paid =
+    known !== undefined
+      ? formatCostNanos(known)
+      : rollup.pricedTurns === 0
+        ? "unpriced"
+        : `${formatCostNanos(rollup.nanos)} plus ${rollup.unpricedTurns} unpriced`;
+  return covered === undefined ? paid : `${paid} · ${covered}`;
 }
 
 function levelHtml(nodes: readonly SessionTreeNode[], rendering: Rendering): string {
@@ -236,7 +250,7 @@ function partHtml(part: Part, rendering: Rendering): string {
     case "redacted-thinking":
       return '<p class="note">thinking sealed by the provider</p>';
     case "image":
-      return imageHtml(part.mediaType, part.data);
+      return pictureHtml(carriesItsBytes(part) ? part : rendering.picture(part), part.mediaType);
     case "tool-call":
       return toolHtml(part, rendering.results.get(part.callId));
     case "tool-result":
@@ -286,6 +300,13 @@ function toolGlyph(name: string): string {
   return name.includes("__") ? glyphs.external : glyphs.agent;
 }
 
+function pictureHtml(picture: ImagePart | undefined, mediaType: string): string {
+  if (picture === undefined) {
+    return `<p class="note">image (${text(mediaType)}) left out: its file is missing</p>`;
+  }
+  return imageHtml(picture.mediaType, picture.data);
+}
+
 function imageHtml(mediaType: string, data: string): string {
   if (!safeImageType.test(mediaType) || !base64.test(data)) {
     return `<p class="note">image (${text(mediaType)}) left out</p>`;
@@ -298,7 +319,8 @@ const base64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 function usageHtml(usage: Usage, modelId: string | undefined): string {
   const nanos = costNanosOf(usage, modelId);
-  const cost = nanos === undefined ? "unpriced" : formatCostNanos(nanos);
+  const unpriced = coveredByPlan(usage) ? "covered by a plan" : "unpriced";
+  const cost = nanos === undefined ? unpriced : formatCostNanos(nanos);
   const cached = usage.cacheReadInputTokens ?? 0;
   const tokens = [
     `${usage.inputTokens.toLocaleString("en-US")} in`,

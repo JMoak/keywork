@@ -3,7 +3,7 @@
   "info": {
     "title": "keywork",
     "version": "0.0.0-fixture",
-    "x-keywork-contract": "1.46",
+    "x-keywork-contract": "1.48",
     "description": "The keywork workspace server: the in-process event bus over HTTP and SSE. Bound to 127.0.0.1 with a per-launch bearer token.",
     "workspace": {
       "anchor": "C:/work/anchor",
@@ -454,7 +454,7 @@
     "/sessions/{id}": {
       "get": {
         "operationId": "readSession",
-        "summary": "One session with its messages. `asOf` is the latest /events id the messages already reflect, so a client that opened the stream first can drop buffered envelopes with `id <= asOf`. `summaries` marks the messages that are not prompts but folded history, each `{ index, entryId, kind }` with `index` into `messages` and `kind` either `compaction` or `branch_summary`, so a client draws a summary as a summary rather than as something the person typed. `flushes` marks the memory flushes the same way, each `{ index, entryId, facts }`: `messages[index]` is the prompt keywork sent to ask what was worth keeping (not a turn, never counted among the prompts `POST /sessions/{id}/restore` numbers), `messages[index + 1]` the model's reply, and `facts` the lines the reply kept, empty when nothing was worth keeping. `edits` says where the context edits of `POST /sessions/{id}/forget` sit, each `{ index, entryId, role, kind, text }`: `entryId` and `role` name the edited message, `kind` is `forgotten` (the message left `messages`, and `index` is where it sat, before the message that now follows it) or `rewritten` (it is `messages[index]`, carrying its replacement), and `text` is its own text before the edit (empty for a tool result). `reports` lists the one-line summaries a creature's finished threads sent to this conversation (`keywork.creature.report` entries: never prompts, never in the model context), each `{ index, entryId, at, text, origin, kind? }` with `index` the position in `messages` the entry was written before and `origin` the `{ kind: creature, creature, thread }` the live `extension.notice` carried, so a transcript draws the line after a reload exactly as it drew it live (since contract 1.10); `kind: frame` says `messages[index]` is the prompt an inject with `frame` wrote right after it, which a transcript draws as the creature line and never as a keeper prompt (since contract 1.11). A frame whose `origin` is `{ kind: \"answer\", callId, tool, verdict, reason?, note? }` is the keeper's answer to a question carried through a stop, in any session, drawn from those fields (`you allowed it once`) and never as the words it carries (since contract 1.41). A frame whose `origin` is `{ kind: \"reach\", host, sends }` is the keeper letting a sealed creature's workshop reach `host` (send there when `sends`), drawn from those fields (`you let it read from <host>`) and never as the words it carries (since contract 1.42). `outcomes` says how each turn ended, each `{ index, entryId, outcome, error?, delivery? }` with `messages[index]` the turn's prompt: `completed`, `interrupted` (stopped by an abort or a steer), `failed` (with `error`, the message the turn failed on), or `shutdown` (the engine stopped while the turn ran: a server that shut down mid-turn records it, and a turn the engine died in reads as one, its prompt with no reply and no `turn_facts`, or, since contract 1.41, a turn with a `turn_progress` entry and no `turn_facts`). Whatever the turn had said and done stays in `messages` after its prompt: since contract 1.41 each message, tool call and tool result is written as it happens, so a turn the engine died in keeps everything up to the moment it stopped. A turn still running, a turn whose prompt was compacted away, and a turn settled before outcomes were kept carry no mark (since contract 1.32). A completed turn carries `delivery` exactly when its live `turn.completed` did, with the same value: the id of the delivery it made, or `null` when it made none, so a transcript read again marks which turns delivered. The turn's own record keeps it, so a delivery that has since folded out of `GET /creature-deliveries` still counts; a turn completed before contract 1.41 carries none. `live` is true when the session is open in this server process, or is a child its parent's `delegate` call is running.",
+        "summary": "One session with its messages. A picture in a message is told as `{ type: \"image\", mediaType, bytes, id }` and never with its bytes: `bytes` is its size once decoded, and `GET /sessions/{id}/images/{imageId}` gives the picture itself by that `id` (since contract 1.48; an older server sent `{ type, mediaType, data }` with the whole picture in base64). `asOf` is the latest /events id the messages already reflect, so a client that opened the stream first can drop buffered envelopes with `id <= asOf`. `summaries` marks the messages that are not prompts but folded history, each `{ index, entryId, kind }` with `index` into `messages` and `kind` either `compaction` or `branch_summary`, so a client draws a summary as a summary rather than as something the person typed. `flushes` marks the memory flushes the same way, each `{ index, entryId, facts }`: `messages[index]` is the prompt keywork sent to ask what was worth keeping (not a turn, never counted among the prompts `POST /sessions/{id}/restore` numbers), `messages[index + 1]` the model's reply, and `facts` the lines the reply kept, empty when nothing was worth keeping. `edits` says where the context edits of `POST /sessions/{id}/forget` sit, each `{ index, entryId, role, kind, text }`: `entryId` and `role` name the edited message, `kind` is `forgotten` (the message left `messages`, and `index` is where it sat, before the message that now follows it) or `rewritten` (it is `messages[index]`, carrying its replacement), and `text` is its own text before the edit (empty for a tool result). `reports` lists the one-line summaries a creature's finished threads sent to this conversation (`keywork.creature.report` entries: never prompts, never in the model context), each `{ index, entryId, at, text, origin, kind? }` with `index` the position in `messages` the entry was written before and `origin` the `{ kind: creature, creature, thread }` the live `extension.notice` carried, so a transcript draws the line after a reload exactly as it drew it live (since contract 1.10); `kind: frame` says `messages[index]` is the prompt an inject with `frame` wrote right after it, which a transcript draws as the creature line and never as a keeper prompt (since contract 1.11). A frame whose `origin` is `{ kind: \"answer\", callId, tool, verdict, reason?, note? }` is the keeper's answer to a question carried through a stop, in any session, drawn from those fields (`you allowed it once`) and never as the words it carries (since contract 1.41). A frame whose `origin` is `{ kind: \"reach\", host, sends }` is the keeper letting a sealed creature's workshop reach `host` (send there when `sends`), drawn from those fields (`you let it read from <host>`) and never as the words it carries (since contract 1.42). `outcomes` says how each turn ended, each `{ index, entryId, outcome, error?, delivery? }` with `messages[index]` the turn's prompt: `completed`, `interrupted` (stopped by an abort or a steer), `failed` (with `error`, the message the turn failed on), or `shutdown` (the engine stopped while the turn ran: a server that shut down mid-turn records it, and a turn the engine died in reads as one, its prompt with no reply and no `turn_facts`, or, since contract 1.41, a turn with a `turn_progress` entry and no `turn_facts`). Whatever the turn had said and done stays in `messages` after its prompt: since contract 1.41 each message, tool call and tool result is written as it happens, so a turn the engine died in keeps everything up to the moment it stopped. A turn still running, a turn whose prompt was compacted away, and a turn settled before outcomes were kept carry no mark (since contract 1.32). A completed turn carries `delivery` exactly when its live `turn.completed` did, with the same value: the id of the delivery it made, or `null` when it made none, so a transcript read again marks which turns delivered. The turn's own record keeps it, so a delivery that has since folded out of `GET /creature-deliveries` still counts; a turn completed before contract 1.41 carries none. `live` is true when the session is open in this server process, or is a child its parent's `delegate` call is running.",
         "parameters": [
           {
             "name": "id",
@@ -512,7 +512,7 @@
     "/sessions/{id}/prompt": {
       "post": {
         "operationId": "promptSession",
-        "summary": "Append a user prompt and run a turn. `behavior` defaults to `queue`: when a turn is already running the prompt waits behind it, which is what Enter does in the terminal composer. `steer` interrupts the running turn and runs this prompt before anything queued. `now` is the terminal's ctrl+enter: every prompt waiting in the queue is set aside (dropped from the queue and handed back in `setAside`, so a client can offer them again) and this one steers. When the policy would ask, a `gate.ask` event names the call and the turn waits on POST /asks/{callId}; an unanswered ask times out as a headless denial. Progress arrives on /events and a `session.state` envelope follows acceptance.",
+        "summary": "Append a user prompt and run a turn. `behavior` defaults to `queue`: when a turn is already running the prompt waits behind it, which is what Enter does in the terminal composer. `steer` interrupts the running turn and runs this prompt before anything queued. `now` is the terminal's ctrl+enter: every prompt waiting in the queue is set aside (dropped from the queue and handed back in `setAside`, so a client can offer them again) and this one steers. When the policy would ask, a `gate.ask` event names the call and the turn waits on POST /asks/{callId}; an unanswered ask times out as a headless denial. Progress arrives on /events and a `session.state` envelope follows acceptance. `images` sends pictures with the words (since contract 1.48): at most 8, each `{ mediaType, data }` with `mediaType` one of `image/png`, `image/jpeg`, `image/gif` or `image/webp` and `data` its bytes in base64 with no `data:` prefix, at most 5 MiB once decoded and really a picture of that kind. `text` may then be empty. They reach the model with the words, whether the turn starts now, steers or waits in the queue. Each is kept once as a file in the session's own picture folder beside its log, and the log keeps the message with a reference to it. A model that takes no pictures refuses such a prompt (`422`), but a conversation that already holds pictures keeps working on it: each earlier picture is left out of what that model is sent and a line saying a picture was there stands in its place, while the picture stays kept for a model that can see it.",
         "parameters": [
           {
             "name": "id",
@@ -533,12 +533,32 @@
                 "properties": {
                   "text": {
                     "type": "string",
-                    "minLength": 1
+                    "description": "The keeper's words. They may be empty only beside at least one picture."
                   },
                   "behavior": {
                     "type": "string",
                     "enum": ["steer", "queue", "now"],
                     "default": "queue"
+                  },
+                  "images": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "mediaType": {
+                          "type": "string",
+                          "enum": ["image/png", "image/jpeg", "image/gif", "image/webp"]
+                        },
+                        "data": {
+                          "type": "string",
+                          "description": "The picture's bytes in base64 with no `data:` prefix, at most 5 MiB once decoded"
+                        }
+                      },
+                      "required": ["mediaType", "data"],
+                      "additionalProperties": false
+                    },
+                    "description": "Pictures that go to the model with the text."
                   }
                 },
                 "additionalProperties": false
@@ -548,16 +568,54 @@
         },
         "responses": {
           "202": {
-            "description": "The prompt was accepted; `queued` says whether it waits behind a running turn, and with `behavior: \"now\"`, `setAside` lists the prompts taken off the queue as `queue.changed` carried them. Watch /events for the turn."
+            "description": "The prompt was accepted; `queued` says whether it waits behind a running turn, and with `behavior: \"now\"`, `setAside` lists the prompts taken off the queue as `queue.changed` carried them. When pictures were sent, `images` tells each as `GET /sessions/{id}` will, `{ type: \"image\", mediaType, bytes, id }`, in the order sent. Watch /events for the turn."
           },
           "400": {
-            "description": "The body is not `{ text, behavior?: \"steer\" | \"queue\" | \"now\" }`."
+            "description": "The body is not `{ text, behavior?: \"steer\" | \"queue\" | \"now\", images? }`; when `images` is at fault, `error` says which picture and why in one sentence."
           },
           "404": {
             "description": "No session has that id."
           },
           "409": {
             "description": "The session is a ledger conversation that has ended, so it takes no prompt; or no model can answer it yet: `{ error, refused }`, `error` a plain sentence naming what is missing (no model connected, several and none chosen, a model with no credential, a local model server that does not answer) and `refused` its IR-18 code, or `unreachable` for a server that does not answer (since contract 1.41). A creature's session asks its local model server whether it answers before every prompt it accepts, whether or not the model's tool support is already known, so a silent server is refused here rather than failing the turn after it was accepted."
+          },
+          "422": {
+            "description": "The prompt carries `images` and the session's model takes none: `{ error, refused: \"images\" }`, `error` one sentence naming the model. Nothing was queued and nothing set aside (since contract 1.48)."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          }
+        }
+      }
+    },
+    "/sessions/{id}/images/{imageId}": {
+      "get": {
+        "operationId": "readSessionImage",
+        "summary": "One picture of this session, by the `id` a message part, `turn.started` or the answer to the prompt told it under. The answer is the picture itself, not JSON: its bytes as the body, its `mediaType` as `content-type`, never cached. Only a picture a message in this session's log still holds is served: one whose message was forgotten or rewritten (`POST /sessions/{id}/forget`) is gone from the log and from here, and so is every picture of a removed session. A picture whose file is missing or cut short is still told in the messages and answers `404` here. A picture still waiting in the queue has no message yet and is not served until its turn starts. Since contract 1.48.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "imageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The picture's bytes."
+          },
+          "404": {
+            "description": "No session has that id, or `{ error: \"no picture has that id in this session\" }`, or `{ error: \"that picture's file is missing, so it cannot be shown\" }`."
           },
           "500": {
             "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
@@ -634,7 +692,7 @@
     "/sessions/{id}/abort": {
       "post": {
         "operationId": "abortSession",
-        "summary": "Interrupt the session's running turn, if any.",
+        "summary": "Interrupt the session's running turn, if any. When none runs, the helpers its agent program sent off that are still out are stopped instead (since contract 1.47).",
         "parameters": [
           {
             "name": "id",
@@ -647,7 +705,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Whether a turn was interrupted."
+            "description": "Whether anything was stopped."
           },
           "404": {
             "description": "No session has that id."
@@ -661,7 +719,7 @@
     "/asks": {
       "get": {
         "operationId": "listAsks",
-        "summary": "Tool calls waiting on a person: every unanswered `gate.ask`, oldest first. Each carries `rules`, what a `session` or `workspace` answer would record, and for a `write` or `edit` the same `preview` its `gate.ask` carried: `{ path, before, after }`, the file as it is and as the call would leave it. Since contract 1.41 a question outlives the engine stopping: one asked before this server started carries `carried: true` (its turn ended when the engine stopped; nothing of it ran). Answering it once moves the work on: the session's stream gets the `gate.permission` that settles the call, as a live answer would, and a turn that tells the creature the answer, with `origin: { kind: \"answer\", callId, tool, verdict, reason?, note? }`; when granted, that same call with the same arguments runs once without asking; anything else asks as always.",
+        "summary": "Tool calls waiting on a person: every unanswered `gate.ask`, oldest first. Each carries `rules`, what a `session` or `workspace` answer would record, and for a `write` or `edit` the same `preview` its `gate.ask` carried: `{ path, before, after }`, the file as it is and as the call would leave it. Since contract 1.41 a question outlives the engine stopping: one asked before this server started carries `carried: true` (its turn ended when the engine stopped; nothing of it ran). Answering it once moves the work on: the session's stream gets the `gate.permission` that settles the call, as a live answer would, and a turn that tells the creature the answer, with `origin: { kind: \"answer\", callId, tool, verdict, reason?, note? }`; when granted, that same call with the same arguments runs once without asking; anything else asks as always. Since contract 1.47 a request may ask the keeper something instead of asking for leave: it then carries `questions`, each `{ id, text, header?, choices: [{ label, detail? }], many?, free? }` (`many`: he may pick several; `free`: he may answer in his own words, as he may where there are no choices), and it is granted by answering them. No rule, preset, quiet session or decider ever answers one for him, and a carried one tells the creature the answers in words instead of letting a call through. Since contract 1.47 a request an agent program makes (a creature working through a program such as Codex) may carry `reason`, why it asks, in the program's own words, and `choices`, the answers that program takes for it, in its order and its words: each `{ id, label, note?, verdict }`, with `verdict` `granted` or `denied`. One request may stand for a change of several files: its `arguments` then carry `changes`, one for each file, and its `preview` shows all of them. A carried request has no `choices`: the program that offered them has stopped, so it is a plain yes or no.",
         "responses": {
           "200": {
             "description": "The pending asks."
@@ -675,7 +733,7 @@
     "/asks/{callId}": {
       "post": {
         "operationId": "answerAsk",
-        "summary": "Answer a pending ask. The turn resumes with the verdict and reports it as `gate.permission` with `gate: \"user\"` and the `scope` of a grant. `scope` defaults to `once`; `session` records the ask's `rules` for the rest of this session and `workspace` records them for every session of this workspace (see `GET /permissions`). A denial ignores `scope` and may say why with `reason`: `unsafe` (the call should not run), `not-now` (the moment, not the call) or `other`, and in the person's own words with `note` (at most 1000 characters, the free text an `other` answer asks for). Both reach the model in the refused call's result, with a line telling it not to retry the call and not to report it as done, and ride on the `gate.permission` decision and in the journal. A grant ignores `reason` and `note`. Only `bash` and MCP calls can be granted beyond `once`, and a carried question (`carried: true`) only `once`. A grant beyond `once` fires `surface.changed` with `kind: \"permissions\"`.",
+        "summary": "Answer a pending ask. The turn resumes with the verdict and reports it as `gate.permission` with `gate: \"user\"` and the `scope` of a grant. `scope` defaults to `once`; `session` records the ask's `rules` for the rest of this session and `workspace` records them for every session of this workspace (see `GET /permissions`). A denial ignores `scope` and may say why with `reason`: `unsafe` (the call should not run), `not-now` (the moment, not the call) or `other`, and in the person's own words with `note` (at most 1000 characters, the free text an `other` answer asks for). Both reach the model in the refused call's result, with a line telling it not to retry the call and not to report it as done, and ride on the `gate.permission` decision and in the journal. A grant ignores `reason` and `note`. Only `bash` and MCP calls can be granted beyond `once`, and a carried question (`carried: true`) only `once`. A grant beyond `once` fires `surface.changed` with `kind: \"permissions\"`. A request that carries `questions` (since contract 1.47) is granted with `answers`: one entry for every question, by its id, each the `label` of a choice or, where the question takes them, the keeper's own words (at most 4000 characters). One left out, or one that is not among the choices, is refused with a sentence and the request stays open. A request that carries `choices` (since contract 1.47) may be answered with `choice`, the `id` of the one the keeper picked, beside that choice's `verdict`: the program is sent exactly that answer, so one that allows more than this once is remembered by the program and not by the engine, and `scope` stays the engine's own memory. Without `choice` the verdict answers this one request, as ever. A `note` with a denial reaches the program as the keeper wrote it, unless the choice ends the turn. The answers go back to the creature, and ride on the `gate.permission` decision, on the `origin` of the turn that carries a carried one on, and in the journal. A denial ignores `answers`.",
         "parameters": [
           {
             "name": "callId",
@@ -711,6 +769,25 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 1000
+                  },
+                  "answers": {
+                    "type": "object",
+                    "description": "What the keeper answered, by question id: for each question of the request the `label` of the choice he picked (several when `many`), or his own words where the question takes them. Since contract 1.47.",
+                    "additionalProperties": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4000
+                      }
+                    }
+                  },
+                  "choice": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The `id` of the answer the keeper picked among the request's `choices`, sent with that choice's `verdict`. Left out, the verdict alone answers. Since contract 1.47."
                   }
                 },
                 "additionalProperties": false
@@ -723,7 +800,7 @@
             "description": "The ask was settled."
           },
           "400": {
-            "description": "The body is not `{ verdict: \"granted\" | \"denied\", scope?: \"once\" | \"session\" | \"workspace\", reason?: \"unsafe\" | \"not-now\" | \"other\", note?: string }`, or the call cannot be granted beyond `once` (`write` and `edit` never can, nor a command with no part to remember, nor a question carried through a stop)."
+            "description": "The body is not `{ verdict: \"granted\" | \"denied\", scope?: \"once\" | \"session\" | \"workspace\", reason?: \"unsafe\" | \"not-now\" | \"other\", note?: string, answers?: { [question]: string[] }, choice?: string }`, or the call cannot be granted beyond `once` (`write` and `edit` never can, nor a command with no part to remember, nor a question carried through a stop), or `answers` do not answer what the request asks: `{ error, question }` then names the question by its id, and `answers` to a request that asks nothing is refused too, as is a `choice` the request does not offer or one sent with the other verdict."
           },
           "404": {
             "description": "No ask with that callId is pending."
@@ -1362,6 +1439,57 @@
         }
       }
     },
+    "/sessions/{id}/mode": {
+      "post": {
+        "operationId": "setSessionMode",
+        "summary": "Put a session that works through an agent program in one of the modes that program offers, by its `id` (`agents[].modes` in `GET /models`). The program takes it with the next message, also when a turn is running now. It is recorded in the session and nowhere else, stays until another is chosen, also when a turn is undone, and is dropped when the session moves to another program. The mode marked `starting` is the keeper's own settings in that program; a session nobody chose a mode for follows them and has no `mode`. A `session.state` envelope follows. Since contract 1.47.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["mode"],
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "`{ mode }`."
+          },
+          "400": {
+            "description": "The body is not `{ mode: string }`."
+          },
+          "404": {
+            "description": "No session has that id."
+          },
+          "422": {
+            "description": "The program offers no such mode, or the session works through no program. `error` says which, in a sentence, and nothing changed."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          }
+        }
+      }
+    },
     "/sessions/{id}/compact": {
       "post": {
         "operationId": "compactSession",
@@ -1587,7 +1715,7 @@
     "/sessions/{id}/cost": {
       "get": {
         "operationId": "readSessionCost",
-        "summary": "What the session has spent under `keywork serve`, this process and the ones before it: each turn's usage is written on its assistant message in the session log, so a restart picks the totals back up. Token `usage`, the cost `rollup` in nanodollars with how many turns were priced, metered or unpriced, a `basis` line saying how honest the number is, the last `cacheMiss` if the provider reported one in this process, and the same split per model under `models`, which lists only models that ran at least one turn.",
+        "summary": "What the session has spent under `keywork serve`, this process and the ones before it: each turn's usage is written on its assistant message in the session log, so a restart picks the totals back up. Token `usage`, the cost `rollup` in nanodollars with how many turns were priced, metered or unpriced, a `basis` line saying how honest the number is, the last `cacheMiss` if the provider reported one in this process, and the same split per model under `models`, which lists only models that ran at least one turn. Turns the provider covered by a plan (`billed: \"plan\"` on their usage) are never priced: `rollup` counts them in `planTurns` and their tokens, cache reads and writes included, in `planTokens` (since contract 1.47; both absent when a plan covered nothing). Turns whose agent program did not say how they are paid (`billed: \"unknown\"`) are never priced either: they count in `unpricedTurns` and, of those, in `unknownBillingTurns` (since contract 1.48; absent when there are none).",
         "parameters": [
           {
             "name": "id",
@@ -2577,7 +2705,7 @@
     "/sessions/{id}/entries": {
       "get": {
         "operationId": "readSessionEntries",
-        "summary": "The session's whole entry log as the engine stores it, for a client that draws the conversation tree itself. `entries` is every entry in file order, each with its `id` and `parentId`; `message` entries carry their message whole, and the rest (`compaction`, `branch_summary`, `label`, `session_info`, `model_change`, `thinking_level_change`, `effort_change`, `context_edit`, `binding`, `custom`, `custom_message`) carry their own fields. A memory flush is a `custom_message` with `customType: \"memory_flush\"` whose `content` is the prompt keywork sent, followed by the reply as an `assistant` message entry; it is not a prompt and starts no turn. `labels` maps entry ids to the label in force, `leafId` is the entry the next message will follow, and `activePath` lists the ids from the root to that leaf. `journal` lists the ids of the entries kept only as evidence, which never reach the model and are not part of the conversation: the `custom` entries recording permission asks and decisions, context injections, memory decisions, shell resets, session grants, each settled turn's facts (`turn_facts`) and where a turn stands while it runs (`turn_progress`, since contract 1.41). A tree, a transcript or an export leaves them out, or folds them into the row they explain. Folding the flat log into a tree is the client's job (parent links suffice).",
+        "summary": "The session's whole entry log as the engine stores it, for a client that draws the conversation tree itself. `entries` is every entry in file order, each with its `id` and `parentId`; `message` entries carry their message whole, but for its pictures, each told as `{ type: \"image\", mediaType, bytes, id }` for `GET /sessions/{id}/images/{imageId}` and never with its bytes (since contract 1.48), and the rest (`compaction`, `branch_summary`, `label`, `session_info`, `model_change`, `thinking_level_change`, `effort_change`, `context_edit`, `binding`, `custom`, `custom_message`) carry their own fields. A memory flush is a `custom_message` with `customType: \"memory_flush\"` whose `content` is the prompt keywork sent, followed by the reply as an `assistant` message entry; it is not a prompt and starts no turn. `labels` maps entry ids to the label in force, `leafId` is the entry the next message will follow, and `activePath` lists the ids from the root to that leaf. `journal` lists the ids of the entries kept only as evidence, which never reach the model and are not part of the conversation: the `custom` entries recording permission asks and decisions, context injections, memory decisions, shell resets, session grants, each settled turn's facts (`turn_facts`) and where a turn stands while it runs (`turn_progress`, since contract 1.41). A tree, a transcript or an export leaves them out, or folds them into the row they explain. Folding the flat log into a tree is the client's job (parent links suffice).",
         "parameters": [
           {
             "name": "id",
@@ -3004,10 +3132,10 @@
     "/permissions": {
       "get": {
         "operationId": "listPermissions",
-        "summary": "What this server allows beyond the configured rules, so every grant is visible: `{ trusted, bundle, workspace, session }`. `bundle` is the fixed read-only posture a trusted workspace gets (empty when untrusted), `workspace` the grants recorded by `scope: \"workspace\"` answers and workspace grants, and `session` the grants from `scope: \"session\"` answers and session grants, keyed by session id, for the sessions open in this server process (a session's journaled grants come back when it reopens). Configured rules decide first; where they are silent, session grants, then workspace grants, then the bundle decide. `surface.changed` with `kind: \"permissions\"` fires whenever this answer would change.",
+        "summary": "What this server allows beyond the configured rules, so every grant is visible: `{ trusted, bundle, workspace, session, quiet, preset? }`. `bundle` is the fixed read-only posture a trusted workspace gets (empty when untrusted), `workspace` the grants recorded by `scope: \"workspace\"` answers and workspace grants, and `session` the grants from `scope: \"session\"` answers and session grants, keyed by session id, for the sessions open in this server process (a session's journaled grants come back when it reopens). Configured rules decide first; where they are silent, session grants, then workspace grants, then the bundle decide. `preset` is the preset those configured rules are, as `POST /preset` names them, or `custom`; absent when this host has no presets, and `gate.preset` tells of a change. Since contract 1.47. `surface.changed` with `kind: \"permissions\"` fires whenever this answer would change.",
         "responses": {
           "200": {
-            "description": "`{ trusted, bundle, workspace, session }`."
+            "description": "`{ trusted, bundle, workspace, session, quiet, preset? }`."
           },
           "500": {
             "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
@@ -3330,7 +3458,7 @@
     "/sessions/{id}/forget": {
       "post": {
         "operationId": "forgetSessionEntry",
-        "summary": "Take one prompt or one tool result out of what the model sees, or rewrite it, while the transcript keeps the original: what the terminal's /forget does. `entryId` names a user prompt or a tool result message on the session's active path, with the ids `GET /sessions/{id}/entries` lists. Without `replacement` the model stops seeing it; with one, the model sees that text in its place. The edit is written to the session log as a `context_edit` entry, which becomes the leaf, and the session continues over the edited context. Needs an idle session. `session.state` and `session.tree` (`reason: \"leaf\"`, naming the edit) follow.",
+        "summary": "Take one prompt or one tool result out of what the model sees, or rewrite it, while the transcript keeps the original: what the terminal's /forget does. `entryId` names a user prompt or a tool result message on the session's active path, with the ids `GET /sessions/{id}/entries` lists. Without `replacement` the model stops seeing it; with one, the model sees that text in its place. The edit is written to the session log as a `context_edit` entry, which becomes the leaf, and the session continues over the edited context. The original's words are what the transcript keeps: pictures the message carried are taken out of the log for good, and each one's file is removed unless another message of the session holds the same picture, so `GET /sessions/{id}/images/{imageId}` no longer answers them, and a message that held nothing but pictures keeps one line saying so (since contract 1.48). Needs an idle session. `session.state` and `session.tree` (`reason: \"leaf\"`, naming the edit) follow.",
         "parameters": [
           {
             "name": "id",
@@ -3852,7 +3980,7 @@
     "/creatures/{slug}": {
       "get": {
         "operationId": "readCreature",
-        "summary": "One creature with what a console opened mid-day needs before the first event: the summary row, its `introduction`, the `conversation` id (opened now, bound to the bot and tagged `kind: conversation`, when the creature had none; it is never trashed while the creature exists), its live `threads` newest first, each `{ id, kind: thread | routine, title, state, children, lastActivityAt }` with `state` one of `working`, `waiting` (an ask is pending), `back`, `blocked` or `paused` and `children` the sub-agents rolled up into it, the `nextRun` of its routines (`{ routineId, at }` or `null`), today's `usage` (`{ date, sessions, costNanos }`, `costNanos` `null` when no ledger has priced it, never 0), the `routines` directory under the creature, and `talking`, the model its conversation talks on from its next turn, in the shape `GET /models` gives `conversation` for the starting model: `{ provider, model, mode, detail?, projectCheck? }`, `mode` `tools` or `chat`, and for `chat` the same plain `detail` sentence (`mill/puppet answered without calling a tool when it was asked to, so it can talk but cannot use tools.`), or `{ refused, detail }` when no model can answer it. It follows the creature's own choice for talking (`models.strong`, `inherit` being the starting model), a model set on the conversation, and what the model's server answered when asked whether it calls tools (a local server not asked yet is asked first); `creature.talking` carries it when it changes (since contract 1.41; absent from a host that keeps no model inventory). Live state afterward rides the session events on /events; thread summaries reach the conversation as prompts whose `origin` is `{ kind: \"creature\", creature, thread }`.",
+        "summary": "One creature with what a console opened mid-day needs before the first event: the summary row, its `introduction`, the `conversation` id (opened now, bound to the bot and tagged `kind: conversation`, when the creature had none; it is never trashed while the creature exists), its live `threads` newest first, each `{ id, kind: thread | routine, title, state, children, lastActivityAt }` with `state` one of `working`, `waiting` (an ask is pending), `back`, `blocked` or `paused` and `children` the sub-agents rolled up into it, the `nextRun` of its routines (`{ routineId, at }` or `null`), today's `usage` (`{ date, sessions, costNanos, planTokens? }`, `costNanos` `null` when no ledger has priced it, never 0, and `planTokens` the tokens a plan covered, which have no cost, since contract 1.47), the `routines` directory under the creature, and `talking`, the model its conversation talks on from its next turn, in the shape `GET /models` gives `conversation` for the starting model: `{ provider, model, mode, detail?, projectCheck? }`, `mode` `tools` or `chat`, and for `chat` the same plain `detail` sentence (`mill/puppet answered without calling a tool when it was asked to, so it can talk but cannot use tools.`), or `{ refused, detail }` when no model can answer it. It follows the creature's own choice for talking (`models.strong`, `inherit` being the starting model), a model set on the conversation, and what the model's server answered when asked whether it calls tools (a local server not asked yet is asked first); `creature.talking` carries it when it changes (since contract 1.41; absent from a host that keeps no model inventory). Live state afterward rides the session events on /events; thread summaries reach the conversation as prompts whose `origin` is `{ kind: \"creature\", creature, thread }`.",
         "parameters": [
           {
             "name": "slug",
@@ -4545,7 +4673,7 @@
     "/creatures/{slug}/projects/{project}/threads": {
       "post": {
         "operationId": "startCreatureProjectThread",
-        "summary": "Start a thread in the authorized project's runtime. Retry with the same request ID and input.",
+        "summary": "Start a thread in the authorized project's runtime. Retry with the same request ID and input. `model` (`provider/model`) and `effort` (`low`, `medium`, `high`, `xhigh` or `max`) put the thread on them from its first turn; left out, it takes what the project inherits. `mode` is the `id` of one of the modes the agent program behind that model offers (`agents[].modes` in `GET /models`), and the thread works in it from its first turn; left out, the program follows the keeper's own settings for it. All three since contract 1.47. `images` sends pictures with the text, as `POST /sessions/{id}/prompt` takes them: at most 8, each `{ mediaType, data }` with `mediaType` one of `image/png`, `image/jpeg`, `image/gif` or `image/webp` and `data` its bytes in base64 with no `data:` prefix, at most 5 MiB once decoded. `text` may be empty only beside at least one picture. A retry must carry the same pictures. Since contract 1.48.",
         "parameters": [
           {
             "name": "slug",
@@ -4578,8 +4706,8 @@
                   },
                   "text": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 16000
+                    "maxLength": 16000,
+                    "description": "What the thread is asked. It may be empty only beside `images`"
                   },
                   "source": {
                     "type": "object",
@@ -4595,6 +4723,43 @@
                     },
                     "required": ["workspace", "session"],
                     "additionalProperties": false
+                  },
+                  "images": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "mediaType": {
+                          "type": "string",
+                          "enum": ["image/png", "image/jpeg", "image/gif", "image/webp"]
+                        },
+                        "data": {
+                          "type": "string",
+                          "description": "The picture's bytes in base64 with no `data:` prefix, at most 5 MiB once decoded"
+                        }
+                      },
+                      "required": ["mediaType", "data"],
+                      "additionalProperties": false
+                    },
+                    "description": "Pictures that go with the text to the model"
+                  },
+                  "model": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "description": "The model the thread runs on, `provider/model`"
+                  },
+                  "effort": {
+                    "type": "string",
+                    "enum": ["low", "medium", "high", "xhigh", "max"],
+                    "description": "How much the model thinks"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "The mode of the agent program the thread works through, by its `id`"
                   }
                 },
                 "required": ["requestId", "text"],
@@ -4618,6 +4783,9 @@
           },
           "409": {
             "description": "The project is unbound, the request ID was used for different work, or the creature's workshop is sealed and the project's folder may never be shared into it (`code` `share-root`, `share-home` or `share-state`, with the reason in `error`)."
+          },
+          "422": {
+            "description": "The project cannot give this work to `model`: it is not connected there, or it cannot do project work (`code` `unusable-model`, with the reason in `error`). Or the agent program the work would go through has no such `mode`, or it goes through none (`code` `unusable-mode`). Or the work carries `images` and the model it would run on takes none (`code` `unusable-images`, with a sentence naming the model in `error`). No thread was made, and the request ID is free again."
           },
           "500": {
             "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
@@ -4771,8 +4939,8 @@
                   },
                   "text": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 16000
+                    "maxLength": 16000,
+                    "description": "What the thread is asked. It may be empty only beside `images`"
                   },
                   "source": {
                     "type": "object",
@@ -4788,6 +4956,43 @@
                     },
                     "required": ["workspace", "session"],
                     "additionalProperties": false
+                  },
+                  "images": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "mediaType": {
+                          "type": "string",
+                          "enum": ["image/png", "image/jpeg", "image/gif", "image/webp"]
+                        },
+                        "data": {
+                          "type": "string",
+                          "description": "The picture's bytes in base64 with no `data:` prefix, at most 5 MiB once decoded"
+                        }
+                      },
+                      "required": ["mediaType", "data"],
+                      "additionalProperties": false
+                    },
+                    "description": "Pictures that go with the text to the model"
+                  },
+                  "model": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "description": "The model the thread runs on, `provider/model`"
+                  },
+                  "effort": {
+                    "type": "string",
+                    "enum": ["low", "medium", "high", "xhigh", "max"],
+                    "description": "How much the model thinks"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "The mode of the agent program the thread works through, by its `id`"
                   },
                   "creature": {
                     "type": "object",
@@ -4829,6 +5034,9 @@
           },
           "409": {
             "description": "The project is unbound, the request ID was used for different work, or the creature's workshop is sealed and the project's folder may never be shared into it (`code` `share-root`, `share-home` or `share-state`, with the reason in `error`)."
+          },
+          "422": {
+            "description": "The project cannot give this work to `model`: it is not connected there, or it cannot do project work (`code` `unusable-model`, with the reason in `error`). Or the agent program the work would go through has no such `mode`, or it goes through none (`code` `unusable-mode`). Or the work carries `images` and the model it would run on takes none (`code` `unusable-images`, with a sentence naming the model in `error`). No thread was made, and the request ID is free again."
           },
           "500": {
             "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
@@ -5435,6 +5643,23 @@
           },
           "503": {
             "description": "This host keeps no feed."
+          }
+        }
+      }
+    },
+    "/jobs": {
+      "get": {
+        "operationId": "listJobs",
+        "summary": "Every conversation this server knows, in every bound project, newest first by `lastActivityAt`, and the projects themselves: `{ jobs, projects }`. A job is `{ session, project, creature, kind, title, createdAt, lastActivityAt, working, waiting, directory, branch?, model?, effort?, mode?, changes? }`. `session` is its id on the server that holds it, and `project` the bound project whose server that is, null for this one: every call about one session goes to the server that holds it, whose address is in that project's `server.json`. `creature` is a slug, null for a conversation with no creature; `kind` is `conversation` (a creature's one home conversation), `thread` (work it was given), `routine` (a chore's run) or `session` (no creature). `working`, `waiting`, `model`, `effort`, `mode` and `changes` mean what they mean on `GET /sessions`, except that `waiting` counts the requests of the job's sub-agents too, and that a job is also `working` while helpers its agent program sent off are still out, though its own reply is over. `branch` is what is checked out in `directory` now, absent when that is no repository, when no branch is checked out, and until it was read once. Sub-agents are not jobs, nor is a conversation about a ledger entry that has ended. A project is `{ project, name, root, branch?, answering, readAt }`, listed as soon as it is bound, before it has a job: `answering` says whether its server answered the last read, at `readAt`. While it does not, its jobs are as last read and none is `working`; one that was never read has `readAt` null, and is listed only when its folder is known from work done there. The answer never waits for a project, for git, or for a session file that has not changed: a project's rows and the branches are what was last read, reading this asks for newer ones in the background, and `jobs.changed` follows when they differ. A project's own server answers for itself, with every `project` null and no projects. With `?visitor=<workspace>` it answers only the jobs it runs for the creatures of that workspace and one project, itself; that is what the home reads. Since contract 1.47.",
+        "responses": {
+          "200": {
+            "description": "`{ jobs, projects }`."
+          },
+          "500": {
+            "description": "An internal fault: the handler failed in a way this server does not answer as a refusal. The body is `{ error }`, `internal fault: ` followed by the error's message, and the server writes the route and the error to its own log. Every route can answer it. Since contract 1.39; an older server ended the connection instead."
+          },
+          "503": {
+            "description": "This host lists no jobs."
           }
         }
       }
@@ -6279,7 +6504,7 @@
     "/creatures/{slug}/routines/{id}/runs": {
       "get": {
         "operationId": "listRoutineRuns",
-        "summary": "The chore's run journal, newest first, as `{ runId, creature, routineId, attempt, trigger, catchUp, firedAt, scheduledFor, status, sessionId, startedAt, endedAt, process, delivery, verified, reason, usage, cost, output, notify }`. `process` (completed, failed, cancelled, timed-out, blocked), `delivery` (delivered, unknown, failed, none) and `verified` are separate on purpose: a run that ended is not a result that arrived. Skipped and dropped slots are rows too, each with its reason. `?limit=` takes 1 to 500 (default 50).",
+        "summary": "The chore's run journal, newest first, as `{ runId, creature, routineId, attempt, trigger, catchUp, firedAt, scheduledFor, status, sessionId, startedAt, endedAt, process, delivery, verified, reason, usage, cost, output, notify }`. `process` (completed, failed, cancelled, timed-out, blocked), `delivery` (delivered, unknown, failed, none) and `verified` are separate on purpose: a run that ended is not a result that arrived. Skipped and dropped slots are rows too, each with its reason. `usage.planTokens` counts the tokens a plan covered (since contract 1.47): the dollar budget cannot measure those, so the minutes budget is what held. `?limit=` takes 1 to 500 (default 50).",
         "parameters": [
           {
             "name": "slug",
@@ -6414,7 +6639,7 @@
     "/models": {
       "get": {
         "operationId": "listModels",
-        "summary": "Every model server this node knows, per node: servers the node manifests advertise, servers found by probing the known ports (11434 Ollama, 9931 llama-server, 8080, 1234 LM Studio, 8000 vLLM, 30000; the connect prompt's presets are the same four servers on the same ports) and fingerprinted by a native route, never by `/v1/models` alone, and, since contract 1.41, every local connection the keeper made (loopback, the tailnet or the LAN): `source: connection` with `connection` its name, the provider of `<connection>/<model>`, listed under the machine it runs on (this machine for loopback, the tailnet peer's host name for a tailnet address or MagicDNS name, else the host), merged into the probed row when both name one server. Each server carries its kind, fingerprint, source (`advertised`, `probed` or `connection`), `connection` (null for a server nobody connected) and health (`up | loading | saturated | down`); a server known only by `/v1/models` is kind `openai-compatible`, lists the models it names, and is asked once with one small tool-call request whether it calls tools. Each model carries `installed`, `loaded`, allocated context, `decodeTokensPerSecond` (measured from the latest turn it served on this node, or null; never a requirement), the classes it is eligible for (`strong | loop | decide | vision`) with what the others miss (`modalities` for `strong` and `loop` when its list says it does not both take and give text), its license and whether that license needs the keeper's acknowledgement, and its cost basis (`local_estimate` for local servers). A host that keeps license acknowledgements also gives each model `released` (the slate's release date, from which a model younger than 30 days reads as preview) and `acknowledgedAt` (when the keeper acknowledged its license, else null), fills a license the server does not report from the slate, and adds `market`: the cloud providers of the inference registry in the same columns (`kind` is the provider's name, `source: registry`, nothing installed or loaded, cost from the price table or null). A market row's health is `down` when the provider is disabled, has no credential, or refused its credential (401 or 403) on its latest turn, `up` once a turn it served answered, and `unverified` until then: listing a provider is not reaching it. A host with a default model also adds `inherits`: per class (`strong`, `loop`, `decide`, `vision`), what a creature or session whose policy says `inherit` gets, as `{ provider, model }` when the host's default model can serve the class, else `{ refused, detail }` with the IR-18 failure code (`missing-capability` for a default the class cannot use, `unconfigured` when the host has none). The class requirements of a local model are measurements of its mill, and since contract 1.41 only its tool calls must be known before a class admits it: an allocated context or decode speed nobody measured yet is learned in use and never refuses it, and a local model's tool calls not declared in keywork.json are asked of the server, never assumed; a cloud model is judged by what keywork.json or its provider's catalogue declares (context length, input modalities, tool calls), anything undeclared is unknown and never a shortfall, and decode speed is never asked of it, so a configured cloud default resolves unless a declared fact falls short; `detail` then names the model and the measurement. `decide` on a model with no decision endpoint or logprobs answers `{ provider, model, decider: builtin, detail }`: the built-in decider asks that model each question, and `detail` says so (since contract 1.20). `?node=` narrows to one node and leaves the market and the inherits out.",
+        "summary": "Every model server this node knows, per node: servers the node manifests advertise, servers found by probing the known ports (11434 Ollama, 9931 llama-server, 8080, 1234 LM Studio, 8000 vLLM, 30000; the connect prompt's presets are the same four servers on the same ports) and fingerprinted by a native route, never by `/v1/models` alone, and, since contract 1.41, every local connection the keeper made (loopback, the tailnet or the LAN): `source: connection` with `connection` its name, the provider of `<connection>/<model>`, listed under the machine it runs on (this machine for loopback, the tailnet peer's host name for a tailnet address or MagicDNS name, else the host), merged into the probed row when both name one server. Each server carries its kind, fingerprint, source (`advertised`, `probed` or `connection`), `connection` (null for a server nobody connected) and health (`up | loading | saturated | down`); a server known only by `/v1/models` is kind `openai-compatible`, lists the models it names, and is asked once with one small tool-call request whether it calls tools. Each model carries `installed`, `loaded`, allocated context, `decodeTokensPerSecond` (measured from the latest turn it served on this node, or null; never a requirement), the classes it is eligible for (`strong | loop | decide | vision`) with what the others miss (`modalities` for `strong` and `loop` when its list says it does not both take and give text), its license and whether that license needs the keeper's acknowledgement, and its cost basis (`local_estimate` for local servers). A host that keeps license acknowledgements also gives each model `released` (the slate's release date, from which a model younger than 30 days reads as preview) and `acknowledgedAt` (when the keeper acknowledged its license, else null), fills a license the server does not report from the slate, and adds `market`: the cloud providers of the inference registry in the same columns (`kind` is the provider's name, `source: registry`, nothing installed or loaded, cost from the price table or null). A market row's health is `down` when the provider is disabled, has no credential, or refused its credential (401 or 403) on its latest turn, `up` once a turn it served answered, and `unverified` until then: listing a provider is not reaching it. A host with a default model also adds `inherits`: per class (`strong`, `loop`, `decide`, `vision`), what a creature or session whose policy says `inherit` gets, as `{ provider, model }` when the host's default model can serve the class, else `{ refused, detail }` with the IR-18 failure code (`missing-capability` for a default the class cannot use, `unconfigured` when the host has none). The class requirements of a local model are measurements of its mill, and since contract 1.41 only its tool calls must be known before a class admits it: an allocated context or decode speed nobody measured yet is learned in use and never refuses it, and a local model's tool calls not declared in keywork.json are asked of the server, never assumed; a cloud model is judged by what keywork.json or its provider's catalogue declares (context length, input modalities, tool calls), anything undeclared is unknown and never a shortfall, and decode speed is never asked of it, so a configured cloud default resolves unless a declared fact falls short; `detail` then names the model and the measurement. `decide` on a model with no decision endpoint or logprobs answers `{ provider, model, decider: builtin, detail }`: the built-in decider asks that model each question, and `detail` says so (since contract 1.20). Since contract 1.47 `agents` lists the agent programs on this machine that can work for a creature on a plan the keeper already pays for, each `{ id, label, program, version?, standing, detail?, models, modes?, plan? }`. `standing` is `ready`, `missing` (not installed), `signed-out` or `unknown`, and `detail` is the sentence to show for it; one that is `unknown` with no `detail` is still being asked, and `models.changed` follows its answer. `models` are `{ id, label, note?, efforts, startingEffort?, starting? }`, `starting` being the one the program itself starts on; a creature is put on one as `<agent id>/<model id>`. `modes` are the ways the program itself has of deciding what it may do and what it asks about, `{ id, label, note?, starting? }` in its own words and order, with the ones its keeper or his organization ruled out left away; `starting` marks his own settings for it, which a conversation follows until a mode is chosen for it (`mode` on a creature's project thread, `POST /sessions/{id}/mode`). It is absent when the program did not say. `plan` is `{ label?, windows, readAt }`: `windows` are its limits, `{ id, label, usedPercent, resetsAt?, model? }`, and there can be several at once, so the tightest is the one to show; `model` is the label of the one model a limit is for, and without it the limit covers the whole plan. `readAt` is when the reading was made, not when it was asked for, so show an old one as old, and after `resetsAt` its percentage is no longer true. The answer never waits for a program: it carries the last reading, a new one is asked for in the background, and `models.changed` with `reason: agents` follows when it says something else. No account name, address or id is ever in it. What a ready program last said is kept over a restart, so it is there from the first answer, as old as `readAt` says. `agents` is absent from a host that knows no such program, and until a first reading is in. `?node=` narrows to one node and leaves the market, the inherits and the agents out.",
         "responses": {
           "200": {
             "description": "`{ generatedAt, nodes: [{ node, servers: [{ kind, root, port, source, connection, auth, fingerprint, version, health, models }] }], market?, inherits?: { strong, loop, decide, vision }, conversation? }`. Since 1.31, a host-wide report may include `conversation`: `{ provider, model, mode: chat | tools, detail? }` or `{ refused, detail }`. Since 1.41 the mode is `chat` only when the model cannot call tools (its server answered the probe without calling the tool, refused a request offering tools, or is declared without them), never for its context, and `detail` then says why in one sentence; a chat-mode conversation is given no tools and a prompt that names none. A node-filtered report omits conversation. Neither selection mode proves a successful model response."
@@ -8666,6 +8891,7 @@
               "workshop.changed",
               "workshop.raising",
               "models.changed",
+              "jobs.changed",
               "mesh.listener",
               "mesh.pairing",
               "mesh.pair",

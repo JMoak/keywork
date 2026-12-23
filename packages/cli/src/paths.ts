@@ -147,6 +147,10 @@ export function keyworkHome(userRoot: string = homedir()): string {
   return join(userRoot, ".keywork");
 }
 
+export function outsideReadingsDir(userRoot: string = homedir()): string {
+  return join(keyworkHome(userRoot), "outside-agents");
+}
+
 export function managedHomeFolder(userRoot: string = homedir()): string {
   return resolve(keyworkHome(userRoot), "home");
 }

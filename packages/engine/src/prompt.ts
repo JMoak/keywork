@@ -34,8 +34,18 @@ export function buildSystemPrompt(options: SystemPromptOptions = {}): string {
     corePrompt,
     ...projectSection(options),
     ...repoMapSection(options),
-    ...userSections(options),
+    ...keeperSections(options),
   ].join("\n\n");
+}
+
+export function keeperSections({ prompts, modelId }: SystemPromptOptions): string[] {
+  if (prompts === undefined) return [];
+  const global = presence(prompts.system);
+  const override = mostSpecificMatch(prompts.models, modelId);
+  if (override === undefined) return compact([global]);
+  const overrideText = presence(override.prompt);
+  if (override.mode === "replace") return compact([overrideText]);
+  return compact([global, overrideText]);
 }
 
 export async function loadProjectInstructions(cwd: string): Promise<string | undefined> {
@@ -57,16 +67,6 @@ function repoMapSection({ repoMap }: SystemPromptOptions): string[] {
 function projectSection({ projectInstructions }: SystemPromptOptions): string[] {
   const instructions = presence(projectInstructions);
   return instructions === undefined ? [] : [`Project instructions:\n${instructions}`];
-}
-
-function userSections({ prompts, modelId }: SystemPromptOptions): string[] {
-  if (prompts === undefined) return [];
-  const global = presence(prompts.system);
-  const override = mostSpecificMatch(prompts.models, modelId);
-  if (override === undefined) return compact([global]);
-  const overrideText = presence(override.prompt);
-  if (override.mode === "replace") return compact([overrideText]);
-  return compact([global, overrideText]);
 }
 
 function presence(text: string | undefined): string | undefined {

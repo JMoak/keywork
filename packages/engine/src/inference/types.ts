@@ -1,6 +1,11 @@
 import type { ModelCapabilities, ModelCapabilityDeclaration } from "../capabilities.ts";
 
-export type Protocol = "chat-completions" | "responses" | "anthropic-messages" | "bedrock-converse";
+export type Protocol =
+  | "chat-completions"
+  | "responses"
+  | "anthropic-messages"
+  | "bedrock-converse"
+  | "outside";
 
 export const protocols: readonly Protocol[] = [
   "chat-completions",

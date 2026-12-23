@@ -199,6 +199,19 @@ describe("the node serves the folders it is told to while it runs", () => {
     await rig.stop();
   });
 
+  it("serves a folder whose change the watch dropped, right after the start or another change", async () => {
+    const rig = await serving([]);
+    rig.setServed([stead]);
+    expect(stateOf(rig, stead)).toBeUndefined();
+    await rig.advance(1000);
+    expect(stateOf(rig, stead)).toBe("running");
+    await rig.changed();
+    rig.setServed([stead, notes]);
+    await rig.advance(1000);
+    expect(stateOf(rig, notes)).toBe("running");
+    await rig.stop();
+  });
+
   it("keeps serving what runs when the served set cannot be read", async () => {
     const rig = await serving([stead]);
     rig.breakServed("node config at config.json is not valid JSON");

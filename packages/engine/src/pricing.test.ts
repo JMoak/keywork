@@ -108,6 +108,79 @@ describe("withTurnCost", () => {
   });
 });
 
+describe("work covered by a plan", () => {
+  const covered = tokens(700, 50, { cacheReadInputTokens: 250, billed: "plan" });
+
+  it("is never priced, whatever model ran it or cost came with it", () => {
+    const metered = { ...covered, costUsd: 0.5 };
+    expect(costNanosOf(metered, "gpt-5")).toBeUndefined();
+    expect(withTurnCost(emptyCostRollup(), metered, "gpt-5")).toEqual({
+      ...emptyCostRollup(),
+      planTurns: 1,
+      planTokens: 1_000,
+    });
+  });
+
+  it("is counted in tokens beside what was paid for, live and replayed from a log alike", () => {
+    const paid = tokens(1_000_000, 0);
+    const live = [covered, paid, covered].reduce(
+      (rollup, usage) => withTurnCost(rollup, usage, "gpt-5-mini"),
+      emptyCostRollup(),
+    );
+    const replayed = mergeCostRollups(
+      sessionCost([messageEntry("a", covered), messageEntry("b", paid)], "gpt-5-mini"),
+      sessionCost([messageEntry("c", covered)], "gpt-5-mini"),
+    );
+
+    expect(live).toEqual(replayed);
+    expect(live).toMatchObject({ planTurns: 2, planTokens: 2_000, unpricedTurns: 0 });
+    expect(knownCostNanos(live)).toBe(250_000_000);
+    expect(costBasis(live, "gpt-5-mini")).toBe(
+      "estimated from gpt-5-mini rates · 2,000 tokens covered by a plan",
+    );
+  });
+
+  it("leaves the cost unknown when nothing was paid for, and says why", () => {
+    const rollup = withTurnCost(emptyCostRollup(), covered, "gpt-5");
+    expect(knownCostNanos(rollup)).toBeUndefined();
+    expect(costBasis(rollup, "gpt-5")).toBe("1,000 tokens covered by a plan");
+  });
+});
+
+describe("work its program did not say how it is paid", () => {
+  const unsaid = tokens(700, 50, { billed: "unknown" });
+
+  it("is given no price, not even the list one, and is counted among the turns without one", () => {
+    expect(costNanosOf(unsaid, "gpt-5")).toBeUndefined();
+    const rollup = withTurnCost(emptyCostRollup(), unsaid, "gpt-5");
+    expect(rollup).toEqual({ ...emptyCostRollup(), unpricedTurns: 1, unknownBillingTurns: 1 });
+    expect(knownCostNanos(rollup)).toBeUndefined();
+    expect(costBasis(rollup, "gpt-5")).toBe("1 turn paid in a way its program did not say");
+  });
+
+  it("is told apart from what was paid for and from what a plan covered", () => {
+    const covered = tokens(700, 50, { cacheReadInputTokens: 250, billed: "plan" });
+    const live = [unsaid, tokens(1_000_000, 0), covered, unsaid].reduce(
+      (rollup, usage) => withTurnCost(rollup, usage, "gpt-5-mini"),
+      emptyCostRollup(),
+    );
+    const replayed = mergeCostRollups(
+      sessionCost(
+        [messageEntry("a", unsaid), messageEntry("b", tokens(1_000_000, 0))],
+        "gpt-5-mini",
+      ),
+      sessionCost([messageEntry("c", covered), messageEntry("d", unsaid)], "gpt-5-mini"),
+    );
+
+    expect(live).toEqual(replayed);
+    expect(live).toMatchObject({ pricedTurns: 1, unpricedTurns: 2, unknownBillingTurns: 2 });
+    expect(knownCostNanos(live)).toBeUndefined();
+    expect(costBasis(live, "gpt-5-mini")).toBe(
+      "estimated from gpt-5-mini rates · 1,000 tokens covered by a plan · 2 turns paid in a way their program did not say",
+    );
+  });
+});
+
 describe("formatCostNanos", () => {
   it("renders compact dollars", () => {
     expect(formatCostNanos(4_200_000)).toBe("$0.0042");

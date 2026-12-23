@@ -13,12 +13,13 @@ import {
   runtimeLeaseMs,
   runtimeSatisfies,
 } from "@keywork/engine";
-import { contractVersion } from "@keywork/server";
+import { contractVersion, readServerTicket } from "@keywork/server";
 import { canonicalPath } from "@keywork/shared";
 import { type CommandIo, resolveCommandIo } from "../command-io.ts";
 import { exitCodes } from "../dispatch.ts";
 import { managedHomeFolder, prepareManagedHome, workspaceIdentity } from "../paths.ts";
 import { privilegeRefusal } from "./account.ts";
+import { bringForward, type Forward, forwardOutlook } from "./bring-forward.ts";
 import { readNodeConfig, withWorkspace, writeNodeConfig } from "./config.ts";
 import { type NodeCommandDeps, serviceLogFile, systemNodeDeps } from "./deps.ts";
 import { supervisorArgs } from "./launch.ts";
@@ -31,7 +32,7 @@ import type { Registration, ServiceManager } from "./manager.ts";
 import { nodeFileStore } from "./node-file.ts";
 import { heldByConsole, opensStore } from "./opens.ts";
 import { type NodePaths, nodePaths } from "./paths.ts";
-import { workspaceInUse } from "./serving.ts";
+import { anySessionWorking, workspaceInUse } from "./serving.ts";
 import { workspaceUnit } from "./units.ts";
 
 export interface RuntimeCommandSeams {
@@ -43,6 +44,7 @@ export interface RuntimeCommandSeams {
 
 export const runtimeUsage = [
   "usage: keywork node consumer install|remove --product keywork|stead --installation <id> [--contract <contract>] [--json]",
+  "       keywork node upgrade [--check] --product keywork|stead --installation <id> [--contract <contract>] [--json]",
   "       keywork node client attach [<folder>] --product keywork|stead --client <id> --console <pid> [--workspace <slug>] [--contract <contract>] [--json]",
   "       keywork node client detach --client <id> [--json]",
   "       keywork node stop [--json]",
@@ -108,7 +110,7 @@ export async function runtimeCommand(
 }
 
 interface RuntimeRequest {
-  action: "install" | "remove" | "attach" | "detach" | "stop";
+  action: "install" | "remove" | "attach" | "detach" | "stop" | "upgrade" | "outlook";
   product: RuntimeProduct;
   installation: string;
   client: string;
@@ -131,8 +133,7 @@ interface RuntimeContext {
 async function execute(context: RuntimeContext): Promise<unknown> {
   if (
     context.registry.pendingInstallation() !== undefined &&
-    context.request.action !== "install" &&
-    context.request.action !== "stop"
+    !["install", "stop", "upgrade", "outlook"].includes(context.request.action)
   ) {
     throw activationIncomplete();
   }
@@ -147,7 +148,76 @@ async function execute(context: RuntimeContext): Promise<unknown> {
       return { kind: "detached", removed: context.registry.detach(context.request.client) };
     case "stop":
       return stopRuntime(context);
+    case "upgrade":
+      return bringForward(forwardFor(context));
+    case "outlook":
+      return forwardOutlook(forwardFor(context));
   }
+}
+
+function forwardFor(context: RuntimeContext): Forward {
+  const { deps, paths, registry, request } = context;
+  const requirement = runtimeRequirement(context);
+  registry.prune(deps.clock.now(), deps.isAlive);
+  return {
+    registry,
+    paths,
+    requirement,
+    consumer: consumerFor(context, requirement),
+    steps: {
+      stage: () => stagedRuntime(context, requirement),
+      stop: () => stopRuntime(context),
+      activate: (runtime, consumer) => activateRuntime(context, { runtime, consumer }),
+      startAgain: (runtime) => startAgain(context, runtime),
+      install: () => installConsumer({ ...context, request: { ...request, action: "install" } }),
+      working: () => foldersAtWork(context),
+      consoleOpen: () => legacyConsoleHeld(context),
+      now: () => deps.clock.now(),
+      pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    },
+  };
+}
+
+function consumerFor(context: RuntimeContext, requirement: RuntimeRequirement): RuntimeConsumer {
+  const { deps, request } = context;
+  const installedAt = deps.clock.now();
+  return { ...requirement, id: consumerId(request), product: request.product, installedAt };
+}
+
+function stagedRuntime(
+  { deps, paths, seams }: RuntimeContext,
+  { contract }: RuntimeRequirement,
+): Promise<ManagedRuntime> {
+  return seams.stage({
+    root: paths.runtime,
+    launch: deps.launch,
+    version: deps.version,
+    contract,
+    platform: deps.platform,
+    arch: process.arch,
+    verify: deps.run,
+  });
+}
+
+async function startAgain(context: RuntimeContext, runtime: ManagedRuntime): Promise<void> {
+  verifyManagedRuntime(runtime);
+  const manager = requireManager(context.deps);
+  requireManaged(await manager.uninstall(manager.defaultName));
+  const registration = registrationFor(context, runtime);
+  requireManaged(await manager.install(registration, { start: true, linger: false }));
+  await awaitRuntimeReady(context, runtime);
+}
+
+async function foldersAtWork({ deps, paths }: RuntimeContext): Promise<string[]> {
+  const fetcher = within(deps.fetch, 2_000);
+  const folders = readNodeConfig(paths.config).workspaces.map(async (workspace) => {
+    const { ticket } = workspaceUnit(workspace, deps.launch, deps.userRoot, fetcher);
+    const served = readServerTicket(ticket);
+    const works =
+      served !== undefined && (await anySessionWorking(served, fetcher).catch(() => false));
+    return works ? [workspace.cwd] : [];
+  });
+  return (await Promise.all(folders)).flat();
 }
 
 async function installConsumer(context: RuntimeContext): Promise<unknown> {
@@ -180,21 +250,8 @@ async function installConsumer(context: RuntimeContext): Promise<unknown> {
       (existing?.contract !== requirement.contract && (await seams.authorizedWork(deps, paths))),
   };
   registry.checkInstallation(requirement, consumerId(request), options);
-  const artifact = await seams.stage({
-    root: paths.runtime,
-    launch: deps.launch,
-    version: deps.version,
-    contract: seams.contract,
-    platform: deps.platform,
-    arch: process.arch,
-    verify: deps.run,
-  });
-  const consumer: RuntimeConsumer = {
-    ...requirement,
-    id: consumerId(request),
-    product: request.product,
-    installedAt: deps.clock.now(),
-  };
+  const artifact = await stagedRuntime(context, requirement);
+  const consumer = consumerFor(context, requirement);
   const selection = registry.selectInstallation(artifact, consumer, options);
   const selected = selection.runtime;
   verifyManagedRuntime(selected);
@@ -433,11 +490,7 @@ async function persistentWork(deps: NodeCommandDeps, paths: NodePaths): Promise<
   if (node?.state !== "running" || node.pid === null || !deps.isAlive(node.pid)) {
     return workspaces.length > 0;
   }
-  const fetcher: typeof fetch = Object.assign(
-    (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
-      deps.fetch(input, { ...init, signal: AbortSignal.timeout(2_000) }),
-    { preconnect: deps.fetch.preconnect },
-  );
+  const fetcher = within(deps.fetch, 2_000);
   const results = await Promise.all(
     workspaces.map((workspace) =>
       workspaceInUse(workspaceUnit(workspace, deps.launch, deps.userRoot, fetcher), fetcher).catch(
@@ -446,6 +499,14 @@ async function persistentWork(deps: NodeCommandDeps, paths: NodePaths): Promise<
     ),
   );
   return results.some(Boolean);
+}
+
+function within(fetcher: typeof fetch, ms: number): typeof fetch {
+  return Object.assign(
+    (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+      fetcher(input, { ...init, signal: AbortSignal.timeout(ms) }),
+    { preconnect: fetcher.preconnect },
+  );
 }
 
 function legacyConsoleHeld(context: RuntimeContext): boolean {
@@ -504,18 +565,22 @@ function parseRequest(args: readonly string[]): RuntimeRequest {
       json: { type: "boolean", default: false },
       home: { type: "boolean", default: false },
       contract: { type: "string" },
+      check: { type: "boolean", default: false },
     },
   });
   const [group, operation, folder, ...extra] = parsed.positionals;
-  const action = group === "stop" ? "stop" : operation;
+  const outlook = parsed.values.check;
+  const action =
+    group === "stop" ? "stop" : group === "upgrade" ? (outlook ? "outlook" : "upgrade") : operation;
   if (
     extra.length > 0 ||
     !(
       (group === "consumer" && (action === "install" || action === "remove")) ||
       (group === "client" && (action === "attach" || action === "detach")) ||
-      (group === "stop" && operation === undefined)
+      ((group === "stop" || group === "upgrade") && operation === undefined)
     ) ||
-    (folder !== undefined && action !== "attach")
+    (folder !== undefined && action !== "attach") ||
+    (outlook && group !== "upgrade")
   ) {
     throw new Error("Choose a consumer or client operation.");
   }
@@ -524,7 +589,8 @@ function parseRequest(args: readonly string[]): RuntimeRequest {
   const installation = parsed.values.installation ?? "";
   const client = parsed.values.client ?? "";
   const console = Number(parsed.values.console);
-  if (group === "consumer" && installation === "") throw new Error("--installation is required.");
+  if ((group === "consumer" || group === "upgrade") && installation === "")
+    throw new Error("--installation is required.");
   if (group === "client" && client === "") throw new Error("--client is required.");
   if (action === "attach" && (!Number.isInteger(console) || console <= 0)) {
     throw new Error("--console must name a live process id.");
@@ -536,11 +602,11 @@ function parseRequest(args: readonly string[]): RuntimeRequest {
   }
   if (
     parsed.values.contract !== undefined &&
-    ((action !== "install" && action !== "attach") ||
+    (!["install", "attach", "upgrade", "outlook"].includes(action ?? "") ||
       !/^[1-9]\d*\.\d+$/.test(parsed.values.contract))
   ) {
     throw new Error(
-      "--contract names an exact wire contract for consumer install or client attach.",
+      "--contract names an exact wire contract for consumer install, upgrade or client attach.",
     );
   }
   return {

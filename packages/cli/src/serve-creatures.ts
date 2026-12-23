@@ -15,7 +15,6 @@ import {
   type CreatureSessionTag,
   type CreatureThreads,
   type CreatureWorksite,
-  conversationEndedOf,
   creatureHost,
   creatureStanding,
   creatureTagOf,
@@ -24,6 +23,7 @@ import {
   inboundBlock,
   inboundBlockHeading,
   inboundNotesForThisTurn,
+  inSections,
   isRefused,
   ledgerConversationOf,
   loadBots,
@@ -45,6 +45,7 @@ import { type PermissionRule, resolveVaultPath, toError } from "@keywork/shared"
 import { layerRoots } from "./bots.ts";
 import type { CreatureSeat } from "./compose.ts";
 import type { CreatureDay } from "./serve-node.ts";
+import type { SessionFacts } from "./serve-session-index.ts";
 
 export interface CreaturePlace {
   cwd: string;
@@ -55,7 +56,7 @@ export interface CreaturePlace {
 }
 
 export interface ServedCreatureSessions {
-  stored(): Promise<readonly SessionStore[]>;
+  stored(): Promise<readonly SessionFacts[]>;
   working(id: string): boolean;
   waiting(id: string): number;
   openClaimed(tag: CreatureSessionTag): Promise<string>;
@@ -122,20 +123,29 @@ export function creatureSeats(
     const wakes = options.wakes?.();
     const payload = await options.payload?.(sessionId);
     const mail = options.mail?.();
+    const temperament = async () =>
+      temperamentSentence((await options.registry.read(creature.slug))?.file ?? creature.file);
+    const inbound = () =>
+      inboundSection(creature.slug, store.contextEntries(), options.staged?.() ?? []);
     return {
       ...(payload !== undefined && { readable: [payload.file] }),
       workshop: creature.file.workshop,
       worksOnACopy: !reach.inPlace,
+      sealed: reach.sealed,
       identity: creature.file.introduction,
       injection: async () =>
         [
           creatureStanding(options.grants(sessionId), options.keeperRules?.() ?? []),
-          temperamentSentence((await options.registry.read(creature.slug))?.file ?? creature.file),
+          await temperament(),
           reach.line,
-          inboundSection(creature.slug, store.contextEntries(), options.staged?.() ?? []),
+          inbound(),
         ]
           .filter((section) => section !== "")
           .join("\n\n"),
+      outside: {
+        standing: async () => inSections([await temperament(), reach.line]),
+        leftForIt: inbound,
+      },
       ...(wakes !== undefined && { schedule: { creature: creature.slug, wakes } }),
       ...(mail !== undefined && { message: { creature: creature.slug, mail } }),
       ...(await workshopToolsOf(creature, options, sessionId)),
@@ -160,6 +170,7 @@ export function inboundSection(
 export interface WorkshopReach {
   line: string;
   inPlace: boolean;
+  sealed: boolean;
 }
 
 export async function workshopReachOf(
@@ -167,7 +178,7 @@ export async function workshopReachOf(
   workshops: Pick<Workshops, "detail">,
 ): Promise<WorkshopReach> {
   const { workshop } = creature.file;
-  if (workshop === hostWorkshop) return { line: hostWorkshopLine, inPlace: true };
+  if (workshop === hostWorkshop) return { line: hostWorkshopLine, inPlace: true, sealed: false };
   const detail = await workshops.detail(workshop).catch((cause: unknown) => ({
     refused: "failed" as const,
     error: toError(cause).message,
@@ -176,6 +187,7 @@ export async function workshopReachOf(
     return {
       line: `Your workshop ${workshop} answered no state (${detail.error}): say so in words before calling a tool.`,
       inPlace: false,
+      sealed: true,
     };
   }
   const place =
@@ -187,6 +199,7 @@ export async function workshopReachOf(
   return {
     line: `Your workshop ${workshop} (${detail.substrate}) is ${detail.state}; ${place}. A stopped workshop starts on your first tool call; one that cannot start says so in that call's answer, and you then tell the keeper in words and call no more tools.`,
     inPlace: detail.workspace.access === "direct" || detail.workspace.access === "shared",
+    sealed: detail.substrate !== "host" || detail.workspace.access !== "direct",
   };
 }
 
@@ -227,7 +240,7 @@ export function workElsewhereOf(rows: readonly CreatureWorksite[], slug: string)
 
 export function creatureSessionsOver(served: ServedCreatureSessions): CreatureSessions {
   return {
-    list: async () => (await served.stored()).flatMap((store) => taggedSessionOf(store, served)),
+    list: async () => (await served.stored()).flatMap((facts) => taggedSessionOf(facts, served)),
     open: (tag) => served.openClaimed(tag),
     inject: (id, text, origin) => served.inject(id, text, origin),
     trash: (id) => served.trash(id),
@@ -377,22 +390,20 @@ async function workshopToolsOf(
   return { workshopTools: [] };
 }
 
-function taggedSessionOf(store: SessionStore, served: ServedCreatureSessions): TaggedSession[] {
-  const tag = creatureTagOf(store.entries());
+function taggedSessionOf(facts: SessionFacts, served: ServedCreatureSessions): TaggedSession[] {
+  const { id, tag, parent } = facts;
   if (tag === undefined) return [];
-  const id = store.header.id;
-  const parent = store.header.spawnedBy?.sessionId;
   return [
     {
       id,
       tag,
-      title: store.name() ?? untitledThread,
-      createdAt: store.header.timestamp,
-      lastActivityAt: store.stats().lastActivityAt,
+      title: facts.name ?? untitledThread,
+      createdAt: facts.createdAt,
+      lastActivityAt: facts.lastActivityAt,
       ...(parent !== undefined && { parent }),
       working: served.working(id),
       waiting: served.waiting(id),
-      ...(conversationEndedOf(store.entries()) !== undefined && { ended: true }),
+      ...(facts.ended && { ended: true }),
     },
   ];
 }

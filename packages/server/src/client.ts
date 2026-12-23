@@ -6,6 +6,7 @@ import type {
   LedgerEntry,
   McpServerStatus,
   ModelReference,
+  QuestionAnswers,
   QuestionTriage,
   QueuedPrompt,
   ResolutionFailure,
@@ -95,6 +96,7 @@ export interface KeyworkClient {
     id: string,
     level: EffortLevel | null,
   ): Promise<{ effort: EffortLevel | null } | undefined>;
+  setMode(id: string, mode: string): Promise<{ mode: string } | undefined>;
   compact(id: string, focus?: string): Promise<CompactionReport | undefined>;
   undo(id: string): Promise<UndoReport | "missing" | "nothing">;
   redo(id: string): Promise<RedoReport | "missing" | "nothing">;
@@ -123,6 +125,8 @@ export interface KeyworkClient {
     verdict: AskVerdict,
     scope?: AskScope,
     denial?: Denial,
+    answers?: QuestionAnswers,
+    choice?: string,
   ): Promise<AnswerOutcome>;
   listPermissions(): Promise<PermissionsAnswer>;
   grantWorkspaceRule(rule: PermissionRule): Promise<GrantAnswer>;
@@ -319,6 +323,7 @@ export function keyworkClient(ticket: ServerTicket, seams: ClientSeams = {}): Ke
     },
     setThinking: (id, on) => unlessMissing(request("POST", sessionPath(id, "thinking"), { on })),
     setEffort: (id, level) => unlessMissing(request("POST", sessionPath(id, "effort"), { level })),
+    setMode: (id, mode) => unlessMissing(request("POST", sessionPath(id, "mode"), { mode })),
     compact: (id, focus) =>
       unlessMissing(
         request("POST", sessionPath(id, "compact"), focus === undefined ? {} : { focus }),
@@ -375,16 +380,18 @@ export function keyworkClient(ticket: ServerTicket, seams: ClientSeams = {}): Ke
       const listed = await json<{ asks: PendingAsk[] }>(await request("GET", "/asks"));
       return listed.asks;
     },
-    answerAsk: async (callId, verdict, scope, denial) => {
+    answerAsk: async (callId, verdict, scope, denial, answers, choice) => {
       const response = await request("POST", `/asks/${encodeURIComponent(callId)}`, {
         verdict,
         ...(scope !== undefined && { scope }),
         ...denial,
+        ...(answers !== undefined && { answers }),
+        ...(choice !== undefined && { choice }),
       });
       if (response.status === 404) return "missing";
       if (response.status === 409) return "already-settled";
       if (response.status === 400) {
-        const refusal = askRefusalOf(await refusalDetail(response));
+        const refusal = await askRefusalOf(response);
         if (refusal !== undefined) return refusal;
         throw new ServerRefusal(400, "the server refused the answer");
       }
@@ -707,7 +714,11 @@ async function revocation(pending: Promise<Response>): Promise<GrantRevocation> 
   return "revoked";
 }
 
-function askRefusalOf(error: string): Exclude<AnswerOutcome, "settled"> | undefined {
+async function askRefusalOf(
+  response: Response,
+): Promise<Exclude<AnswerOutcome, "settled"> | undefined> {
+  const { error, question } = (await response.json()) as { error?: string; question?: string };
+  if (error !== undefined && question !== undefined) return { question, error };
   const refusals = Object.entries(askRefusals) as [keyof typeof askRefusals, string][];
   return refusals.find(([, message]) => message === error)?.[0];
 }

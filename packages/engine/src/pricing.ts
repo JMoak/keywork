@@ -13,6 +13,10 @@ export interface CostRollup {
   pricedTurns: number;
   meteredTurns: number;
   unpricedTurns: number;
+  planTurns?: number;
+  planTokens?: number;
+  /** How many of the unpriced turns have no price because their program did not say how it is paid. */
+  unknownBillingTurns?: number;
 }
 
 export function emptyCostRollup(): CostRollup {
@@ -28,6 +32,7 @@ export function retirementOf(modelId: string): string | undefined {
 }
 
 export function costNanosOf(usage: Usage, modelId: string | undefined): number | undefined {
+  if (coveredByPlan(usage) || billingUnknown(usage)) return undefined;
   if (usage.costUsd !== undefined) return Math.round(usage.costUsd * nanosPerDollar);
   const rates = modelId === undefined ? undefined : ratesFor(modelId);
   if (rates === undefined) return undefined;
@@ -39,15 +44,16 @@ export function costNanosOf(usage: Usage, modelId: string | undefined): number |
   );
 }
 
+export function coveredByPlan(usage: Usage): boolean {
+  return usage.billed === "plan";
+}
+
+export function planTokensOf(usage: Usage): number {
+  return coveredByPlan(usage) ? tokensOf(usage) : 0;
+}
+
 export function carriesUsage(usage: Usage): boolean {
-  return (
-    usage.costUsd !== undefined ||
-    usage.inputTokens +
-      usage.outputTokens +
-      (usage.cacheReadInputTokens ?? 0) +
-      (usage.cacheCreationInputTokens ?? 0) >
-      0
-  );
+  return usage.costUsd !== undefined || tokensOf(usage) > 0;
 }
 
 export function withTurnCost(
@@ -56,23 +62,34 @@ export function withTurnCost(
   modelId: string | undefined,
 ): CostRollup {
   if (!carriesUsage(usage)) return rollup;
+  if (coveredByPlan(usage)) return withPlanTurns(rollup, 1, tokensOf(usage));
   const nanos = costNanosOf(usage, modelId);
-  if (nanos === undefined) return { ...rollup, unpricedTurns: rollup.unpricedTurns + 1 };
+  if (nanos === undefined) {
+    const unpriced = { ...rollup, unpricedTurns: rollup.unpricedTurns + 1 };
+    return withUnknownBilling(unpriced, billingUnknown(usage) ? 1 : 0);
+  }
   return {
+    ...rollup,
     nanos: rollup.nanos + nanos,
     pricedTurns: rollup.pricedTurns + 1,
     meteredTurns: rollup.meteredTurns + (usage.costUsd === undefined ? 0 : 1),
-    unpricedTurns: rollup.unpricedTurns,
   };
 }
 
 export function mergeCostRollups(left: CostRollup, right: CostRollup): CostRollup {
-  return {
+  const merged: CostRollup = {
+    ...left,
     nanos: left.nanos + right.nanos,
     pricedTurns: left.pricedTurns + right.pricedTurns,
     meteredTurns: left.meteredTurns + right.meteredTurns,
     unpricedTurns: left.unpricedTurns + right.unpricedTurns,
   };
+  const withPlans = withPlanTurns(merged, right.planTurns ?? 0, right.planTokens ?? 0);
+  return withUnknownBilling(withPlans, right.unknownBillingTurns ?? 0);
+}
+
+export function turnsCounted(rollup: CostRollup): number {
+  return rollup.pricedTurns + rollup.unpricedTurns + (rollup.planTurns ?? 0);
 }
 
 export function knownCostNanos(rollup: CostRollup): number | undefined {
@@ -80,6 +97,30 @@ export function knownCostNanos(rollup: CostRollup): number | undefined {
 }
 
 export function costBasis(rollup: CostRollup, modelId: string | undefined): string {
+  const unsaid = rollup.unknownBillingTurns ?? 0;
+  const apart = [planWords(rollup), unknownBillingWords(unsaid)].filter(
+    (words) => words !== undefined,
+  );
+  if (apart.length === 0) return pricedBasis(rollup, modelId);
+  const priceable = { ...rollup, unpricedTurns: rollup.unpricedTurns - unsaid };
+  const paid = priceable.pricedTurns + priceable.unpricedTurns > 0;
+  return [...(paid ? [pricedBasis(priceable, modelId)] : []), ...apart].join(" · ");
+}
+
+export function planWords(rollup: CostRollup): string | undefined {
+  return rollup.planTurns === undefined
+    ? undefined
+    : `${countOf(rollup.planTokens ?? 0)} tokens covered by a plan`;
+}
+
+function unknownBillingWords(turns: number): string | undefined {
+  if (turns === 0) return undefined;
+  return turns === 1
+    ? "1 turn paid in a way its program did not say"
+    : `${turns} turns paid in a way their program did not say`;
+}
+
+function pricedBasis(rollup: CostRollup, modelId: string | undefined): string {
   if (rollup.pricedTurns === 0) return `no pricing for ${modelId ?? "this model"}`;
   if (rollup.unpricedTurns > 0) {
     return `${rollup.pricedTurns} priced turns · ${rollup.unpricedTurns} more had no pricing`;
@@ -211,6 +252,37 @@ function usageOf(entry: SessionEntry): Usage | undefined {
     default:
       return undefined;
   }
+}
+
+function withPlanTurns(rollup: CostRollup, turns: number, tokens: number): CostRollup {
+  if (turns === 0) return rollup;
+  return {
+    ...rollup,
+    planTurns: (rollup.planTurns ?? 0) + turns,
+    planTokens: (rollup.planTokens ?? 0) + tokens,
+  };
+}
+
+function billingUnknown(usage: Usage): boolean {
+  return usage.billed === "unknown";
+}
+
+function withUnknownBilling(rollup: CostRollup, turns: number): CostRollup {
+  if (turns === 0) return rollup;
+  return { ...rollup, unknownBillingTurns: (rollup.unknownBillingTurns ?? 0) + turns };
+}
+
+function tokensOf(usage: Usage): number {
+  return (
+    usage.inputTokens +
+    usage.outputTokens +
+    (usage.cacheReadInputTokens ?? 0) +
+    (usage.cacheCreationInputTokens ?? 0)
+  );
+}
+
+function countOf(tokens: number): string {
+  return tokens.toLocaleString("en-US");
 }
 
 function trimToTwoDecimalsMinimum(fixed: string): string {

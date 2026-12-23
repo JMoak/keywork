@@ -7,7 +7,7 @@ import {
   type ToolCallPart,
 } from "../messages.ts";
 import { effortInForce, type ProviderRequest, type ToolDefinition } from "../provider.ts";
-import { imageDataUrl } from "./wire-parts.ts";
+import { imageDataUrl, loadedImages } from "./wire-parts.ts";
 
 // The Responses surface rejects an empty instructions field, so a neutral
 // fallback stands in when no system prompt was assembled.
@@ -90,7 +90,10 @@ function userContentPart(part: Part): object[] {
     case "text":
       return [{ type: "input_text", text: part.text }];
     case "image":
-      return [{ type: "input_image", image_url: imageDataUrl(part) }];
+      return loadedImages(part).map((image) => ({
+        type: "input_image",
+        image_url: imageDataUrl(image),
+      }));
     default:
       return [];
   }

@@ -1,10 +1,13 @@
 import { existsSync } from "node:fs";
-import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { appendFile, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scratchDirs } from "@keywork/shared/testing";
 import { describe, expect, it } from "vitest";
-import { messageText, textMessage } from "../messages.ts";
+import { imageBytes, imageParts, imageReferenceOf } from "../images.ts";
+import { messageText, promptMessage, textMessage } from "../messages.ts";
+import { pngOf } from "../testing/index.ts";
 import { checkpointForPrompt, restorePointOf } from "./entries.ts";
+import { pictureDirFor } from "./pictures.ts";
 import { SessionStore } from "./store.ts";
 
 const tempDir = scratchDirs("keywork-session-");
@@ -346,6 +349,147 @@ describe("SessionStore", () => {
       "recent question",
       "recent answer",
     ]);
+  });
+
+  it("keeps a message's pictures as files beside the log and writes only their reference into it", async () => {
+    const file = await sessionFile();
+    const store = await SessionStore.create(file, ".");
+    const [window, dialog] = imageParts([pngOf(4096, 1), pngOf(512, 2)]);
+    if (window === undefined || dialog === undefined) throw new Error("no pictures");
+    const asked = promptMessage("what is wrong here?", [window, { ...window }, dialog]);
+
+    const entry = await store.append(asked);
+
+    const told = (bytes: number) => ({
+      type: "image",
+      mediaType: "image/png",
+      bytes,
+      id: expect.stringMatching(/^[a-f0-9]{32}$/),
+    });
+    const kept = [{ type: "text", text: "what is wrong here?" }, told(4096), told(4096), told(512)];
+    expect(asked.parts).toEqual(kept);
+    expect(asked.parts[1]).toEqual(asked.parts[2]);
+    const [, written] = (await readFile(file, "utf8")).split("\n");
+    expect(written).toBe(JSON.stringify(entry));
+    expect(written).not.toContain(window.data.slice(0, 64));
+    expect(await readdir(pictureDirFor(file))).toHaveLength(2);
+    const reopened = await SessionStore.open(file);
+    expect(reopened.messages()).toEqual([{ role: "user", parts: kept }]);
+    expect(await reopened.picture(imageReferenceOf(dialog).id)).toEqual({
+      mediaType: "image/png",
+      bytes: imageBytes(dialog),
+    });
+  });
+
+  it("reads a log written with its pictures inline as it always did, and leaves that log as it is", async () => {
+    const file = await sessionFile();
+    const [window] = imageParts([pngOf(4096)]);
+    if (window === undefined) throw new Error("no picture");
+    const written = [
+      '{"type":"session","version":3,"id":"inline-session","timestamp":"2026-12-01T10:00:00.000Z","cwd":"."}',
+      `{"type":"message","id":"m1","parentId":null,"timestamp":"2026-12-01T10:00:01.000Z","message":{"role":"user","parts":[{"type":"text","text":"what is this?"},{"type":"image","mediaType":"image/png","data":"${window.data}"}]}}`,
+      "",
+    ].join("\n");
+    await writeFile(file, written, "utf8");
+
+    const store = await SessionStore.open(file);
+    await store.append(textMessage("assistant", "a window"));
+
+    expect(store.messages()[0]?.parts).toEqual([{ type: "text", text: "what is this?" }, window]);
+    expect(await store.picture(imageReferenceOf(window).id)).toEqual({
+      mediaType: "image/png",
+      bytes: imageBytes(window),
+    });
+    expect((await readFile(file, "utf8")).startsWith(written)).toBe(true);
+    expect(existsSync(pictureDirFor(file))).toBe(false);
+  });
+
+  it("gives a branch its own copy of the pictures on its path, whichever way they were written", async () => {
+    const file = await sessionFile("source.jsonl");
+    const [window, inline] = imageParts([pngOf(4096, 1), pngOf(512, 2)]);
+    if (window === undefined || inline === undefined) throw new Error("no pictures");
+    const before = [
+      '{"type":"session","version":3,"id":"source-session","timestamp":"2026-12-01T10:00:00.000Z","cwd":"."}',
+      `{"type":"message","id":"m1","parentId":null,"timestamp":"2026-12-01T10:00:01.000Z","message":{"role":"user","parts":[{"type":"image","mediaType":"image/png","data":"${inline.data}"}]}}`,
+      "",
+    ].join("\n");
+    await writeFile(file, before, "utf8");
+    const store = await SessionStore.open(file);
+    const shown = await store.append(promptMessage("and this?", [window]));
+
+    const branch = await store.clone(join(await tempDir(), "branch.jsonl"));
+    await store.dropImages(shown.id);
+
+    const ids = [inline, window].map((each) => imageReferenceOf(each).id);
+    expect((await readdir(pictureDirFor(branch.file))).sort()).toEqual(
+      ids.map((id) => `${id}.png`).sort(),
+    );
+    expect(await readFile(branch.file, "utf8")).not.toContain(inline.data.slice(0, 64));
+    for (const each of [inline, window]) {
+      expect(await branch.picture(imageReferenceOf(each).id)).toMatchObject({
+        bytes: imageBytes(each),
+      });
+    }
+    expect((await readFile(file, "utf8")).startsWith(before)).toBe(true);
+    expect(await store.picture(imageReferenceOf(window).id)).toBeUndefined();
+  });
+
+  it("takes a forgotten message's pictures out of the log and the folder, but none another message holds", async () => {
+    const file = await sessionFile();
+    const store = await SessionStore.create(file, ".");
+    const [window, dialog] = imageParts([pngOf(4096, 1), pngOf(512, 2)]);
+    if (window === undefined || dialog === undefined) throw new Error("no pictures");
+    const [shared, alone] = [imageReferenceOf(window).id, imageReferenceOf(dialog).id];
+    const first = await store.append(promptMessage("what is wrong here?", [window, dialog]));
+    await store.append(textMessage("assistant", "the title bar"));
+    const second = await store.append(promptMessage("", [{ ...window }]));
+    await writeFile(join(pictureDirFor(file), "notes.txt"), "not a picture of this log");
+    const before = (await readFile(file, "utf8")).split("\n");
+
+    expect(await store.dropImages(first.id)).toBe(2);
+
+    expect((await readdir(pictureDirFor(file))).sort()).toEqual([`${shared}.png`, "notes.txt"]);
+    expect(await store.picture(alone)).toBeUndefined();
+    expect(await store.picture(shared)).toMatchObject({ bytes: imageBytes(window) });
+    const after = (await readFile(file, "utf8")).split("\n");
+    expect(after[1]).not.toContain(shared);
+    expect([after[0], after[2], after[3]]).toEqual([before[0], before[2], before[3]]);
+
+    expect(await store.dropImages(second.id)).toBe(1);
+    expect(await store.dropImages(second.id)).toBe(0);
+    expect(await readdir(pictureDirFor(file))).toEqual(["notes.txt"]);
+    const kept = [
+      textMessage("user", "what is wrong here?"),
+      textMessage("assistant", "the title bar"),
+      textMessage("user", "(a picture, since forgotten)"),
+    ];
+    expect(store.messages()).toEqual(kept);
+    expect((await SessionStore.open(file)).messages()).toEqual(kept);
+  });
+
+  it("still holds the pictures of messages a compaction folded away, and says when a file is gone", async () => {
+    const file = await sessionFile();
+    const store = await SessionStore.create(file, ".");
+    const [window] = imageParts([pngOf(4096)]);
+    if (window === undefined) throw new Error("no picture");
+    const { id } = imageReferenceOf(window);
+    await store.append(promptMessage("what is this?", [window]));
+    const reply = await store.append(textMessage("assistant", "a window"));
+    await store.appendCompaction({
+      summary: "a window",
+      firstKeptEntryId: reply.id,
+      tokensBefore: 9,
+    });
+
+    expect(store.messages().flatMap(({ parts }) => parts.map(({ type }) => type))).toEqual([
+      "text",
+      "text",
+    ]);
+    expect(await store.picture(id)).toMatchObject({ bytes: imageBytes(window) });
+
+    await rm(join(pictureDirFor(file), `${id}.png`));
+    expect(await store.picture(id)).toBe("missing");
+    expect(await store.picture("0".repeat(32))).toBeUndefined();
   });
 
   it("reports stats that match a known fixture exactly", async () => {
