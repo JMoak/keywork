@@ -55,7 +55,11 @@ export type FakeStep =
   | { readonly elicit: string; readonly fields?: Readonly<Record<string, unknown>> }
   | { readonly usage: readonly [input: number, cached: number, output: number] }
   | { readonly pushLimits: Readonly<Record<string, unknown>> }
-  | { readonly signsIn: Readonly<Record<string, unknown>> }
+  | {
+      readonly signsIn: Readonly<Record<string, unknown>>;
+      /** How long the program then takes to say who is signed in. */
+      readonly saysAfterMs?: number;
+    }
   | { readonly request: string }
   | { readonly raw: string }
   | { readonly flood: number }

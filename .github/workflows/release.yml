@@ -36,12 +36,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NPM_PUBLISH: ${{ vars.NPM_PUBLISH }}
 
+  # The checks run on every push and report. They do not hold a release: while the product has
+  # one keeper and changes daily, a red check is fixed in the next push. To make them hold it
+  # again, add `check` to the `needs` of `binaries` and `npm-package`.
   check:
     uses: ./.github/workflows/ci.yml
 
   binaries:
     timeout-minutes: 30
-    needs: [plan, check]
+    needs: [plan]
     if: needs.plan.outputs.release == 'true'
     strategy:
       fail-fast: false
@@ -81,7 +84,7 @@ jobs:
 
   npm-package:
     timeout-minutes: 15
-    needs: [plan, check]
+    needs: [plan]
     if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:

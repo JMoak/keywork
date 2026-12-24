@@ -93,6 +93,7 @@ class CodexLink implements OutsideLink {
   private active: ActiveTurn | undefined;
   private countedTokens: number | undefined;
   private billed: Usage["billed"] = "unknown";
+  private accountRead: Promise<void> = Promise.resolve();
   private readonly mode: FollowedMode;
   private readonly modeNotHad: ModeNotHad;
   private readonly items = new Map<string, readonly string[]>();
@@ -100,7 +101,7 @@ class CodexLink implements OutsideLink {
   private readonly helpers = new Map<string, Usage>();
   private readonly hears = new Map<string, (params: Fields) => void>([
     ["account/rateLimits/updated", (params) => this.planPushed(params)],
-    ["account/updated", () => void this.readAccount()],
+    ["account/updated", () => this.accountChanged()],
     ["thread/tokenUsage/updated", (params) => this.tokensCounted(params)],
     ["turn/started", (params) => this.turnStarted(params)],
     ["turn/completed", (params) => this.turnCompleted(params)],
@@ -143,6 +144,9 @@ class CodexLink implements OutsideLink {
     const { mode } = settings;
     if (mode !== undefined && modeHad(mode) === undefined) this.modeNotHad.say(mode);
     try {
+      // A turn is counted as paid for by the account that was signed in when it began, so a
+      // change of account still being read is waited for first.
+      await this.accountRead;
       const started = await this.ask("turn/start", {
         threadId: this.thread,
         input: inputOf(words),
@@ -253,6 +257,10 @@ class CodexLink implements OutsideLink {
       if (heldElsewhere.test(cause.message)) throw new Error(openElsewhere);
       throw new SessionUnknownError(threadId);
     }
+  }
+
+  private accountChanged(): void {
+    this.accountRead = this.readAccount();
   }
 
   private async readAccount(): Promise<void> {

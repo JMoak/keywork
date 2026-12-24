@@ -19,6 +19,7 @@ let turn:
   | undefined;
 let totalTokens = 0;
 let signedInAs: Json | undefined;
+let accountSaidAfterMs = 0;
 let itemCount = 0;
 
 const ownStanding = {
@@ -78,7 +79,9 @@ function handle(method: string, id: unknown, params: Json): void {
   if (method === "turn/start") startTurn(id);
   else if (method === "turn/steer") steer(params, id);
   else if (method === "thread/resume") resume(String(params.threadId), String(params.cwd), id);
-  else if (method !== "initialized") send({ id, ...answerTo(method, params) });
+  else if (method === "account/read" && accountSaidAfterMs > 0) {
+    setTimeout(() => send({ id, ...answerTo(method, params) }), accountSaidAfterMs);
+  } else if (method !== "initialized") send({ id, ...answerTo(method, params) });
   if (method === "initialize") {
     send({ method: "remoteControl/status/changed", params: { status: "disabled" } });
   }
@@ -211,6 +214,7 @@ async function play(step: FakeStep): Promise<unknown> {
   }
   if ("signsIn" in step) {
     signedInAs = step.signsIn;
+    accountSaidAfterMs = step.saysAfterMs ?? 0;
     send({ method: "account/updated", params: { authMode: null, planType: null } });
     return undefined;
   }

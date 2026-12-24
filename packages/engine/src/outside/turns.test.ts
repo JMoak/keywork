@@ -103,6 +103,20 @@ describe("a turn through the keeper's agent program", () => {
     expect(billed).toEqual(["plan", undefined]);
   });
 
+  it("counts a turn begun while the new account is still being read as paid for by that account", async () => {
+    const seat = seated([
+      [{ say: "one" }, spent, { signsIn: { type: "apiKey" }, saysAfterMs: 200 }],
+      [{ say: "two" }, spent],
+    ]);
+    const billed: unknown[] = [];
+    seat.agent.bus.on("turn.delta", ({ delta }) => {
+      if (delta.type === "done") billed.push(delta.usage.billed);
+    });
+    await seat.agent.send("first");
+    await seat.agent.send("second");
+    expect(billed).toEqual(["plan", undefined]);
+  });
+
   it("tells the program who the creature is and what is lent, and nothing of what it may do", async () => {
     const seat = seated([[{ say: "hello" }, spent]], { tools: [recall] });
 

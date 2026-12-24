@@ -41,8 +41,11 @@ wins. Docs, chores, and ordinary reverts do not independently publish; an unrele
 change paired with its revert cancels out. Squash-merge titles therefore matter.
 
 Every main push runs the same Linux and Windows checks as a PR through reusable
-`ci.yml`, once. A release then builds and smoke-tests all five native targets and the
-npm package, checks every checksum, creates its tag and GitHub draft, publishes to
+`ci.yml`, once. They report and do not hold a release: while the product has one keeper and
+changes daily, a red check is fixed in the next push, and the release run then shows red
+beside a release that is out. To make the checks hold a release again, add `check` to the
+`needs` of `binaries` and `npm-package` in `release.yml`. A release builds and smoke-tests
+all five native targets and the npm package, checks every checksum, creates its tag and GitHub draft, publishes to
 npm, and makes the GitHub release public. The install rail is timed against
 that public release; the timing is a report and does not fail the run. Tags created by
 the workflow need no second workflow run.
