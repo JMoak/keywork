@@ -74,6 +74,11 @@ export interface RuntimeRetention {
 
 export interface RuntimeSelection {
   runtime: ManagedRuntime;
+  /**
+   * Only ever set for a strictly newer engine on the same contract, which was offered while the
+   * selected one stays. That engine waits for `keywork node upgrade`, which the keeper agrees to;
+   * the reason is what stood in the way of an ordinary installation.
+   */
   deferred?: {
     version: string;
     reason: "consumer-conflict" | "active-clients" | "active-work" | "runtime-running";

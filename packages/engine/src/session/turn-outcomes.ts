@@ -53,11 +53,12 @@ function turnEndingsAlong(
 
 function endingOf({ facts }: PathTurn, unkept: boolean): MarkedEnding | undefined {
   if (facts === undefined) return unkept ? undefined : { outcome: "shutdown" };
-  const { outcome, error } = facts;
+  const { outcome, error, madeWay } = facts;
   if (!isTurnOutcome(outcome)) return undefined;
   return {
     outcome,
     ...(typeof error === "string" && { error }),
+    ...(outcome === "interrupted" && madeWay === true && { madeWay }),
     ...(outcome === "completed" && deliveryFieldOf(facts)),
   };
 }

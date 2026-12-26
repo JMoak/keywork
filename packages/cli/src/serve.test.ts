@@ -17,7 +17,7 @@ import {
   textTurn,
   toolCallTurn,
 } from "@keywork/engine";
-import { recordingShell } from "@keywork/engine/testing";
+import { pngOf, recordingShell } from "@keywork/engine/testing";
 import {
   type BusEnvelope,
   createKeyworkServer,
@@ -2291,6 +2291,45 @@ describe("how turns ended, across a reload (UX sweep CONV-13, SESS-6)", () => {
     await reopened.server.close();
   });
 
+  it("tells a turn that only made way for steered words apart from a stopped one, live and after a reload", async () => {
+    const options = await hostOptions(new MockProvider([]));
+    options.provider = scripted(hangsAfter("half a"), hangsAfter("another half"), answers("done"));
+    const opened = serverOver(options);
+    const { id } = (await (await opened.call("/sessions", { method: "POST" })).json()) as {
+      id: string;
+    };
+    const reader = sseReader(await opened.call("/events"));
+    await promptedUntil(opened.call, reader, id, "first", "turn.delta");
+    await opened.call(`/sessions/${id}/abort`, { method: "POST" });
+    await waitForIdle(opened.call, id);
+    await promptedUntil(opened.call, reader, id, "second", "turn.delta");
+    await opened.call(`/sessions/${id}/prompt`, {
+      method: "POST",
+      body: JSON.stringify({ text: "no, the other one", behavior: "steer" }),
+    });
+    await waitForIdle(opened.call, id);
+    await reader.close();
+    await opened.server.close();
+
+    const toldLive = options.log
+      .since(0)
+      .filter(({ type }) => type === "turn.interrupted")
+      .map(({ payload }) => (payload as { madeWay?: true }).madeWay);
+    expect(toldLive).toEqual([undefined, true]);
+
+    const reopened = serverOver({
+      ...options,
+      log: new EventLog(),
+      provider: new MockProvider([]),
+    });
+    expect((await detailOf(reopened.call, id)).outcomes).toEqual([
+      { index: 0, entryId: expect.any(String), outcome: "interrupted" },
+      { index: 2, entryId: expect.any(String), outcome: "interrupted", madeWay: true },
+      expect.objectContaining({ index: 4, outcome: "completed" }),
+    ]);
+    await reopened.server.close();
+  });
+
   it("reads a turn the engine died in as stopped by a shutdown", async () => {
     const options = await hostOptions(new MockProvider([]));
     options.provider = scripted(hangsAfter("forty-two words in"));
@@ -2378,6 +2417,36 @@ describe("how turns ended, across a reload (UX sweep CONV-13, SESS-6)", () => {
       await served.call(`/sessions/${id}/abort`, { method: "POST" });
       await waitForIdle(served.call, id);
       expect(await work(served.call)).toEqual({ sessions: [], asks: 0, children: 0 });
+      await reader.close();
+      await served.server.close();
+    });
+
+    it("tells what waits behind a running turn in the session's detail as queue.changed told it, and nothing once it ran", async () => {
+      const options = await hostOptions(new MockProvider([]));
+      options.provider = {
+        ...scripted(hangsAfter("half a"), answers("second")),
+        capabilities: { input: ["text", "image"], toolCalls: true },
+      };
+      const served = stoppable(options);
+      const { id, reader } = await sessionWithReader(served.call);
+      const queuedInDetail = async () =>
+        ((await (await served.call(`/sessions/${id}`)).json()) as { queued?: unknown }).queued;
+
+      await promptedUntil(served.call, reader, id, "first", "turn.delta");
+      await served.call(`/sessions/${id}/prompt`, {
+        method: "POST",
+        body: JSON.stringify({ text: "and this window", images: [pngOf(2048)] }),
+      });
+
+      const lastTold = options.log.since(0).findLast(({ type }) => type === "queue.changed");
+      expect({ queued: await queuedInDetail() }).toEqual(lastTold?.payload);
+      expect(await queuedInDetail()).toMatchObject([
+        { text: "and this window", behavior: "queue", images: [{ type: "image", bytes: 2048 }] },
+      ]);
+
+      await served.call(`/sessions/${id}/abort`, { method: "POST" });
+      await waitForIdle(served.call, id);
+      expect(await queuedInDetail()).toEqual([]);
       await reader.close();
       await served.server.close();
     });

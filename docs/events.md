@@ -259,6 +259,23 @@ What that means for a client or an engine that is not on 1.48:
   there. The picture folders are left alone by an older engine: it neither reads nor removes them,
   so a session removed there leaves its folder behind.
 
+Since contract 1.49 the engine says two things about words sent into running work. A turn that
+ended only to make way for a steered prompt says so: its `turn.interrupted` carries
+`madeWay: true`, and so does its mark in `outcomes` of `GET /sessions/{id}`, kept with the turn so
+that it reads the same after a restart. `GET /sessions/{id}` also carries `queued`, the prompts
+waiting behind the running turn as the latest `queue.changed` told them, on every session that is
+open in the server.
+
+What that means for a client or an engine that is not on 1.49:
+
+- **A client built for an older 1.x** attaches and keeps working: both are fields it can ignore,
+  and a turn that made way still ends with `turn.interrupted` and the outcome `interrupted`.
+- **A client built for 1.49 on an older engine** finds neither. A turn a steer ended reads there
+  like one that was stopped, and what waits behind a running turn is known only from the next
+  `queue.changed`. No `queued` on a session with `live: true` is how a client tells such an engine.
+- **Going back to an older engine** needs no step first: `madeWay` in a turn's `turn_facts` is a
+  field it does not read, so that turn reads as interrupted there.
+
 Within a major, changes are additive. A route, an operation id, a response field or an event
 name that exists in `1.x` keeps existing and keeps its meaning through every later `1.y`.
 A payload field documented here keeps its name and type. New routes, new optional fields and
@@ -375,13 +392,18 @@ Fires when an assistant message ends with no tool calls to run.
 
 ### turn.interrupted
 
-Fires when a turn is aborted (the user interrupts, or the abort route is called). The partial
-assistant message is kept in history and any tool calls it made without results are settled
-as errors.
+Fires when a turn ends early: the user interrupts it, the abort route is called, or a steered
+prompt arrives and the turn makes way for it. The partial assistant message is kept in history
+and any tool calls it made without results are settled as errors.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `message` | `Message` | The partial assistant message. |
+| `madeWay` | `true`, optional | The turn ended only to make way for words sent into the work (`POST /sessions/{id}/prompt` with `behavior: "steer"` or `"now"`), and nobody stopped it. An agent program is not interrupted then: the turn ends at the program's next quiet moment, the program goes on, and the steered prompt's turn hands it the words. A turn the engine works itself is cut short for them, and its unfinished reply and tool calls are kept as on any interruption. Absent when the turn was stopped, aborted for any other reason or cut by a shutdown. A stop that lands before the turn's ending is told wins, whichever of the two came first: the turn is told without the mark. When the program's own turn ends before that quiet moment comes (it failed, it died, or it completed with calls still open), the turn ends as what the program ended as, failed or completed, and is not told as interrupted. Since contract 1.49; an older engine never sends it, so a steer and a stop look alike there. |
+
+Under `keywork serve` the mark is kept with the turn (`madeWay` in its `turn_facts`), and
+`GET /sessions/{id}` carries it on the turn's `outcomes` mark, so a transcript read again after
+a restart tells the ending as the live event did.
 
 ### turn.waiting
 
@@ -423,6 +445,13 @@ turn, the list changes on `POST /sessions/{id}/queue/{itemId}/move` (a new order
 `DELETE /sessions/{id}/queue/{itemId}` (one prompt dropped) and a prompt sent with
 `behavior: "now"` (every waiting prompt set aside, the terminal's ctrl+enter). The `id` here is
 the `itemId` those routes take.
+
+The event tells the list only as it changes. A client that opens a session later reads the same
+list from `GET /sessions/{id}` as `queued`, each prompt exactly as the latest `queue.changed`
+carried it: there on every session with `live: true`, empty when nothing waits, and left out of a
+session that is not open in the server, which has no queue. Read with `asOf`, it is the list as of
+that envelope, and a `queue.changed` with a later `id` replaces it. Since contract 1.49; an older
+engine leaves `queued` out, and a client shows nothing waiting there until the list next changes.
 
 ## Tool lifecycle
 
@@ -2083,6 +2112,7 @@ working tree. Both write the same shape (since contract 1.7 the terminal's facts
 | `session` | `{ files, added, deleted }`, optional | The session's net change at that moment over every file its turns touched, the figure the desk row shows after a restart. |
 | `outcome` | `"completed" \| "interrupted" \| "failed" \| "shutdown"`, optional | How the turn ended, written under `keywork serve` since contract 1.32: `interrupted` when an abort or a steer stopped it, `shutdown` when the server shut down while it ran. Absent in facts the terminal or an earlier release wrote. |
 | `error` | `string`, optional | The message a `failed` turn failed on. |
+| `madeWay` | `true`, optional | What the turn's live `turn.interrupted` carried as `madeWay`, written under `keywork serve` beside `outcome: "interrupted"` since contract 1.49: the turn ended only to make way for a steered prompt. Absent on every other ending, and on a turn the server shut down in, which is recorded as `shutdown`. |
 | `delivery` | `string \| null`, optional | What the turn's live `turn.completed` carried as `delivery`, written under `keywork serve` since contract 1.41: the id of the delivery a completed turn of a creature's conversation, thread or project thread made, or `null` when it made none. Absent wherever that event carries none. |
 
 While a turn runs under `keywork serve`, a `custom` entry with `customType: "turn_progress"` says
@@ -2230,10 +2260,12 @@ before the edit (empty for a tool result). A client places a forgotten prompt at
 `edits` alone.
 
 `GET /sessions/{id}` also says how each turn ended, in `outcomes`, each `{ index, entryId,
-outcome, error?, delivery? }`: `messages[index]` is the turn's prompt, `entryId` its entry, `outcome` the
+outcome, error?, madeWay?, delivery? }`: `messages[index]` is the turn's prompt, `entryId` its entry, `outcome` the
 `turn_facts` outcome, `error` a failed turn's message and `delivery`, on a completed turn, the
 `turn_facts` delivery (since contract 1.41), so a client that replays a transcript from here puts it
-on the turn's replayed `turn.completed` as the live event had it. A turn the engine died in reads as `shutdown` the next time the session is read, so a client can
+on the turn's replayed `turn.completed` as the live event had it. An interrupted turn carries
+`madeWay: true` when its live `turn.interrupted` did (since contract 1.49), so a transcript read
+again does not show work that only made way for a steered prompt as stopped. A turn the engine died in reads as `shutdown` the next time the session is read, so a client can
 mark it interrupted and offer it again: its prompt with no reply and no `turn_facts`, or, since
 contract 1.41, a turn with a `turn_progress` and no `turn_facts`, whose every message, tool call
 and tool result up to the moment it stopped is in `messages`. What the turn had written before it

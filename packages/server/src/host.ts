@@ -125,6 +125,7 @@ export interface SessionDetail extends SessionSummary {
   reports: readonly ReportMark[];
   verdicts: readonly VerdictMark[];
   outcomes: readonly OutcomeMark[];
+  queued?: readonly QueuedPrompt[];
   asOf: number;
   parentSession?: string;
   forkedFrom?: ForkOrigin;

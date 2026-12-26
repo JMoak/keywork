@@ -1076,6 +1076,27 @@ describe("Agent turn queue", () => {
     expect(agent.busy()).toBe(false);
   });
 
+  it("tells a turn only a steer cut short as having made way, and one he stopped as well as interrupted", async () => {
+    let calls = 0;
+    const provider: Provider = {
+      name: "hangs-twice",
+      stream: (request) =>
+        calls++ < 2 ? hangUntilAborted(request.signal) : streamOf(textTurn("ok")),
+    };
+    const agent = new Agent({ provider });
+    const madeWay: boolean[] = [];
+    agent.bus.on("turn.interrupted", (ending) => madeWay.push(ending.madeWay === true));
+
+    const first = agent.send("one");
+    const second = agent.send("two", { behavior: "steer" });
+    await first;
+    const third = agent.send("three", { behavior: "steer" });
+    agent.interrupt();
+    await Promise.all([second, third]);
+
+    expect(madeWay).toEqual([true, false]);
+  });
+
   it("runs steers ahead of queued prompts, in the order they were steered", async () => {
     const prompts: string[] = [];
     const provider: Provider = {

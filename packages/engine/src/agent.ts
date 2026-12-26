@@ -152,6 +152,7 @@ export interface DelegatedOutcome {
   usage: Usage;
   spent?: Usage;
   interrupted: boolean;
+  madeWay?: true;
   history?: readonly Message[];
   failure?: Error;
 }
@@ -257,6 +258,7 @@ export class Agent {
   private totals: Usage = { inputTokens: 0, outputTokens: 0 };
   private costTotals: CostRollup = emptyCostRollup();
   private active: AbortController | undefined;
+  private steeredAway: AbortController | undefined;
   private makeWay: (() => void) | undefined;
   private engineCalls: Promise<unknown> = Promise.resolve();
   private holding = false;
@@ -470,7 +472,7 @@ export class Agent {
   }
 
   private makeWayForSteer(): void {
-    if (this.makeWay === undefined) this.active?.abort();
+    if (this.makeWay === undefined) this.steeredAway?.abort();
     else this.makeWay();
   }
 
@@ -547,11 +549,14 @@ export class Agent {
     images: readonly ImagePart[] = [],
   ): Promise<Message> {
     const controller = new AbortController();
+    const steeredAway = new AbortController();
     this.active = controller;
+    this.steeredAway = steeredAway;
     this.origin = origin;
     const forwardAbort = () => controller.abort();
     if (signal?.aborted) controller.abort();
     signal?.addEventListener("abort", forwardAbort, { once: true });
+    const cut = AbortSignal.any([controller.signal, steeredAway.signal]);
     try {
       this.checkpointed = false;
       this.guard?.beforeTurn?.();
@@ -569,8 +574,8 @@ export class Agent {
         ...shownAs(images),
       });
       return await (this.turns === undefined
-        ? this.runUntilFinalMessage(controller.signal)
-        : this.runDelegatedTurn(this.turns, { userText, images, signal: controller.signal }));
+        ? this.runUntilFinalMessage(cut)
+        : this.runDelegatedTurn(this.turns, { userText, images, signal: cut }));
     } catch (cause) {
       const error = errorOf(cause);
       this.bus.emit("engine.error", { error });
@@ -578,6 +583,7 @@ export class Agent {
     } finally {
       signal?.removeEventListener("abort", forwardAbort);
       this.active = undefined;
+      this.steeredAway = undefined;
       this.origin = undefined;
       this.asked = undefined;
       await this.settleThenDrain();
@@ -646,7 +652,7 @@ export class Agent {
       this.settleOrphanedToolCalls(outcome.message);
       throw outcome.failure;
     }
-    if (outcome.interrupted) return this.finishInterrupted(outcome.message);
+    if (outcome.interrupted) return this.finishInterrupted(outcome.message, outcome.madeWay);
     return this.finishCompleted({ ...outcome, interrupted: false });
   }
 
@@ -738,10 +744,19 @@ export class Agent {
     return turn.message;
   }
 
-  private finishInterrupted(message: Message): Message {
+  private finishInterrupted(message: Message, madeWay = this.wasSteeredAway()): Message {
     this.settleOrphanedToolCalls(message);
-    this.bus.emit("turn.interrupted", { message });
+    const onlyMadeWay = madeWay && !this.wasStopped();
+    this.bus.emit("turn.interrupted", { message, ...(onlyMadeWay && { madeWay: true }) });
     return message;
+  }
+
+  private wasSteeredAway(): boolean {
+    return this.steeredAway?.signal.aborted === true;
+  }
+
+  private wasStopped(): boolean {
+    return this.active?.signal.aborted === true;
   }
 
   private finishDeclined(turn: AssistantTurn): Promise<Message> {

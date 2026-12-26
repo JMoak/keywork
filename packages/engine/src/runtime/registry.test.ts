@@ -102,6 +102,25 @@ describe("shared runtime installation consumers", () => {
     ).toBe("active-work");
   });
 
+  it("defers only for a strictly newer engine on the same contract, and names it", () => {
+    const compatible = { ...keywork, compatibility: "contract" as const };
+    registry.install(runtime, compatible, { now });
+    const running = { now, runtimeRunning: true };
+    const offered = (version: string, sha256: string) =>
+      registry.selectInstallation(
+        { ...runtime, version, sha256 },
+        { ...compatible, version },
+        running,
+      );
+    expect(offered("0.2.1", "b".repeat(64))).toEqual({
+      runtime,
+      deferred: { version: "0.2.1", reason: "runtime-running" },
+    });
+    expect(offered(runtime.version, runtime.sha256)).toEqual({ runtime });
+    expect(offered("0.1.9", "c".repeat(64))).toEqual({ runtime });
+    expect(registry.runtime()).toEqual(runtime);
+  });
+
   it("never downgrades a selected artifact for an older compatible bundle", () => {
     const newer = { ...runtime, version: "0.3.0", sha256: "b".repeat(64) };
     registry.install(

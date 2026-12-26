@@ -179,6 +179,26 @@ describe("a conversation with the keeper's own Claude", () => {
     expect(seat.shim.starts()).toHaveLength(1);
   });
 
+  it("tells a turn that only made way for what the keeper added apart from one he stopped", async () => {
+    const seat = seated([
+      [
+        { say: "Working." },
+        { usage: [1, 0, 1] },
+        { until: "steered" },
+        { say: "Half." },
+        { until: "stopped" },
+      ],
+    ]);
+    const turn = seat.agent.send("work");
+    await vi.waitUntil(() => seat.streamed().includes("Working."), patiently);
+    const steered = seat.agent.send("be quick", { behavior: "steer" });
+    await vi.waitUntil(() => seat.streamed().includes("Half."), patiently);
+    seat.agent.interrupt();
+    await Promise.all([turn, steered]);
+
+    expect(seat.madeWay).toEqual([true, false]);
+  });
+
   it("hands over pictures sent without a word as they are, also into the work under way", async () => {
     const seat = seated([
       [{ say: "Working." }, { usage: [1, 0, 1] }, { until: "steered" }, { say: "Seen." }],
@@ -224,6 +244,15 @@ describe("a conversation with the keeper's own Claude", () => {
     });
     await seat.agent.send("one");
     await vi.waitUntil(() => seat.shim.turns() === 2, patiently);
+    await seat.agent.send("two");
+    expect(seat.streamed()).toBe("One.By myself.Two.");
+  });
+
+  it("answers the keeper's words after a turn the program had begun by itself and not yet told of", async () => {
+    const seat = seated([[{ say: "One." }], [{ say: "By myself." }], [{ say: "Two." }]], {
+      script: { goesOnByItselfAfter: 1, saysItWentOn: "once spoken to" },
+    });
+    await seat.agent.send("one");
     await seat.agent.send("two");
     expect(seat.streamed()).toBe("One.By myself.Two.");
   });
@@ -395,14 +424,16 @@ function seated(
   agent.bus.on("turn.delta", ({ delta }) => {
     if (delta.type === "text") streamed += delta.text;
   });
-  agent.bus.on("turn.interrupted", () => {
+  agent.bus.on("turn.interrupted", ({ madeWay }) => {
     seat.interruptions += 1;
+    seat.madeWay.push(madeWay === true);
   });
   const seat = {
     agent,
     conversations,
     shim,
     interruptions: 0,
+    madeWay: [] as boolean[],
     answer: async (_signal?: AbortSignal, _call?: ToolCallPart): Promise<Confirmation> => true,
     goOn: async (_why: string, _stillUnheard: () => boolean): Promise<void> => undefined,
     /** Opens a turn as a session does, once the agent is idle; settles when that turn is over. */

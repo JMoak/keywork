@@ -1525,6 +1525,7 @@ class LiveSessions {
       live: child !== undefined,
       messages,
       ...store.messageMarks(child?.agent.busy() === true),
+      ...(child !== undefined && { queued: child.agent.queued() }),
       asOf: this.options.log.latestId(),
       ...parentSessionOf(store),
       ...conversationFactsOf(store),
@@ -2235,6 +2236,7 @@ class LiveSession {
   private completedFacts: JournaledTurnFacts | undefined;
   private turnDelivery: { prompt: string; delivery: string | null } | undefined;
   private turnOutcome: ThreadOutcome = "completed";
+  private turnMadeWay = false;
   private turnFailure: string | undefined;
   private followedRequest: string | undefined;
   private closing = false;
@@ -2688,6 +2690,7 @@ class LiveSession {
       live: true,
       messages: this.agent.history(),
       ...this.store.messageMarks(this.agent.busy()),
+      queued: this.agent.queued(),
       asOf,
       ...parentSessionOf(this.store),
       ...conversationFactsOf(this.store),
@@ -3017,7 +3020,8 @@ class LiveSession {
           ? { outcome: "failed" }
           : { outcome: "failed", error: this.turnFailure };
       case "interrupted":
-        return { outcome: this.closing ? "shutdown" : "interrupted" };
+        if (this.closing) return { outcome: "shutdown" };
+        return { outcome: "interrupted", ...(this.turnMadeWay && { madeWay: true }) };
       default:
         return { outcome: "completed" };
     }
@@ -3231,8 +3235,10 @@ class LiveSession {
       agent.bus.on("turn.completed", ({ replay }) => {
         if (replay !== true) this.turnOutcome = "completed";
       }),
-      agent.bus.on("turn.interrupted", ({ replay }) => {
-        if (replay !== true) this.turnOutcome = "interrupted";
+      agent.bus.on("turn.interrupted", ({ replay, madeWay }) => {
+        if (replay === true) return;
+        this.turnOutcome = "interrupted";
+        this.turnMadeWay = madeWay === true;
       }),
     ];
     return () => {

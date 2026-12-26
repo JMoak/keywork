@@ -178,25 +178,47 @@
         "outputTokens": "number"
       }
     },
-    "turn.interrupted": {
-      "message": {
-        "parts": [
-          {
-            "text": "string",
-            "type": "'text'"
-          },
-          {
-            "arguments": {
-              "command": "string"
+    "turn.interrupted": [
+      {
+        "message": {
+          "parts": [
+            {
+              "text": "string",
+              "type": "'text'"
             },
-            "callId": "string",
-            "name": "string",
-            "type": "'tool-call'"
-          }
-        ],
-        "role": "string"
+            {
+              "arguments": {
+                "command": "string"
+              },
+              "callId": "string",
+              "name": "string",
+              "type": "'tool-call'"
+            }
+          ],
+          "role": "string"
+        }
+      },
+      {
+        "madeWay": "boolean",
+        "message": {
+          "parts": [
+            {
+              "text": "string",
+              "type": "'text'"
+            },
+            {
+              "arguments": {
+                "command": "string"
+              },
+              "callId": "string",
+              "name": "string",
+              "type": "'tool-call'"
+            }
+          ],
+          "role": "string"
+        }
       }
-    },
+    ],
     "turn.waiting": {
       "attempt": "number",
       "reason": "string",

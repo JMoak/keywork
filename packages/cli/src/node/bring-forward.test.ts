@@ -146,6 +146,146 @@ describe("bringing the engine forward", () => {
   });
 });
 
+describe("a newer engine on the same contract", () => {
+  beforeEach(() => {
+    next = engine("0.16.2", "1.42");
+  });
+
+  it("takes over, and a product that speaks the contract stays", async () => {
+    speaksTheContract("keywork:b", "keywork");
+    const answer = await bringForward(forward());
+    expect(answer).toMatchObject({
+      kind: "brought-forward",
+      from: { version: "0.16.1", contract: "1.42" },
+      to: { version: "0.16.2", contract: "1.42" },
+      left: [],
+    });
+    expect(did).toEqual(["stage", "stop", "activate 0.16.2"]);
+    expect(registry.runtime()).toEqual(next);
+    expect(registry.consumers().map(({ id }) => id)).toEqual(["keywork:b", "stead:a"]);
+    expect(readFileSync(history(), "utf8")).toBe("as the old engine left it\n");
+    const { copy } = answer as { copy: string };
+    expect(readFileSync(join(copy, "state", "home", "history.jsonl"), "utf8")).toBe(
+      "as the old engine left it\n",
+    );
+  });
+
+  it("lets go of a product registered for exactly the old version, and names it", async () => {
+    expect(await bringForward(forward())).toMatchObject({
+      kind: "brought-forward",
+      left: [{ product: "keywork", version: "0.16.1" }],
+    });
+    expect(registry.consumers().map(({ id }) => id)).toEqual(["stead:a"]);
+  });
+
+  it("goes back to the old engine, with its state and its products, when it fails after it was selected", async () => {
+    speaksTheContract("keywork:b", "keywork");
+    const before = registry.consumers();
+    const failing = forward({
+      activate: async (runtime) => {
+        did.push("activate");
+        select(runtime);
+        writeFileSync(history(), "half changed\n");
+        writeFileSync(join(paths.userState, "new.json"), "{}");
+        throw new Error("the service did not start");
+      },
+    });
+    await expect(bringForward(failing)).rejects.toMatchObject({
+      code: "went-back",
+      message: expect.stringContaining("0.16.1 runs again with everything as it was"),
+    });
+    expect(did).toEqual(["stage", "stop", "activate", "stop", "start 0.16.1"]);
+    expect(readFileSync(history(), "utf8")).toBe("as the old engine left it\n");
+    expect(existsSync(join(paths.userState, "new.json"))).toBe(false);
+    expect(registry.runtime()).toEqual(old);
+    expect(registry.consumers()).toEqual(before);
+    expect(registry.pendingInstallation()).toBeUndefined();
+  });
+
+  it("goes back when the newer engine stops by itself before its folders answer", async () => {
+    const stopping = forward({
+      activate: async (runtime) => {
+        did.push("activate");
+        select(runtime);
+        stopped(runtime, "it could not read what the old engine saved");
+      },
+    });
+    await expect(bringForward(stopping)).rejects.toMatchObject({
+      code: "went-back",
+      message: expect.stringContaining("it could not read what the old engine saved"),
+    });
+    expect(registry.runtime()).toEqual(old);
+    expect(did.at(-1)).toBe("start 0.16.1");
+  });
+
+  it("changes nothing while a window is open on the engine", async () => {
+    registry.attach(
+      {
+        ...exactly(old),
+        compatibility: "contract",
+        id: "window",
+        product: "stead",
+        workspace: "home",
+        pid: 1,
+        expiresAt: clock.now() + 10_000,
+      },
+      clock.now(),
+    );
+    await expect(bringForward(forward())).rejects.toMatchObject({ code: "active-clients" });
+    expect(did).toEqual([]);
+    expect(registry.runtime()).toEqual(old);
+    expect(existsSync(paths.backups)).toBe(false);
+  });
+
+  it("changes nothing while an older console holds a folder open", async () => {
+    const held = forward({ consoleOpen: () => true });
+    await expect(bringForward(held)).rejects.toMatchObject({
+      code: "active-clients",
+      message: expect.stringContaining("keywork still has a window on the engine"),
+    });
+    expect(did).toEqual([]);
+    expect(registry.runtime()).toEqual(old);
+  });
+
+  it("is said beforehand with both engines on the one contract, and changes nothing", async () => {
+    expect(await forwardOutlook(forward())).toEqual({
+      kind: "needed",
+      from: { version: "0.16.1", contract: "1.42" },
+      to: { version: "0.16.2", contract: "1.42" },
+      open: [],
+      working: [],
+      serves: 1,
+    });
+    expect(did).toEqual([]);
+    expect(registry.runtime()).toEqual(old);
+    expect(existsSync(paths.backups)).toBe(false);
+  });
+
+  it.each(["0.16.1", "0.16.0", "0.9.9"])(
+    "never takes over for %s, which is not newer",
+    async (version) => {
+      next = engine(version, "1.42");
+      expect(await forwardOutlook(forward())).toEqual({
+        kind: "not-needed",
+        runtime: { version: "0.16.1", contract: "1.42" },
+      });
+      await bringForward(forward());
+      expect(did).toEqual(["install"]);
+      expect(registry.runtime()).toEqual(old);
+      expect(existsSync(paths.backups)).toBe(false);
+    },
+  );
+
+  it("is not in the way of an engine whose version cannot be put in order, as before", async () => {
+    next = engine("0.16.2-local.1", "1.42");
+    expect(await forwardOutlook(forward())).toEqual({
+      kind: "not-needed",
+      runtime: { version: "0.16.1", contract: "1.42" },
+    });
+    expect(did).toEqual([]);
+  });
+});
+
 describe("what bringing it forward would mean", () => {
   it("names both engines, who is open and what is at work, and changes nothing", async () => {
     const asked = forward({ working: async () => ["C:/work/tea-shop"], consoleOpen: () => true });
@@ -274,6 +414,23 @@ function serving(runtime: ManagedRuntime, folders: readonly string[]): void {
       url: "http://127.0.0.1:1",
     })),
   } as unknown as NodeFile);
+}
+
+function stopped(runtime: ManagedRuntime, reason: string): void {
+  nodeFileStore(paths.nodeFile).write({
+    schema: 1,
+    state: "stopped",
+    version: runtime.version,
+    contract: runtime.contract,
+    pid: null,
+    workspaces: [],
+    stopped: { at: "2026-12-23T00:00:00.000Z", reason, item: null },
+  } as unknown as NodeFile);
+}
+
+function speaksTheContract(id: string, product: "keywork" | "stead"): void {
+  const consumer = { ...exactly(old), compatibility: "contract" as const, id, product };
+  registry.install(old, { ...consumer, installedAt: 1 });
 }
 
 function exactly({ version, contract }: ManagedRuntime) {

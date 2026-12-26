@@ -432,6 +432,208 @@ describe("product runtime lifecycle", () => {
     expect((await inspect()).runtime).toEqual(artifact);
   });
 
+  it("stores a newer engine on the same contract, says that it waits, and brings it forward when asked", async () => {
+    await compatibleInstall();
+    await compatibleInstall("stead", "b");
+    const home = prepareManagedHome(root);
+    const config = nodePaths(root).config;
+    writeNodeConfig(config, {
+      ...readNodeConfig(config),
+      workspaces: [{ cwd: home, slug: null, home: true }],
+    });
+    const history = join(home, "history.jsonl");
+    writeFileSync(history, "retained\n");
+    const old = artifact;
+    useCandidate("0.3.0");
+    const upgrade = ["--product", "stead", "--installation", "b", "--contract", old.contract];
+
+    expect(await compatibleInstall("stead", "b")).toBe(0);
+    expect(answered()).toMatchObject({
+      kind: "attached",
+      runtime: old,
+      deferred: { version: "0.3.0", reason: "runtime-running" },
+    });
+    expect(await run(["upgrade", "--check", ...upgrade])).toBe(0);
+    expect(answered()).toMatchObject({
+      kind: "needed",
+      from: { version: old.version, contract: old.contract },
+      to: { version: "0.3.0", contract: old.contract },
+      open: [],
+      working: [],
+    });
+    expect(operations).toEqual(["install", "start"]);
+    expect((await inspect()).runtime).toEqual(old);
+
+    expect(await run(["upgrade", ...upgrade])).toBe(0);
+    expect(answered()).toMatchObject({
+      kind: "brought-forward",
+      from: { version: old.version, contract: old.contract },
+      to: { version: "0.3.0", contract: old.contract },
+      left: [],
+    });
+    expect(operations).toEqual(["install", "start", "stop", "uninstall", "install", "start"]);
+    expect((await inspect()).runtime).toEqual(artifact);
+    expect(await requiredManager().program(requiredManager().defaultName)).toBe(artifact.binary);
+    expect((await inspect()).consumers.map(({ id }) => id)).toEqual(["keywork:a", "stead:b"]);
+    expect(readNodeConfig(config).workspaces).toEqual([{ cwd: home, slug: null, home: true }]);
+    expect(readFileSync(history, "utf8")).toBe("retained\n");
+    const { copy } = answered() as { copy: string };
+    expect(readFileSync(join(copy, "state", "home", "history.jsonl"), "utf8")).toBe("retained\n");
+
+    expect(await run(["upgrade", "--check", ...upgrade])).toBe(0);
+    expect(answered()).toEqual({
+      kind: "not-needed",
+      runtime: { version: "0.3.0", contract: old.contract },
+    });
+    expect(await compatibleInstall("stead", "b")).toBe(0);
+    expect(answered().deferred).toBeUndefined();
+  });
+
+  it("brings a newer engine on the same contract forward from a stopped engine too, with a copy", async () => {
+    await compatibleInstall();
+    const old = artifact;
+    expect(await run(["stop"])).toBe(0);
+    useCandidate("0.3.0");
+    const upgrade = ["--installation", "a", "--contract", old.contract];
+    expect(await run(["upgrade", "--check", ...upgrade])).toBe(0);
+    expect(answered()).toMatchObject({
+      kind: "needed",
+      from: { version: old.version },
+      to: { version: "0.3.0" },
+    });
+    expect(await run(["upgrade", ...upgrade])).toBe(0);
+    expect(answered()).toMatchObject({ kind: "brought-forward", from: { version: old.version } });
+    expect(existsSync(answered().copy)).toBe(true);
+    expect((await inspect()).runtime).toEqual(artifact);
+    expect(operations).toEqual([
+      "install",
+      "start",
+      "stop",
+      "stop",
+      "uninstall",
+      "install",
+      "start",
+    ]);
+  });
+
+  it("leaves the engine alone when the one asked for is the same version", async () => {
+    await compatibleInstall();
+    const upgrade = ["--installation", "a", "--contract", artifact.contract];
+    expect(await run(["upgrade", "--check", ...upgrade])).toBe(0);
+    expect(answered()).toEqual({
+      kind: "not-needed",
+      runtime: { version: artifact.version, contract: artifact.contract },
+    });
+    expect(await run(["upgrade", ...upgrade])).toBe(0);
+    expect(answered()).toMatchObject({ kind: "attached", runtime: artifact });
+    expect(answered().deferred).toBeUndefined();
+    expect(operations).toEqual(["install", "start"]);
+    expect(existsSync(nodePaths(root).backups)).toBe(false);
+  });
+
+  it("leaves a newer engine alone when the one asked for is older", async () => {
+    const older = artifact;
+    useCandidate("0.3.0");
+    await compatibleInstall();
+    const selected = artifact;
+    artifact = older;
+    deps.version = older.version;
+    const upgrade = ["--product", "stead", "--installation", "b", "--contract", older.contract];
+    expect(await run(["upgrade", "--check", ...upgrade])).toBe(0);
+    expect(answered()).toEqual({
+      kind: "not-needed",
+      runtime: { version: "0.3.0", contract: older.contract },
+    });
+    expect(await run(["upgrade", ...upgrade])).toBe(0);
+    expect(answered()).toMatchObject({ kind: "attached", runtime: selected });
+    expect(answered().deferred).toBeUndefined();
+    expect((await inspect()).runtime).toEqual(selected);
+    expect(operations).toEqual(["install", "start"]);
+    expect(existsSync(nodePaths(root).backups)).toBe(false);
+  });
+
+  it("goes back to the engine it had, with what it had saved, when a newer one on the same contract does not start", async () => {
+    await compatibleInstall();
+    await compatibleInstall("stead", "b");
+    const history = join(prepareManagedHome(root), "history.jsonl");
+    writeFileSync(history, "retained\n");
+    const old = artifact;
+    const before = (await inspect()).consumers;
+    useCandidate("0.3.0");
+    const manager = requiredManager();
+    const { start } = manager;
+    manager.start = async () => {
+      writeFileSync(history, "written by the newer engine\n");
+      return refused("start failed");
+    };
+    const upgrade = ["--product", "stead", "--installation", "b", "--contract", old.contract];
+    expect(await run(["upgrade", ...upgrade])).toBe(3);
+    expect(JSON.parse(errors.at(-1) ?? "{}")).toMatchObject({
+      kind: "refused",
+      code: "went-back",
+      message: expect.stringContaining(`${old.version} runs again with everything as it was`),
+    });
+    expect((await inspect()).runtime).toEqual(old);
+    expect((await inspect()).pending).toBeUndefined();
+    expect((await inspect()).consumers).toEqual(before);
+    expect(await manager.program(manager.defaultName)).toBe(old.binary);
+    expect((await manager.status(manager.defaultName)).running).toBe(true);
+    expect(readFileSync(history, "utf8")).toBe("retained\n");
+
+    expect(await run(["upgrade", "--check", ...upgrade])).toBe(0);
+    expect(answered()).toMatchObject({ kind: "needed", to: { version: "0.3.0" } });
+    manager.start = start;
+    expect(await run(["upgrade", ...upgrade])).toBe(0);
+    expect((await inspect()).runtime).toEqual(artifact);
+    expect(readFileSync(history, "utf8")).toBe("retained\n");
+  });
+
+  it("refuses the newer engine while a window holds the old one, and takes over once it has let go", async () => {
+    await compatibleInstall("stead", "b");
+    const old = artifact;
+    const window = ["--product", "stead", "--client", "window", "--console", "101"];
+    expect(await run(["client", "attach", folder, ...window, "--contract", old.contract])).toBe(0);
+    useCandidate("0.3.0");
+    const upgrade = ["--product", "stead", "--installation", "b", "--contract", old.contract];
+
+    expect(await compatibleInstall("stead", "b")).toBe(0);
+    expect(answered().deferred).toEqual({ version: "0.3.0", reason: "active-clients" });
+    expect(await run(["upgrade", "--check", ...upgrade])).toBe(0);
+    expect(answered()).toMatchObject({ kind: "needed", open: ["stead"] });
+    expect(await run(["upgrade", ...upgrade])).toBe(3);
+    expect(JSON.parse(errors.at(-1) ?? "{}")).toMatchObject({
+      kind: "refused",
+      code: "active-clients",
+      recovery: "close-clients",
+    });
+    expect(operations).toEqual(["install", "start"]);
+    expect((await inspect()).runtime).toEqual(old);
+    expect(existsSync(nodePaths(root).backups)).toBe(false);
+
+    expect(await run(["client", "detach", "--client", "window"])).toBe(0);
+    expect(await run(["upgrade", ...upgrade])).toBe(0);
+    expect(answered()).toMatchObject({ kind: "brought-forward", to: { version: "0.3.0" } });
+    expect((await inspect()).runtime).toEqual(artifact);
+  });
+
+  it("lets go of a product registered for exactly the old version when the newer engine takes over, and names it", async () => {
+    await install();
+    const old = artifact;
+    useCandidate("0.3.0");
+    const upgrade = ["--product", "stead", "--installation", "b", "--contract", old.contract];
+    expect(await compatibleInstall("stead", "b")).toBe(0);
+    expect(answered().deferred).toEqual({ version: "0.3.0", reason: "consumer-conflict" });
+    expect(await run(["upgrade", "--check", ...upgrade])).toBe(0);
+    expect(answered()).toMatchObject({ kind: "needed", to: { version: "0.3.0" } });
+    expect(await run(["upgrade", ...upgrade])).toBe(0);
+    expect(answered()).toMatchObject({
+      kind: "brought-forward",
+      left: [{ product: "keywork", version: old.version }],
+    });
+    expect((await inspect()).runtime).toEqual(artifact);
+    expect((await inspect()).consumers.map(({ id }) => id)).toEqual(["stead:b"]);
+  });
+
   it("upgrades a retained home only after explicit workspace removal and preserves its files", async () => {
     await install();
     await run(["consumer", "install", "--product", "stead", "--installation", "b"]);
@@ -550,6 +752,10 @@ function useCandidate(version: string): void {
   };
   deps.version = version;
   deps.launch = { program: binary, args: [] };
+}
+
+function answered() {
+  return JSON.parse(out.at(-1) ?? "{}");
 }
 
 function requiredManager(): ServiceManager {

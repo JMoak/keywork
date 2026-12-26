@@ -29,6 +29,7 @@ export class TurnScribe {
   private readonly lettingGo = new AbortController();
   private readonly stopped: AbortSignal;
   private makingWay = false;
+  private programEnded = false;
   private stepsTaken = 0;
 
   constructor(
@@ -194,6 +195,7 @@ export class TurnScribe {
 
   async ended(ending: VendorEnding): Promise<void> {
     if (this.concluded) return;
+    this.programEnded = true;
     this.lettingGo.abort();
     await Promise.allSettled(this.engineRuns);
     for (const id of [...this.helpers]) this.helperFinished(id, ending.outcome, nothingSpent);
@@ -287,11 +289,12 @@ export class TurnScribe {
   }
 
   private yieldWhenQuiet(): void {
+    if (!this.makingWay || this.programEnded) return;
     const quiet = this.steps.length === 0 && this.open.parts.length === 0;
-    if (this.makingWay && quiet) this.conclude({ interrupted: true });
+    if (quiet) this.conclude({ interrupted: true, madeWay: true });
   }
 
-  private conclude(ending: { interrupted: boolean; failure?: Error }): void {
+  private conclude(ending: Pick<DelegatedOutcome, "interrupted" | "madeWay" | "failure">): void {
     if (this.concluded) return;
     this.concluded = true;
     this.settle({

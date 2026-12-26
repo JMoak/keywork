@@ -139,7 +139,12 @@ function asked(id: unknown, request: Json): void {
   const { usageAfterMs } = script();
   if (subtype === "get_usage" && usageAfterMs !== undefined) setTimeout(answer, usageAfterMs);
   else answer();
-  if (subtype === "interrupt" && script().deaf !== true) turn?.stop.abort();
+  if (subtype === "interrupt" && script().deaf !== true) void endTurn(turn);
+}
+
+async function endTurn(stopped: Turn | undefined): Promise<void> {
+  if (script().endsAStoppedTurn === "once its answer was read") await request("heard_so_far", {});
+  stopped?.stop.abort();
 }
 
 function refusalOf({ subtype, mode: wanted }: Json): string | undefined {
@@ -273,6 +278,7 @@ async function takeTurn(): Promise<void> {
   const steps = script().turns[turnsTaken() - 1] ?? [{ say: "ok" }];
   turn = { stop: new AbortController(), lastWords: "" };
   await meetLentServers();
+  if (next === byItself && script().saysItWentOn === "once spoken to") await spokenTo(turn);
   tell({
     type: "system",
     subtype: "init",
@@ -283,7 +289,7 @@ async function takeTurn(): Promise<void> {
     permissionMode: mode,
     apiKeySource: script().paysWithKey ?? "none",
   });
-  if (next !== byItself) replay(next);
+  if (next !== byItself && script().beginsATurn !== "without a replay") replay(next);
   await perform(steps, turn);
   turn = undefined;
   if (queue.length === 0 && script().goesOnByItselfAfter === turnsTaken()) {
@@ -678,14 +684,17 @@ function leave(code: number, stderr: string | undefined): Promise<never> {
 async function steered(): Promise<void> {
   const ours = turn;
   if (ours === undefined) return;
-  if (queue.length === 0) {
-    await new Promise<void>((done) => {
-      ours.onSteer = done;
-    });
-  }
+  await spokenTo(ours);
   const way = script().takesUpSteering;
   if (way === "in a turn of its own") return;
   for (const taken of queue.splice(0)) if (way !== "without a replay") replay(taken);
+}
+
+function spokenTo(ours: Turn): Promise<void> {
+  if (queue.length > 0) return Promise.resolve();
+  return new Promise((heard) => {
+    ours.onSteer = heard;
+  });
 }
 
 function request(subtype: string, params: Json): Promise<Json> {

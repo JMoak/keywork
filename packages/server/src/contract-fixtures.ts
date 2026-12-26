@@ -467,7 +467,7 @@ const samples: Samples = {
     },
   ],
   "turn.completed": [{ message, usage, delivery: "3f9c0a1b2c3d4e5f" }],
-  "turn.interrupted": [{ message }],
+  "turn.interrupted": [{ message }, { message, madeWay: true }],
   "turn.waiting": [{ reason: "rate-limited", until: "2026-11-06T10:00:02.000Z", attempt: 2 }],
   "turn.resumed": [{ attempt: 2 }],
   "queue.changed": [

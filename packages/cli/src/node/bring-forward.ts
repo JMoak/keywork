@@ -7,7 +7,7 @@ import {
   type RuntimeRegistry,
   type RuntimeRequirement,
   type RuntimeVersion,
-  runtimeSatisfies,
+  sameRuntime,
 } from "@keywork/engine";
 import { type NodeFile, nodeFileStore } from "./node-file.ts";
 import type { NodePaths } from "./paths.ts";
@@ -66,9 +66,11 @@ export async function forwardOutlook(forward: Forward): Promise<ForwardOutlook> 
 }
 
 /**
- * Replaces an engine on another contract in one step the keeper agreed to. Nothing is stopped before
- * the new engine is checked and stored, and the old one comes back, with its state as it was, when
- * the new one does not answer for every folder the old one answered for.
+ * Replaces an older engine, on another contract or on the same one, in one step the keeper agreed
+ * to. Nothing is stopped before the new engine is checked and stored, and the old one comes back,
+ * with its state as it was, when the new one does not answer for every folder the old one answered
+ * for. The state is copied for the same contract too: a newer engine may write what the older one
+ * never wrote, and going back needs what was there before.
  */
 export async function bringForward(forward: Forward): Promise<unknown> {
   const { registry, paths, steps, consumer } = forward;
@@ -133,11 +135,31 @@ async function wentBack(forward: Forward, { old, consumers, copy, cause }: Undoi
   );
 }
 
+/**
+ * The selected engine, when the one asked for is strictly newer. A newer engine on the same contract
+ * counts as much as one on another: an installation leaves the older one running, and only this
+ * takes over from it. The same version, or an older one, never does.
+ */
 function standingInTheWay({ registry, requirement }: Forward): ManagedRuntime | undefined {
   if (registry.pendingInstallation() !== undefined) return undefined;
   const current = registry.runtime();
-  if (current === undefined || runtimeSatisfies(current, requirement)) return undefined;
+  if (current === undefined || sameRuntime(current, requirement)) return undefined;
+  if (current.contract === requirement.contract && !comparable(current, requirement)) {
+    return undefined;
+  }
   return newerRuntime(requirement.version, current.version) ? current : undefined;
+}
+
+// On the same contract an engine whose version cannot be put in order, such as one built from a
+// checkout, was never in the way of the one asked for, and it stays so. On another contract such a
+// version is refused, as before.
+function comparable(current: ManagedRuntime, requirement: RuntimeRequirement): boolean {
+  try {
+    newerRuntime(requirement.version, current.version);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function openProducts({ registry, steps }: Forward): string[] {

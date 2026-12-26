@@ -130,7 +130,7 @@ class ClaudeLink implements OutsideLink {
   private readonly asks: Asks;
   private readonly modeNotHad: ModeNotHad;
   private readonly ending = new AbortController();
-  private readonly unheard = new Set<string>();
+  private readonly unheard = new Map<string, WordsSent>();
   private run: Greeted | undefined;
   private settings: TurnSettings;
   private known: boolean;
@@ -198,17 +198,13 @@ class ClaudeLink implements OutsideLink {
       return;
     }
     active.begun = true;
-    const uuid = crypto.randomUUID();
-    if (busyByItself) this.unheard.add(uuid);
-    this.program().send(userMessage(words, uuid));
+    this.sendUnheard(words, busyByItself ? "into work under way" : "to begin a turn");
   }
 
   async steer(words: OutsideWords): Promise<boolean> {
     if (this.active?.begun !== true || this.active.stopped) return false;
     this.active.attended = true;
-    const uuid = crypto.randomUUID();
-    this.unheard.add(uuid);
-    this.program().send(userMessage(words, uuid));
+    this.sendUnheard(words, "into work under way");
     return true;
   }
 
@@ -218,7 +214,7 @@ class ClaudeLink implements OutsideLink {
     active.stop();
     if (active.begun) {
       const answer = fieldsOf(await this.run?.peer.request("interrupt", {}));
-      const waiting = listIn(answer, "still_queued").length > 0 || this.unheard.size > 0;
+      const waiting = listIn(answer, "still_queued").length > 0 || this.wordsWaitBehindWork();
       if (waiting) throw new Error("it would go on with what was said after");
     }
     await active.ended;
@@ -232,6 +228,18 @@ class ClaudeLink implements OutsideLink {
   async kill(): Promise<void> {
     this.ending.abort();
     await this.run?.program.kill();
+  }
+
+  // Claude may have begun a turn of its own that it has not told of yet, so only its replay of these
+  // words says that the next result answers them.
+  private sendUnheard(words: OutsideWords, sent: WordsSent): void {
+    const uuid = crypto.randomUUID();
+    this.unheard.set(uuid, sent);
+    this.program().send(userMessage(words, uuid));
+  }
+
+  private wordsWaitBehindWork(): boolean {
+    return [...this.unheard.values()].includes("into work under way");
   }
 
   private program(): Greeted["program"] {
@@ -430,6 +438,8 @@ class ClaudeLink implements OutsideLink {
     if (plan !== undefined) this.opening.planRead(plan);
   }
 }
+
+type WordsSent = "to begin a turn" | "into work under way";
 
 const nextTurnBeginsWithinMs = 2_000;
 

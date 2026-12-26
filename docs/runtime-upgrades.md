@@ -29,8 +29,29 @@ installation returns the actual selected `runtime`; a newer candidate may also r
 legacy or incompatible consumers, and protected work. The app remains usable on the selected
 compatible engine. There is no second engine and no background activation queue.
 
-To activate a newer same-contract engine, finish work and close attached apps. Allow up to
-30 seconds for disconnected client leases to expire, then explicitly stop the runtime:
+`deferred` is answered only for a strictly newer engine with the same contract. That engine is
+verified and stored by then, and it waits: installing again never makes a running engine give
+way. `keywork node upgrade` with the same product, installation and contract brings it forward
+in one step the keeper agrees to, as described under
+[Bringing a newer engine forward](#bringing-a-newer-engine-forward). An installation that
+answers without `deferred` left nothing waiting.
+
+The reason is the first thing that kept the installation from replacing the engine. They are
+looked for in this order, so an earlier one can hide a later one:
+
+| `deferred.reason` | What was found | What `node upgrade` does about it |
+|---|---|---|
+| `consumer-conflict` | Another product is registered for exactly the old version. | Lets go of it and names it in `left`. |
+| `active-clients` | A window holds a lease on the engine. | Refuses with `active-clients` until it is closed. |
+| `runtime-running` | The engine is running. | Stops it and starts the newer one. |
+| `active-work` | A console from before client leases holds a folder. | Refuses with `active-clients` until it is closed. |
+
+`node upgrade --check` names every product with a window open, whichever reason was given, so
+it is the answer to go by. It does not say which products would be let go.
+
+A newer same-contract engine can also be activated by hand, which makes no copy of the saved
+state and has no way back. Finish work and close attached apps. Allow up to 30 seconds for
+disconnected client leases to expire, then explicitly stop the runtime:
 
 ```sh
 keywork node stop --json
@@ -59,29 +80,37 @@ Wire-contract equality alone is not permission to change storage incompatibly: o
 bootstraps still perform lifecycle mutations. A future breaking lifecycle format needs a
 new capability or delegation to the selected engine, with an explicit migration policy.
 
-## Different contracts
+## Bringing a newer engine forward
 
-An app whose bundled engine is newer brings the shared engine forward itself, in one step the
-keeper agrees to. It asks first what that would mean, which changes nothing:
+An app whose bundled engine is strictly newer than the selected one brings the shared engine
+forward itself, in one step the keeper agrees to. The step is the same whether the newer engine
+speaks another contract or the same one. An engine of the same version never takes over, and
+neither does an older one. The app asks first what the step would mean, which changes nothing:
 
 ```sh
 keywork node upgrade --check --product stead --installation "STEAD_INSTALLATION_ID" --contract <contract> --json
 ```
 
-`not-needed` means the ordinary consumer installation is enough. `needed` names both engines
-(`from`, `to`), the products with a window `open` on the old one, the folders where a
-conversation is `working` this moment, and how many folders the engine `serves`. The app says
-this in its own words and asks once. The same command without `--check` then does it:
+`not-needed` means there is nothing to bring forward, and the ordinary consumer installation is
+the next step. `needed` names both engines (`from`, `to`), the products with a window `open` on
+the old one, the folders where a conversation is `working` this moment, and how many folders
+the engine `serves`. When `from` and `to` name the same contract, the products that speak that
+contract stay registered. The app says this in its own words and asks once. The same command
+without `--check` then does it:
 
-1. It refuses with `active-clients` while a window is open, and changes nothing.
+1. It refuses with `active-clients` while a window is open, and changes nothing. A window on
+   the same contract may hold a lease of its own on the old engine; it lets go of it first with
+   `keywork node client detach`.
 2. It checks that the disk has room, then verifies and stores the new engine. Nothing has
    stopped yet.
 3. It stops the old engine and every process it recorded. Work under way ends as it does at
    any stop, and a question that waits keeps waiting.
 4. It copies the saved state to `.keywork/backups/before-<version>`, without the engines, the
-   logs and earlier copies.
-5. It lets go of products registered on the old contract, which it names in `left`. Each
-   registers again once it is updated. Served folders stay on the list.
+   logs and earlier copies. It does so for the same contract too: a newer engine may write what
+   the older one never wrote, and going back needs what was there before.
+5. It lets go of the products the new engine cannot serve, which it names in `left`: those on
+   another contract, and those registered for exactly the old version. Each registers again
+   once it is updated. Served folders stay on the list.
 6. It registers and starts the new engine, and waits up to 90 seconds until every folder the old
    engine answered for answers again.
 

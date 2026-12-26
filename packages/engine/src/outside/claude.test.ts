@@ -491,6 +491,18 @@ describe("helpers and work left running", () => {
   });
 });
 
+describe("a stop", () => {
+  it("interrupts a program at rest that has not yet replayed the keeper's words, and does not end it", async () => {
+    const world = await opened([[{ until: "stopped" }]], {
+      script: { beginsATurn: "without a replay", endsAStoppedTurn: "once its answer was read" },
+    });
+    await world.link.say({ text: "work", images: [] }, {});
+    await world.link.interrupt();
+    expect(world.endings).toEqual([{ outcome: "interrupted" }]);
+    expect(world.gone).toEqual([]);
+  });
+});
+
 describe("the creature's own tools", () => {
   it.each(["in its config", "in the greeting"] as const)(
     "reach the program over the pipe they share, named %s, and are the engine's to decide about",

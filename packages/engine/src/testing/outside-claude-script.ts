@@ -12,9 +12,12 @@ export interface ClaudeScript {
   readonly deaf?: true;
   readonly staysAfterGoodbye?: true;
   readonly lostSessionSaid?: "in a result" | "on stderr";
+  readonly beginsATurn?: "without a replay";
   readonly takesUpSteering?: "in a turn of its own" | "without a replay";
   readonly keepsQueueAtStop?: true;
+  readonly endsAStoppedTurn?: "once its answer was read";
   readonly goesOnByItselfAfter?: number;
+  readonly saysItWentOn?: "once spoken to";
   readonly hearsOfLentTools?: "in its config" | "in the greeting" | "nowhere";
   readonly forbidsBypass?: true;
 }

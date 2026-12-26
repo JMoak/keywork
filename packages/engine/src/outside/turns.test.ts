@@ -600,6 +600,21 @@ describe("the life of the program", () => {
     expect(shape(seat.agent.history()).at(-1)).toBe("assistant: Back.");
   });
 
+  it("fails a turn whose program dies while it waits to make way, and never tells it as interrupted", async () => {
+    const seat = seated([
+      [{ command: "sleep 9", leftOpen: true }, { until: "stopped" }],
+      [{ say: "Here." }, spent],
+    ]);
+    const turn = seat.agent.send("work");
+    await vi.waitUntil(() => seat.answers().length === 1, { timeout: 10_000 });
+    const steered = seat.agent.send("never mind", { behavior: "steer" });
+    for (const pid of seat.shim.pids()) process.kill(pid);
+
+    await expect(turn).rejects.toThrow(/Codex ended in the middle of its work/);
+    await steered;
+    expect(seat.interruptions).toBe(0);
+  });
+
   it("fails a turn in plain words when the program never answers, and leaves nothing running", async () => {
     const seat = seated([], {
       script: { silent: ["thread/start"] },

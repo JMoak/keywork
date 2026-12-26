@@ -24,6 +24,7 @@ export type TurnOutcome = "completed" | "interrupted" | "failed" | "shutdown";
 export interface TurnEnding {
   readonly outcome: TurnOutcome;
   readonly error?: string;
+  readonly madeWay?: true;
 }
 
 export interface TurnFacts {
@@ -34,6 +35,7 @@ export interface TurnFacts {
   readonly session?: ChangeTotals;
   readonly outcome?: TurnOutcome;
   readonly error?: string;
+  readonly madeWay?: true;
   readonly delivery?: string | null;
 }
 

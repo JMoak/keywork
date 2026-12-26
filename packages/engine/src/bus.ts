@@ -118,7 +118,7 @@ interface LiveEvents {
   };
   "turn.delta": { delta: TurnDelta };
   "turn.completed": { message: Message; usage: Usage } & TurnCompletion;
-  "turn.interrupted": { message: Message };
+  "turn.interrupted": { message: Message; madeWay?: true };
   "turn.waiting": ProviderWait;
   "turn.resumed": ProviderResume;
   "queue.changed": { queued: readonly QueuedPrompt[] };
