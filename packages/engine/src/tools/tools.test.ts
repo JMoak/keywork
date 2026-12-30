@@ -101,6 +101,21 @@ describe("root confinement", () => {
 });
 
 describe("edit line endings", () => {
+  it("preserves each match's own line endings and every untouched byte", async () => {
+    const cwd = await workspace();
+    const file = join(cwd, "mixed.txt");
+    await writeFile(file, "start\nA\r\nB\nC\r\nA\nB\r\nC\nend");
+
+    await editTool(toolScope(cwd)).execute({
+      path: "mixed.txt",
+      oldText: "A\nB\nC",
+      newText: "a\nb\nc\nextra",
+      replaceAll: true,
+    });
+
+    expect(await readFile(file, "utf8")).toBe("start\na\r\nb\nc\nextra\r\na\nb\r\nc\r\nextra\nend");
+  });
+
   it("round-trips a CRLF file edited with LF-normalized text", async () => {
     const cwd = await workspace();
     await writeFile(join(cwd, "win.txt"), "alpha\r\nbeta\r\ngamma");
@@ -125,6 +140,21 @@ describe("edit line endings", () => {
 });
 
 describe("edit occurrence counting", () => {
+  it("requires context for overlapping starts unless replacing all", async () => {
+    const cwd = await workspace();
+    const path = "word.txt";
+    const target = join(cwd, path);
+    await writeFile(target, "banana");
+    const edit = editTool(toolScope(cwd));
+    const request = { path, oldText: "ana", newText: "X" };
+
+    await expect(edit.preview?.(request)).rejects.toThrow(/overlap/);
+    await expect(edit.execute(request)).rejects.toThrow(/overlap/);
+    expect(await readFile(target, "utf8")).toBe("banana");
+    await edit.execute({ ...request, replaceAll: true });
+    expect(await readFile(target, "utf8")).toBe("bXna");
+  });
+
   it("counts non-overlapping matches", async () => {
     const cwd = await workspace();
     await writeFile(join(cwd, "code.ts"), "aaaa");

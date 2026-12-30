@@ -1,11 +1,12 @@
 import type { Dirent } from "node:fs";
 import { cp, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { countOccurrences, toUnixEol } from "@keywork/shared";
+import { toUnixEol } from "@keywork/shared";
 import type { LayerSource } from "../extensions/layers.ts";
 import type { SkillDefinition } from "../extensions/skills.ts";
 import { parseDocument } from "../memory/frontmatter.ts";
 import { type FileDelta, fileDelta } from "../memory/ledger.ts";
+import { applyLiteralEdit } from "../text-edit.ts";
 import {
   type AgentAuthoredSkill,
   authorOf,
@@ -183,8 +184,16 @@ export class SkillLibrary {
   async patch(name: string, oldText: string, newText: string): Promise<SkillDefinition> {
     const previous = this.find(name);
     const claimed = await claimAgentAuthored(previous.file);
-    const body = patchedBody(name, claimed.body, oldText, newText);
-    return this.revise("patch", previous, claimed, { ...claimed.frontmatter }, body, agentActor);
+    const result = applyLiteralEdit(toUnixEol(claimed.body), oldText, newText);
+    if ("error" in result) throw new SkillPatchError(name, result.error);
+    return this.revise(
+      "patch",
+      previous,
+      claimed,
+      { ...claimed.frontmatter },
+      result.content,
+      agentActor,
+    );
   }
 
   async rewrite(name: string, body: string, description?: string): Promise<SkillDefinition> {
@@ -403,25 +412,6 @@ const maxReferenceDepth = 3;
 
 function placeOf(skill: SkillDefinition): SkillPlace {
   return { dir: skill.dir, file: skill.file, source: skill.source, convention: skill.convention };
-}
-
-function patchedBody(skillName: string, body: string, oldText: string, newText: string): string {
-  const content = toUnixEol(body);
-  const search = toUnixEol(oldText);
-  const occurrences = countOccurrences(content, search);
-  if (occurrences === 0) {
-    throw new SkillPatchError(
-      skillName,
-      "oldText not found; view the skill and match it exactly, or rewrite it",
-    );
-  }
-  if (occurrences > 1) {
-    throw new SkillPatchError(
-      skillName,
-      `oldText matches ${occurrences} places; add surrounding context`,
-    );
-  }
-  return content.replace(search, toUnixEol(newText));
 }
 
 function referencePath(skill: SkillDefinition, path: string): string {

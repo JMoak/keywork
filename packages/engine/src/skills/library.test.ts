@@ -49,6 +49,41 @@ async function libraryAt(root: string, changes: SkillChange[] = []) {
 }
 
 describe("SkillLibrary patching", () => {
+  it("keeps disk and memory intact on overlapping or incomplete patch text", async () => {
+    const root = await scratch();
+    const original = agentSkill.replace("make build-old", "echo banana 🍒");
+    const file = await seed(root, "build", original);
+    const { library } = await libraryAt(root);
+    const before = library.find("build").body;
+
+    await expect(library.patch("build", "ana", "X")).rejects.toThrow(/overlap/);
+    await expect(library.patch("build", "\ud83c", "X")).rejects.toThrow(/Unicode/);
+    await expect(library.patch("build", "echo", "\ud800")).rejects.toThrow(/Unicode/);
+    expect(library.find("build").body).toBe(before);
+    expect(await readFile(file, "utf8")).toBe(original);
+  });
+
+  it("keeps shell and regex syntax literal across rediscovery", async () => {
+    const root = await scratch();
+    await seed(root, "build", agentSkill);
+    const { library } = await libraryAt(root);
+    await library.patch("build", "make build-old", "echo $$ $&");
+
+    const rediscovered = await discoverSkills({ projectRoot: root });
+    expect(rediscovered.skills[0]?.body).toBe("Run `echo $$ $&` and check the output.");
+  });
+
+  it("refuses a skill that acquired invalid UTF-8 since discovery", async () => {
+    const root = await scratch();
+    const file = await seed(root, "build", agentSkill);
+    const { library } = await libraryAt(root);
+    const invalid = Buffer.concat([Buffer.from(agentSkill), Buffer.from([0xff])]);
+    await writeFile(file, invalid);
+
+    await expect(library.patch("build", "make build-old", "make")).rejects.toThrow(/UTF-8/);
+    expect(await readFile(file)).toEqual(invalid);
+  });
+
   it("patches an agent-authored skill on disk and in memory, keeping the marker", async () => {
     const root = await scratch();
     const file = await seed(root, "build", agentSkill);
@@ -107,6 +142,7 @@ describe("SkillLibrary patching", () => {
     await seed(root, "build", agentSkill);
     const { library } = await libraryAt(root);
 
+    await expect(library.patch("build", "", "x")).rejects.toThrow(SkillPatchError);
     await expect(library.patch("build", "nope", "x")).rejects.toThrow(SkillPatchError);
     await expect(library.patch("build", "e", "x")).rejects.toThrow(/matches \d+ places/);
     await expect(library.patch("missing", "a", "b")).rejects.toThrow(UnknownSkillError);
