@@ -272,6 +272,59 @@ function streamOf(lines: readonly string[]): Promise<TurnDelta[]> {
   return collect(provider(async () => sseResponse(lines)).stream(emptyRequest));
 }
 
+describe("chat tool batches", () => {
+  const call = (index: number, args: string) =>
+    chunk({
+      tool_calls: [{ index, id: `c${index}`, function: { name: "read", arguments: args } }],
+    });
+  const first = call(0, '{"path":"note.txt"}');
+  const finished = chunk({}, "tool_calls");
+
+  it.each([
+    { reason: "a bare EOF", tail: [] },
+    { reason: "a length limit after valid arguments", tail: [chunk({}, "length"), "[DONE]"] },
+    { reason: "a filtered reply", tail: [chunk({}, "content_filter"), "[DONE]"] },
+    {
+      reason: "a choice error before the done marker",
+      tail: [
+        JSON.stringify({ choices: [{ index: 0, delta: {}, error: { code: 503 } }] }),
+        "[DONE]",
+      ],
+    },
+    {
+      reason: "a tool declared as a different type",
+      tail: [chunk({ tool_calls: [{ index: 0, type: "custom" }] }), finished],
+    },
+    { reason: "a damaged event", tail: ["{broken", finished, "[DONE]"] },
+    { reason: "a partial second call", tail: [call(1, "{"), finished, "[DONE]"] },
+    {
+      reason: "a malformed finish marker",
+      tail: [JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 1 }] }), "[DONE]"],
+    },
+    {
+      reason: "a conflicting call identifier",
+      tail: [chunk({ tool_calls: [{ index: 0, id: "c1" }] }), finished],
+    },
+    {
+      reason: "a changed function name",
+      tail: [chunk({ tool_calls: [{ index: 0, function: { name: "write" } }] }), finished],
+    },
+    { reason: "a late fragment", tail: [finished, call(1, "{}"), "[DONE]"] },
+  ])("withholds even the first complete call on $reason", async ({ tail }) => {
+    const stream = provider(async () => sseResponse([first, ...tail])).stream(emptyRequest);
+    await expect(stream[Symbol.asyncIterator]().next()).rejects.toThrow(
+      /No tools from this reply ran/,
+    );
+  });
+
+  it("accepts a server's stop marker without a separate [DONE] line", async () => {
+    expect(await streamOf([first, stoppedChunk])).toMatchObject([
+      { type: "tool-call", call: { callId: "c0", name: "read", arguments: { path: "note.txt" } } },
+      { type: "done" },
+    ]);
+  });
+});
+
 describe("OpenAiCompatibleProvider reasoning", () => {
   it("streams OpenRouter reasoning as visible thinking without doubling its reasoning_details", async () => {
     const detail = (text: string) => [

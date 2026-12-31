@@ -17,7 +17,8 @@ export class ToolCallAssembler {
 
   constructor(private readonly provider: string) {}
 
-  add(index: number, fragment: ToolCallFragment): void {
+  /** Returns false if a fragment contradicts the first nonempty header at this index. */
+  add(index: number, fragment: ToolCallFragment): boolean {
     const existing = this.pending.get(index) ?? { id: "", name: "", argumentsJson: "" };
     const argumentsJson = existing.argumentsJson + (fragment.argumentsJson ?? "");
     if (argumentsJson.length > maxToolArgumentChars) {
@@ -28,6 +29,10 @@ export class ToolCallAssembler {
       name: firstSet(existing.name, fragment.name),
       argumentsJson,
     });
+    return (
+      (!existing.id || !fragment.id || existing.id === fragment.id) &&
+      (!existing.name || !fragment.name || existing.name === fragment.name)
+    );
   }
 
   take(index: number): ToolCallPart | undefined {
