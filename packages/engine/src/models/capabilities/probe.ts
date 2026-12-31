@@ -12,7 +12,7 @@ import { type HealthReading, healthReading } from "../health/types.ts";
 import type { CapabilityCache } from "./cache.ts";
 import { mayHoldAConversation } from "./eligibility.ts";
 import { type IdentifiedServer, identifyServer } from "./fingerprint.ts";
-import { withToolCheckFinding } from "./tool-checks.ts";
+import { RetiredToolCheckError, withToolCheckFinding } from "./tool-checks.ts";
 import type { CapabilityRecord, ServerFingerprint, ServerKind } from "./types.ts";
 
 export interface CapabilityProbeOptions {
@@ -74,9 +74,11 @@ export async function probeServer(
       records,
     };
   } catch (cause) {
-    if (!(cause instanceof EndpointUnreachableError || cause instanceof DiscoveryReadError))
+    if (cause instanceof EndpointUnreachableError || cause instanceof DiscoveryReadError) {
+      options.cache.forgetRecognition(root);
+    } else if (!(cause instanceof RetiredToolCheckError)) {
       throw cause;
-    options.cache.forgetRecognition(root);
+    }
     const state = cause instanceof DiscoveryReadError ? cause.state : "down";
     const health = healthReading(state, cause.message, probe.now().toISOString());
     return { status: "unreachable", root, detail: cause.message, health };
@@ -163,8 +165,12 @@ async function recordFor(
   const checks = cache.toolChecks;
   const cached = options.refresh === true ? undefined : cache.record(probe.root, model);
   if (cached !== undefined && !wantsToolCallProbe(cached, options)) return cached;
+  const observedCapabilities = cached ?? (await describe());
+  if (observedCapabilities.server.id !== cache.fingerprintOf(probe.root)?.id) {
+    throw new RetiredToolCheckError();
+  }
   const described = withToolCheckFinding(
-    cached ?? (await describe()),
+    observedCapabilities,
     checks.findingFor(probe.root, model),
   );
   const resting = options.refresh !== true && checks.resting(probe.root, model);

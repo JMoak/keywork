@@ -8,4 +8,6 @@ Discovery stops on HTTP 429 or 503 and reports saturated health. Transport failu
 
 The cache keeps the last verified fingerprint and its learned facts. The next ordinary refresh checks identity again without a retry loop. A busy server contributes no live model rows. Mesh advertisements skip incomplete ports and keep healthy peers. Background tool checks consider only models in a successful current inventory.
 
-A successful empty list removes models from the live inventory. A confirmed change of fingerprint retires the old evidence. The cache format and chat requests stay unchanged.
+A successful empty list removes models from the live inventory. A confirmed change of fingerprint retires the old evidence, pending tool checks and their cooldowns. A late answer reports the original server as unreachable and leaves the replacement free to answer its own check, even for the same model name.
+
+Discovery calls `remember` to establish a new fingerprint. `store` rejects tool observations for a different fingerprint, even when the answer arrived just before the change. The cache format and chat requests stay unchanged.
