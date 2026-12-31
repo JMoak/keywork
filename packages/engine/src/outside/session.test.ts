@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { textMessage } from "../messages.ts";
+import { type ToolCallPart, type ToolResultPart, textMessage } from "../messages.ts";
 import { SessionStore } from "../session/store.ts";
 import { outsideModeOf, recordOutsideMode } from "./mode.ts";
 import { retellingOf } from "./prompt.ts";
@@ -94,6 +94,60 @@ describe("the mode of a conversation", () => {
 });
 
 describe("retellingOf", () => {
+  it("keeps results with their own calls when an id returns, even if one answer is missing", () => {
+    const write = (path: string): ToolCallPart => ({
+      type: "tool-call",
+      name: "write",
+      callId: "one",
+      arguments: { path },
+    });
+    const ok: ToolResultPart = { type: "tool-result", callId: "one", isError: false, output: "" };
+    const told = retellingOf([
+      { role: "assistant", parts: [write("first")] },
+      { role: "tool", parts: [ok] },
+      { role: "assistant", parts: [write("middle")] },
+      textMessage("user", "and the last one"),
+      { role: "assistant", parts: [write("last")] },
+      { role: "tool", parts: [{ ...ok, isError: true }] },
+      { role: "assistant", parts: [write("duplicate"), write("concurrent")] },
+      { role: "tool", parts: [ok] },
+      { role: "assistant", parts: [write("contradictory")] },
+      { role: "tool", parts: [ok, { ...ok, isError: true }] },
+    ]);
+    expect(told).toContain("reported success: write first");
+    expect(told).toContain("no result: write middle");
+    expect(told).toContain("error or refusal: write last");
+    expect(told).toContain("ambiguous result: write duplicate");
+    expect(told).toContain("ambiguous result: write concurrent");
+    expect(told).toContain("ambiguous result: write contradictory");
+  });
+
+  it("matches out-of-order answers by id and keeps the results ahead of a long reply", () => {
+    const call = (callId: string): ToolCallPart => ({
+      type: "tool-call",
+      callId,
+      name: "bash",
+      arguments: { command: callId },
+    });
+    const result = (callId: string, exitCode: number): ToolResultPart => ({
+      type: "tool-result",
+      callId,
+      exitCode,
+      isError: false,
+      output: "private",
+    });
+    const told = retellingOf([
+      {
+        role: "assistant",
+        parts: [{ type: "text", text: "word ".repeat(200) }, call("build"), call("test")],
+      },
+      { role: "tool", parts: [result("test", 1)] },
+      { role: "tool", parts: [result("build", 0)] },
+    ]);
+    expect(told).toContain("(reported success: bash build) (exit 1: bash test)");
+    expect(told).not.toContain("private");
+  });
+
   it("tells the newest part in short, and nothing at all of an empty conversation", () => {
     const long = Array.from({ length: 40 }, (_, index) =>
       textMessage("user", `${index} ${"word ".repeat(200)}`),

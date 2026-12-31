@@ -226,7 +226,7 @@ partially completed task on your behalf.
 
 ## State written for work through the keeper's own agent program
 
-A conversation whose model is `codex/<model>` is worked on by the agent program the keeper
+A conversation using `codex/<model>` or `claude/<model>` runs through the program the keeper
 installed and signed in to. That adds three things to saved state, all decided on 2026-12-22:
 
 - One session entry, `keywork.outside-session`, with the program's name, its own name for
@@ -245,10 +245,18 @@ Nothing is lost, and choosing another model puts it right.
 
 **A newer engine over older state.** There is nothing to migrate. No old entry changes meaning.
 
-**Recovery.** The engine's own record of a conversation is always complete without the program.
-If the program is gone, was signed out, or no longer has the conversation, the next message
-starts a new one in it and retells the last of what was said. After an undo, a rewritten or
-forgotten message, a compaction, a fork, or a turn by another model, the older conversation is
+**Handoffs (2026-12-31).** A new program receives a short text summary on the next send.
+It includes the newest lines that fit in 8,000 characters, with up to 800 characters of
+content per line. The engine matches calls to results in the tool messages immediately
+following them. It distinguishes reported success from a nonzero command exit, an error
+or refusal, and a missing or ambiguous result. Subjects can include paths or commands.
+The summary omits result bodies and image bytes. Check the workspace before retrying,
+especially after a stop. The session format, permissions and protocol stay the same.
+
+**Recovery.** A missing program or sign-in needs the keeper's attention. When the program
+is available but has lost its conversation, the engine starts a new one with the same kind
+of summary. After an undo, a rewritten or forgotten message, a compaction, a fork,
+or a switch to another program, the older conversation is
 never resumed, because it heard something this one no longer says. Deleting its entry has the
 same effect. A mode the program no longer offers fails the turn in a sentence that names it, until
 another is chosen. The program's own files are never opened, changed or removed.
