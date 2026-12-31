@@ -21,6 +21,45 @@ afterEach(async () => {
 });
 
 describe("edit preview", () => {
+  it("previews and writes dollar expressions literally for every match", async () => {
+    const cwd = await workspace();
+    const path = "literal.txt";
+    const before = "a-token-b-token-c";
+    const newText = "$$ $& $' $`";
+    const after = `a-${newText}-b-${newText}-c`;
+    await writeFile(join(cwd, path), before);
+    const edit = editTool(toolScope(cwd));
+    const request = { path, oldText: "token", newText, replaceAll: true };
+
+    expect(await edit.preview?.(request)).toEqual({ path, before, after });
+    await edit.execute(request);
+    expect(await readFile(join(cwd, path), "utf8")).toBe(after);
+  });
+
+  it("leaves invalid UTF-8 and incomplete code points untouched", async () => {
+    const cwd = await workspace();
+    const path = "source.txt";
+    const target = join(cwd, path);
+    const edit = editTool(toolScope(cwd));
+    const invalid = Buffer.from([0xff, 97, 98, 99]);
+    await writeFile(target, invalid);
+    const request = { path, oldText: "abc", newText: "def" };
+    expect(await edit.preview?.(request)).toBeUndefined();
+    await expect(edit.execute(request)).rejects.toThrow(/UTF-8/);
+    expect(await readFile(target)).toEqual(invalid);
+
+    const before = "\ufeff🍒abc\ufffd";
+    await writeFile(target, before);
+    for (const change of [{ oldText: "\ud83c" }, { newText: "\ud800" }]) {
+      await expect(edit.execute({ ...request, ...change })).rejects.toThrow(/Unicode/);
+      expect(await readFile(target, "utf8")).toBe(before);
+    }
+    const after = "\ufeff🍒def\ufffd";
+    expect(await edit.preview?.(request)).toEqual({ path, before, after });
+    await edit.execute(request);
+    expect(await readFile(target)).toEqual(Buffer.from(after));
+  });
+
   it("applies the edit to the file's current content without writing it", async () => {
     const cwd = await workspace();
     await mkdir(join(cwd, "src"));

@@ -1,6 +1,6 @@
-import { readFile, writeFile } from "node:fs/promises";
-import { countOccurrences, toUnixEol } from "@keywork/shared";
+import { writeFile } from "node:fs/promises";
 import { z } from "zod";
+import { applyLiteralEdit, readUtf8 } from "../text-edit.ts";
 import { annotatedResult } from "./after-save.ts";
 import type { ToolScope } from "./confine.ts";
 import { defineTool } from "./define.ts";
@@ -16,11 +16,6 @@ const schema = z.object({
 
 type EditRequest = z.infer<typeof schema>;
 
-interface Replacement {
-  content: string;
-  occurrences: number;
-}
-
 export function editTool(scope: ToolScope, options: FileToolOptions = {}) {
   return defineTool({
     name: "edit",
@@ -29,7 +24,9 @@ export function editTool(scope: ToolScope, options: FileToolOptions = {}) {
     mutates: true,
     run: async (request, signal) => {
       const target = writeTarget(scope, request.path, options.vault);
-      const raw = await readFile(target.path, "utf8");
+      const raw = await readUtf8(target.path);
+      if (raw === undefined)
+        throw new Error(`Cannot edit ${request.path} as UTF-8 without data loss`);
       const { content, occurrences } = replaced(raw, request);
       if (target.kind === "vault-note")
         return proposeVaultNote(target, content, request.path, options.origin, options.session);
@@ -52,22 +49,8 @@ export function editTool(scope: ToolScope, options: FileToolOptions = {}) {
   });
 }
 
-function replaced(
-  raw: string,
-  { path, oldText, newText, replaceAll = false }: EditRequest,
-): Replacement {
-  const crlf = raw.includes("\r\n");
-  const content = toUnixEol(raw);
-  const search = toUnixEol(oldText);
-  const occurrences = countOccurrences(content, search);
-  if (occurrences === 0) {
-    throw new Error(`oldText not found in ${path}; read the file and match it exactly`);
-  }
-  if (occurrences > 1 && !replaceAll) {
-    throw new Error(
-      `oldText matches ${occurrences} places in ${path}; add surrounding context to make it unique, or set replaceAll`,
-    );
-  }
-  const edited = content.replaceAll(search, toUnixEol(newText));
-  return { content: crlf ? edited.replaceAll("\n", "\r\n") : edited, occurrences };
+function replaced(raw: string, { path, oldText, newText, replaceAll }: EditRequest) {
+  const result = applyLiteralEdit(raw, oldText, newText, replaceAll);
+  if ("error" in result) throw new Error(`${path}: ${result.error}`);
+  return result;
 }

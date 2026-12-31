@@ -1,5 +1,6 @@
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
+import { readUtf8 } from "../text-edit.ts";
 import type { ToolPreview } from "../tools.ts";
 import type { ToolScope } from "./confine.ts";
 
@@ -14,7 +15,8 @@ export async function filePreview(
 ): Promise<ToolPreview | undefined> {
   const size = await sizeOf(target);
   if (size !== undefined && size > previewCapBytes) return undefined;
-  const before = size === undefined ? null : await readFile(target, "utf8");
+  const before = size === undefined ? null : await readUtf8(target);
+  if (before === undefined) return undefined;
   return previewOf(shownPath(scope, target), before, edited(before));
 }
 
