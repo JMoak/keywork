@@ -134,7 +134,7 @@ export function toolDecisionsOf(
   return journal.decisions.flatMap((item) => {
     const { decision, at } = item;
     const call = journal.calls.get(decision.callId);
-    if (call === undefined) return [];
+    if (call === undefined || journal.ambiguous.has(decision.callId)) return [];
     const ask = journal.asks.get(decision.callId);
     if (ask?.ask.questions !== undefined) return [];
     const isError = journal.results.get(decision.callId);

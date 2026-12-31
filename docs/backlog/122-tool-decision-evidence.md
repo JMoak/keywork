@@ -89,6 +89,10 @@ sandbox's unconfined consent are not agent calls and are skipped).
 | `answer` | `{ at, verdict, gate, scope?, by, afterMs?, reason?, note? }`. `by` is `person`, `headless`, `grant`, `rule`, `program` (an agent program's own settings allowed it) or `unknown`; `afterMs` is the time from the ask to the answer; `reason` is why a person denied (`unsafe`, `not-now` or `other`, contract 1.4), absent on a grant and on a denial answered without one; `note` is the person's own words on a denial (contract 1.6), with secrets scrubbed and clipped at 1000 characters. |
 | `result` | `{ isError }` for a granted call that ran. |
 
+Some older sessions reused a call ID. If a session has more than one call, ask or result
+for the same ID, the export skips that ID so an earlier answer cannot attach to a later
+command. Other calls in the session still export.
+
 `by` reads `asked` when the decision has it. An older decision is read conservatively: a denial,
 a `once` answer or an answer without scope by `gate: "user"` is a person's; a `user` decision
 with `session` or `workspace` scope is `unknown`, since it may be an answer or a covered call.

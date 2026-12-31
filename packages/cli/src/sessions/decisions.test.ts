@@ -83,6 +83,30 @@ function onlyRecord(store: SessionStore, home = "/nowhere"): ToolDecisionRecord 
 }
 
 describe("tool decisions from a session journal", () => {
+  it("keeps a person's answer off a later command with the same call ID", async () => {
+    const { store } = await newSession();
+    for (const [callId, command, verdict] of [
+      ["call_0", "notes list", "granted"],
+      ["distinct", "notes show", "granted"],
+      ["call_0", "notes archive", "denied"],
+    ] as const) {
+      await called(store, callId, "bash", { command });
+      await journaled(
+        store,
+        askFor(callId),
+        decided({ tool: "bash", callId, verdict, gate: "user", asked: true }),
+      );
+      await finished(store, callId, verdict === "denied");
+    }
+
+    expect(onlyRecord(store)).toMatchObject({
+      callId: "distinct",
+      subject: { command: "notes show" },
+      answer: { by: "person", verdict: "granted" },
+      result: { isError: false },
+    });
+  });
+
   it("exports an answered ask with the facts keywork computed about the command", async () => {
     const { store } = await newSession();
     await called(store, "c1", "bash", { command: "git status && rm -rf build" });
