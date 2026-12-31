@@ -22,6 +22,34 @@ function following(asks: AskQueue) {
 }
 
 describe("following the ask queue", () => {
+  it("refuses a reused ID without displacing a question or accepting a stale answer", async () => {
+    const asks = new AskQueue();
+    const { heard } = following(asks);
+    const original = asks.ask("s1", call("same"));
+    const collision = asks.ask("s2", call("same"));
+    expect(asks.list()).toEqual([expect.objectContaining({ sessionId: "s1" })]);
+    expect(await collision).toMatchObject({ approved: false, gate: "headless" });
+    expect(asks.answer("same", "denied")).toBe("settled");
+    expect(await original).toMatchObject({ approved: false, gate: "user" });
+    expect(await asks.ask("s2", call("same"))).toMatchObject({ approved: false, gate: "headless" });
+    expect(asks.answer("same", "granted")).toBe("already-settled");
+    expect(heard).toEqual(["asked s1 same", "denied same"]);
+  });
+
+  it("ignores a decider that comes back after the question it saw is gone", async () => {
+    const decision = Promise.withResolvers<boolean>();
+    const asks = new AskQueue({ decider: () => decision.promise });
+    const original = asks.ask("s1", call("same"));
+    asks.close();
+    expect(await original).toMatchObject({ carried: true });
+
+    const replacement = asks.ask("s2", call("same"), undefined, false);
+    decision.resolve(true);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(asks.answer("same", "denied")).toBe("settled");
+    expect(await replacement).toMatchObject({ approved: false });
+  });
+
   it("hears each ask as it joins the queue and how it left: answered, timed out or closed", async () => {
     const asks = new AskQueue({ timeoutMs: 5 });
     const { heard } = following(asks);

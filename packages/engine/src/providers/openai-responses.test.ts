@@ -37,7 +37,12 @@ describe("OpenAiResponsesProvider", () => {
       '{"type":"response.output_item.done","item":{"type":"function_call","call_id":"c1","name":"bash","arguments":"{\\"command\\":\\"ls\\"}"}}',
       '{"type":"response.completed","response":{"usage":{"input_tokens":7,"output_tokens":9,"input_tokens_details":{"cached_tokens":3}}}}',
     ];
-    const deltas = await collect(provider(async () => sseResponse(lines)).stream(simpleRequest));
+    const deltas = await collect(
+      provider(async () => sseResponse(lines)).stream({
+        ...simpleRequest,
+        newChatCallId: () => "generated",
+      }),
+    );
 
     expect(deltas).toEqual([
       { type: "text", text: "Hel" },

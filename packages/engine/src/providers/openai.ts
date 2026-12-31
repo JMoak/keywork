@@ -82,7 +82,7 @@ export class OpenAiCompatibleProvider implements Provider {
         }
       },
     });
-    yield* assembleTurn(this.name, body, watch, receipt, request.onResponse);
+    yield* assembleTurn(this.name, body, watch, request, receipt);
   }
 }
 
@@ -112,10 +112,10 @@ async function* assembleTurn(
   provider: string,
   body: ReadableStream<Uint8Array>,
   watch: ReplyWatch,
+  { newChatCallId, onResponse }: ProviderRequest,
   receipt?: ProviderResponseReceipt,
-  onResponse?: ProviderRequest["onResponse"],
 ): AsyncGenerator<TurnDelta> {
-  const stream = new ChatStream(provider);
+  const stream = new ChatStream(provider, newChatCallId);
   const turn = new TurnAssembly(provider, watch, stream);
   for await (const raw of stream.events(body)) {
     const event = raw as StreamEvent;

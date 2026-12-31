@@ -93,7 +93,7 @@ class LocalChatProvider implements Provider {
     assertRequestControls(this, request);
     const started = this.now();
     const plan = chatPlan(request, this.options, this.deltas);
-    const stream = new ChatStream(this.name);
+    const stream = new ChatStream(this.name, request.newChatCallId);
     const events = withinTimeLimits(
       (signal) => this.served(plan, signal, stream),
       this.limits,

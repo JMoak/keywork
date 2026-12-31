@@ -563,6 +563,17 @@ linesAfter }` from the preview; the arguments already ride the assistant message
 preview's text is never journaled ([`backlog/122`](backlog/122-tool-decision-evidence.md)). It keeps
 the ask's `questions`, `reason` and `choices` too.
 
+Treat `callId` as opaque. Local and OpenAI-compatible Chat Completions servers can omit
+tool IDs or reuse them, even across simultaneous sessions. For these stateless adapters
+`keywork serve` gives each new call a fresh nine-character alphanumeric ID before
+`turn.delta`. That one ID follows the call through the journal, gate, tool result and
+any restart. When sending history back to the model, the assistant's `tool_calls[].id`
+and the result's `tool_call_id` both carry this ID. Existing history keeps its IDs.
+Direct adapter users, OpenAI Responses, Bedrock, Anthropic and outside programs keep
+their original ID handling. If a caller supplies an ID that is already waiting or
+was answered recently, the queue refuses the new request and preserves the first
+question's status.
+
 Since contract 1.41 an unanswered ask outlives the engine stopping. The server keeps each one in
 its workspace state until it is answered or lapses; a server that stops, or dies, ends the turn
 (its call gets the result `not run yet: the engine stopped while this call waited...`, nothing of

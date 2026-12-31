@@ -10,7 +10,10 @@ export class ChatStream {
   private reason: string | undefined;
   private damaged = false;
 
-  constructor(private readonly provider: string) {
+  constructor(
+    private readonly provider: string,
+    private readonly newCallId?: () => string,
+  ) {
     this.calls = new ToolCallAssembler(provider);
   }
 
@@ -51,7 +54,10 @@ export class ChatStream {
     if (this.damaged || this.status.malformed || calls.length === 0 || calls.some(incomplete)) {
       this.fail("the model sent an incomplete tool request");
     }
-    return calls;
+    const newCallId = this.newCallId;
+    return newCallId === undefined
+      ? calls
+      : calls.map((call) => ({ ...call, callId: newCallId() }));
   }
 
   private add(fragment: unknown): void {
