@@ -1,18 +1,26 @@
+import { readdir, readFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { scratchDirs } from "@keywork/shared/testing";
 import { afterEach, describe, expect, it } from "vitest";
+import { Agent } from "../../agent.ts";
 import {
   type ProviderRequest,
   ProviderRequestControlError,
   type TurnDelta,
 } from "../../provider.ts";
 import { ProviderHttpError } from "../../providers/errors.ts";
+import { sseResponse } from "../../providers/stream-fixtures.ts";
+import { toolScope } from "../../tools/confine.ts";
+import { writeTool } from "../../tools/write.ts";
 import { StreamTimeoutError } from "../health/timeouts.ts";
 import { listedChat } from "./listed.ts";
 import { localChatProvider } from "./local-chat.ts";
 import { ollamaDeltas } from "./ollama/deltas.ts";
 
 const closing: (() => Promise<void>)[] = [];
+const tempDir = scratchDirs("keywork-local-chat-");
 
 afterEach(async () => {
   for (const close of closing.splice(0)) await close();
@@ -49,6 +57,55 @@ it.each<Partial<ProviderRequest>>([
 );
 
 describe("a server known only by its model list", () => {
+  it("keeps the usage but runs none of a cut batch, then accepts a complete retry", async () => {
+    const cwd = await tempDir();
+    const chunk = (delta: unknown, finish_reason: string | null = null) =>
+      JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] });
+    const write = (index: number, args: string) => ({
+      index,
+      id: `write-${index}`,
+      function: { name: "write", arguments: args },
+    });
+    const args = JSON.stringify({ path: "note.txt", content: "ready" });
+    const replies = [
+      [
+        chunk({ tool_calls: [write(0, args), write(1, "{")] }),
+        chunk({}, "length"),
+        JSON.stringify({ choices: [], usage: { prompt_tokens: 113, completion_tokens: 8 } }),
+        "[DONE]",
+      ],
+      [
+        chunk({ tool_calls: [write(0, "{")] }),
+        chunk({ tool_calls: [{ index: 0, function: { arguments: args.slice(1) } }] }),
+        chunk({}, "tool_calls"),
+      ],
+      [chunk({ content: "Saved." }, "stop")],
+    ];
+    const provider = listedChat({
+      name: "mill",
+      root: "http://localhost:8000",
+      model: "puppet",
+      fetchFn: async () => sseResponse(replies.shift() ?? []),
+    });
+    const agent = new Agent({
+      provider,
+      tools: [writeTool(toolScope(cwd))],
+      permissions: () => "allow",
+    });
+    const started: string[] = [];
+    agent.bus.on("tool.started", ({ call }) => started.push(call.callId));
+
+    await expect(agent.send("Write the notes.")).rejects.toThrow(/output limit/);
+
+    expect(started).toEqual([]);
+    expect(await readdir(cwd)).toEqual([]);
+    expect(agent.history().map(({ role }) => role)).toEqual(["user"]);
+    expect(agent.usage()).toEqual({ inputTokens: 113, outputTokens: 8 });
+    await agent.send("Just write the first one.");
+    expect(started).toEqual(["write-0"]);
+    expect(await readFile(join(cwd, "note.txt"), "utf8")).toBe("ready");
+  });
+
   it("ends a reply that goes quiet partway with a plain reason instead of hanging", async () => {
     const root = await standIn((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });

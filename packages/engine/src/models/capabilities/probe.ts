@@ -174,16 +174,21 @@ async function recordFor(
     checks.findingFor(probe.root, model),
   );
   const resting = options.refresh !== true && checks.resting(probe.root, model);
-  if (!wantsToolCallProbe(described, options) || resting) return stored(cache, described);
+  if (!wantsToolCallProbe(described, options) || resting) return recorded(options, described);
   const asking = () => probeToolCalls(probe, model);
   const answer = checks.ask(probe.root, model, asking);
-  stored(cache, withToolCheckFinding(described, checks.findingFor(probe.root, model)));
-  return stored(cache, withToolCallProbe(described, await answer));
+  cache.store(withToolCheckFinding(described, checks.findingFor(probe.root, model)));
+  return recorded(options, withToolCallProbe(described, await answer));
 }
 
-function stored(cache: CapabilityCache, record: CapabilityRecord): CapabilityRecord {
-  cache.store(record);
-  return cache.record(record.endpoint, record.model) ?? record;
+function recorded(
+  options: CapabilityProbeOptions,
+  observation: CapabilityRecord,
+): CapabilityRecord {
+  const { cache, refresh, behaviour } = options;
+  cache.store(observation);
+  const known = cache.record(observation.endpoint, observation.model) ?? observation;
+  return refresh === true && behaviour === true ? { ...known, tools: observation.tools } : known;
 }
 
 function wantsToolCallProbe(record: CapabilityRecord, options: CapabilityProbeOptions): boolean {
