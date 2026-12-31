@@ -2,9 +2,15 @@ import { ProviderStreamError } from "./errors.ts";
 
 const maxLineChars = 1_048_576;
 
+export interface SseStatus {
+  done?: true;
+  malformed?: true;
+}
+
 export async function* sseJsonEvents(
   provider: string,
   body: ReadableStream<Uint8Array>,
+  status?: SseStatus,
 ): AsyncGenerator<unknown> {
   const decoder = new TextDecoder();
   let buffer = "";
@@ -13,7 +19,7 @@ export async function* sseJsonEvents(
     let start = 0;
     let newline = buffer.indexOf("\n");
     while (newline !== -1) {
-      const event = parseSseLine(buffer.slice(start, newline));
+      const event = parseSseLine(buffer.slice(start, newline), status);
       start = newline + 1;
       newline = buffer.indexOf("\n", start);
       if (event === endOfStream) return;
@@ -25,23 +31,27 @@ export async function* sseJsonEvents(
     }
   }
   buffer += decoder.decode();
-  const event = parseSseLine(buffer);
+  const event = parseSseLine(buffer, status);
   if (event !== endOfStream && event !== skipLine) yield event;
 }
 
 const endOfStream = Symbol("endOfStream");
 const skipLine = Symbol("skipLine");
 
-function parseSseLine(rawLine: string): unknown {
+function parseSseLine(rawLine: string, status?: SseStatus): unknown {
   const line = rawLine.trim();
   if (!line.startsWith("data:")) return skipLine;
   const data = line.slice(5).trim();
   if (data === "") return skipLine;
-  if (data === "[DONE]") return endOfStream;
+  if (data === "[DONE]") {
+    if (status !== undefined) status.done = true;
+    return endOfStream;
+  }
   try {
     const event: unknown = JSON.parse(data);
     return typeof event === "object" && event !== null ? event : skipLine;
   } catch {
+    if (status !== undefined) status.malformed = true;
     return skipLine;
   }
 }
