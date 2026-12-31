@@ -248,12 +248,35 @@ describe("the tool-call check", () => {
     const http = listedWith(post);
     const cache = new CapabilityCache(now);
     await probeServer(root, { http, cache, now, behaviour: true });
-    await probeServer(root, { http, cache, now, behaviour: true, refresh: true });
+    const fresh = await probeServer(root, { http, cache, now, behaviour: true, refresh: true });
     expect(post).toHaveBeenCalledTimes(2);
+    expect(fresh).toMatchObject({ records: [{ tools: { known: false } }] });
+    expect(cache.record(root, "small")?.tools).toMatchObject({ known: true, value });
     const resumed = new CapabilityCache(now);
     resumed.absorb(cache.learning());
     await probeServer(root, { http, cache: resumed, now });
     expect(resumed.record(root, "small")?.tools).toMatchObject({ known: true, value });
+  });
+
+  it("reports a declined recheck separately from an earlier ping and accepts the next answer", async () => {
+    const post = vi
+      .fn<ProbeHttp["post"]>()
+      .mockResolvedValueOnce(completion("tool_calls", ping))
+      .mockResolvedValueOnce(json({ error: "forbidden" }, 403))
+      .mockResolvedValueOnce(completion("stop", words));
+    const root = "http://localhost:8080";
+    const cache = new CapabilityCache(now);
+    const options = { http: listedWith(post), cache, now, behaviour: true, refresh: true };
+    const ask = () => probeServer(root, options);
+
+    expect(await ask()).toMatchObject({ records: [{ tools: { known: true, value: true } }] });
+    expect(await ask()).toMatchObject({
+      records: [{ tools: { known: false, reason: expect.stringContaining("403") } }],
+    });
+    expect(cache.record(root, "small")?.tools).toMatchObject({ known: true, value: true });
+    expect(await ask()).toMatchObject({ records: [{ tools: { known: true, value: false } }] });
+    expect(cache.record(root, "small")?.tools).toMatchObject({ known: true, value: false });
+    expect(post).toHaveBeenCalledTimes(3);
   });
 
   it("holds nothing against a model that was still thinking when the check ran out of room, and asks it again after a rest", async () => {
