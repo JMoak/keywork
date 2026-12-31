@@ -79,6 +79,16 @@ Taken with them, and stated so they can be questioned:
 One JSON object per line, one line per decision on an agent tool call (shell escapes and the
 sandbox's unconfined consent are not agent calls and are skipped).
 
+When arguments carry conversation or file text, `subject.arguments` gives counts and fixed
+choices only. This covers `show`, `arrange`, `withdraw`, `message`, `delegate`, `schedule`,
+`skill_create`, `skill_rewrite`, `skill_patch` and a `write` or `edit` without a string path.
+For example, `show` counts notes, terminals and screens without copying what the keeper saw.
+Pane counts describe the request. A selector for all panes counts as no individual names.
+Mark and signal counts include requests to clear them.
+`truncated: true` flags withheld arguments even below the cap so Ratchet requires review.
+Re-export from the original sessions before sharing older records. The export leaves existing
+files and imported evidence alone.
+
 | Field | Meaning |
 |---|---|
 | `schema` | `"keywork.tool-decision/1"`. |

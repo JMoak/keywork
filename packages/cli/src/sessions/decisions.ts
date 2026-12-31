@@ -23,6 +23,7 @@ import {
   isDestructiveCommand,
   isOpaqueCommandPart,
 } from "@keywork/shared";
+import { contentFreeArguments } from "./decision-content.ts";
 import { scanSessions, type UnreadableSession } from "./store.ts";
 
 export const toolDecisionSchema = "keywork.tool-decision/1";
@@ -242,6 +243,8 @@ function subjectOf(call: ToolCallPart, place: Place, scrub: Scrubber): DecisionS
   if (pathTools.has(call.name) && typeof args.path === "string") {
     return pathSubject(call.name, args.path, args, place);
   }
+  const facts = contentFreeArguments(call.name, args);
+  if (facts !== undefined) return { ...callSubject(facts, scrub), truncated: true };
   return callSubject(call.arguments, scrub);
 }
 
