@@ -284,6 +284,17 @@ describe("chat tool batches", () => {
     { reason: "a bare EOF", tail: [] },
     { reason: "a length limit after valid arguments", tail: [chunk({}, "length"), "[DONE]"] },
     { reason: "a filtered reply", tail: [chunk({}, "content_filter"), "[DONE]"] },
+    {
+      reason: "a choice error before the done marker",
+      tail: [
+        JSON.stringify({ choices: [{ index: 0, delta: {}, error: { code: 503 } }] }),
+        "[DONE]",
+      ],
+    },
+    {
+      reason: "a tool declared as a different type",
+      tail: [chunk({ tool_calls: [{ index: 0, type: "custom" }] }), finished],
+    },
     { reason: "a damaged event", tail: ["{broken", finished, "[DONE]"] },
     { reason: "a partial second call", tail: [call(1, "{"), finished, "[DONE]"] },
     {

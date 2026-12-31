@@ -8,6 +8,7 @@ export class ChatStream {
   private readonly status: SseStatus = {};
   private readonly calls: ToolCallAssembler;
   private reason: string | undefined;
+  private choiceFailed = false;
   private damaged = false;
 
   constructor(
@@ -27,7 +28,8 @@ export class ChatStream {
 
   collectTools(choice: unknown): boolean {
     const fragments = objectAt(choice, "delta").tool_calls;
-    const finish = objectAt(choice).finish_reason;
+    const { error, finish_reason: finish } = objectAt(choice);
+    if (error != null) this.choiceFailed = true;
     if (finish != null && typeof finish !== "string") this.damaged = true;
     const reason = typeof finish === "string" ? finish : undefined;
     const hasTools = fragments != null && (!Array.isArray(fragments) || fragments.length > 0);
@@ -46,6 +48,7 @@ export class ChatStream {
   completedTools(): ToolCallPart[] {
     const calls = this.calls.completed();
     if (calls.length === 0 && !this.damaged && this.reason !== "tool_calls") return calls;
+    if (this.choiceFailed) this.fail("the server reported an error during a tool request");
     if (this.reason === "length") this.fail("the model reached its output limit");
     if (this.reason !== undefined && !successfulReasons.has(this.reason)) {
       this.fail("the server stopped the reply before completing its tool calls");
@@ -61,10 +64,11 @@ export class ChatStream {
   }
 
   private add(fragment: unknown): void {
-    const { index = 0, id, function: fn } = objectAt(fragment);
+    const { index = 0, id, type, function: fn } = objectAt(fragment);
     const { name, arguments: args } = objectAt(fn);
     if (
       !isRecord(fragment) ||
+      (type != null && type !== "function") ||
       (fn != null && !isRecord(fn)) ||
       (id != null && typeof id !== "string") ||
       (name != null && typeof name !== "string") ||

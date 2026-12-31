@@ -383,9 +383,9 @@ assistant message and never a `done`.
 The local and general OpenAI-compatible Chat Completions adapters check a reply's entire
 tool batch before emitting its first `tool-call`. A successful finish (`tool_calls`, `stop`
 or `function_call`) is sufficient. A server that omits the finish reason can close with
-`[DONE]`. A bare disconnect, an output limit (`length`), a filter or a damaged tool request
-fails the batch, even when an earlier call in it has complete arguments. A usage report
-alone cannot finish a tool batch.
+`[DONE]`. A bare disconnect, an output limit (`length`), a filter, an error on the choice
+or a damaged tool request fails the batch, even when an earlier call has complete arguments.
+If a call declares a type, it must be `function`. A usage report alone cannot finish a tool batch.
 
 In that case the turn reports `engine.error`. No call from that reply reaches the gate or
 the session history. Text already shown and reported token counts survive, and the next
