@@ -380,6 +380,18 @@ Fires once per streamed provider delta.
 Replay re-emits the `text`, `visible-thinking` and `tool-call` parts of each stored
 assistant message and never a `done`.
 
+The local and general OpenAI-compatible Chat Completions adapters check a reply's entire
+tool batch before emitting its first `tool-call`. A successful finish (`tool_calls`, `stop`
+or `function_call`) is sufficient. A server that omits the finish reason can close with
+`[DONE]`. A bare disconnect, an output limit (`length`), a filter or a damaged tool request
+fails the batch, even when an earlier call in it has complete arguments. A usage report
+alone cannot finish a tool batch.
+
+In that case the turn reports `engine.error`. No call from that reply reaches the gate or
+the session history. Text already shown and reported token counts survive, and the next
+prompt can continue without an unmatched tool result. Tools from earlier replies in the
+same turn may already have run.
+
 ### turn.completed
 
 Fires when an assistant message ends with no tool calls to run.
