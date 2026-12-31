@@ -177,7 +177,85 @@ describe("probeServer", () => {
   });
 });
 
+const pingCall = {
+  id: "call-1",
+  type: "function",
+  function: { name: "keywork_probe_ping", arguments: "{}" },
+};
+
 describe("the tool-call check", () => {
+  const ping = { tool_calls: [pingCall] };
+  const words = { content: "I will call the tool" };
+  const partial = { ...pingCall, function: { ...pingCall.function, arguments: "{" } };
+  const unrelated = { ...pingCall, function: { name: "other" } };
+
+  it.each([
+    ["a busy server", json({ error: "busy" }, 429)],
+    ["a truncated tool call", completion("length", { tool_calls: [partial] })],
+    ["a complete-looking call at the output limit", completion("length", ping)],
+    ["a cancelled answer", completion("cancelled", words)],
+    ["a filtered answer", completion("content_filter", words)],
+    ["an unknown finish reason", completion("unexpected", ping)],
+    ["a pending finish reason", completion(null, words)],
+    ["a malformed finish reason", completion(42, ping)],
+    ["an error beside an answer", json({ error: "busy", choices: [{ message: words }] })],
+    ["a missing call", completion("tool_calls", words)],
+    ["a malformed call beside words", completion("stop", { ...words, tool_calls: {} })],
+    ["an unnamed call", completion("tool_calls", { tool_calls: [{}] })],
+    ["a malformed call id", completion("tool_calls", { tool_calls: [{ ...pingCall, id: 3 }] })],
+    [
+      "a different call type",
+      completion("stop", { tool_calls: [{ ...pingCall, type: "custom" }] }),
+    ],
+    ["a different tool", completion("tool_calls", { tool_calls: [unrelated] })],
+    ["an incomplete batch", completion("tool_calls", { tool_calls: [pingCall, partial] })],
+  ] as const)("learns nothing from %s and can recover on the next check", async (_, reply) => {
+    let at = now().getTime();
+    const clock = () => new Date(at);
+    const cache = new CapabilityCache(clock);
+    const post = vi
+      .fn<ProbeHttp["post"]>()
+      .mockResolvedValueOnce(reply)
+      .mockResolvedValue(completion("stop", ping));
+    const http = listedWith(post);
+    const root = "http://localhost:8080";
+    const ask = () => probeServer(root, { http, cache, now: clock, behaviour: true });
+    await ask();
+    expect(cache.record(root, "small")?.tools).toMatchObject({
+      known: false,
+      reason: expect.stringContaining("it is asked again shortly"),
+    });
+    expect(cache.learning().learned).toEqual({});
+    at += toolCheckRestMs - 1;
+    await ask();
+    expect(post).toHaveBeenCalledTimes(1);
+    at += 1;
+    await ask();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(cache.record(root, "small")?.tools).toMatchObject({ known: true, value: true });
+  });
+
+  it.each([
+    ["a completed call", completion("function_call", ping), true],
+    ["a complete answer in words", completion("stop", words), false],
+    ["an explicit refusal", json({ error: "tools unsupported" }, 422), false],
+  ] as const)("keeps %s through an interrupted recheck and restart", async (_, initial, value) => {
+    const post = vi
+      .fn<ProbeHttp["post"]>()
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(completion("error", value ? words : ping));
+    const root = "http://localhost:8080";
+    const http = listedWith(post);
+    const cache = new CapabilityCache(now);
+    await probeServer(root, { http, cache, now, behaviour: true });
+    await probeServer(root, { http, cache, now, behaviour: true, refresh: true });
+    expect(post).toHaveBeenCalledTimes(2);
+    const resumed = new CapabilityCache(now);
+    resumed.absorb(cache.learning());
+    await probeServer(root, { http, cache: resumed, now });
+    expect(resumed.record(root, "small")?.tools).toMatchObject({ known: true, value });
+  });
+
   it("holds nothing against a model that was still thinking when the check ran out of room, and asks it again after a rest", async () => {
     const server = new FixtureServer()
       .route("GET /v1/models", { body: { data: [{ id: "thinker" }] } })
@@ -216,7 +294,7 @@ describe("the tool-call check", () => {
     expect(cache.record(root, "thinker")?.tools).toEqual({
       known: false,
       reason:
-        "has not answered yet whether it can use tools (it was still thinking when the check ran out of room; it is asked again shortly)",
+        "has not answered yet whether it can use tools (the check reached its output limit; it is asked again shortly)",
     });
     expect(Object.values(cache.learning().learned)).toEqual([]);
     expect(server.requestsTo("POST /v1/chat/completions")[0]?.body).toMatchObject({
@@ -262,11 +340,17 @@ describe("the tool-call check", () => {
   });
 });
 
-const pingCall = {
-  id: "call-1",
-  type: "function",
-  function: { name: "keywork_probe_ping", arguments: "{}" },
-};
+function listedWith(post: ProbeHttp["post"]): ProbeHttp {
+  return {
+    get: async (url) =>
+      new URL(url).pathname === "/v1/models" ? json({ data: [{ id: "small" }] }) : json({}, 404),
+    post,
+  };
+}
+
+function completion(finish_reason: unknown, message: unknown): HttpReply {
+  return json({ choices: [{ finish_reason, message }] });
+}
 
 function json(body: unknown, status = 200): HttpReply {
   return { status, ok: status < 400, body, text: JSON.stringify(body) };
