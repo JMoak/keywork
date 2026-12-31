@@ -13,7 +13,7 @@ import {
 } from "@keywork/engine";
 import { createKeyworkServer, EventLog } from "@keywork/server";
 import { scratchDirs } from "@keywork/shared/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { servedHost } from "./serve.ts";
 import { followFeed } from "./serve-feed.ts";
 
@@ -99,6 +99,41 @@ describe("the feed", () => {
     } finally {
       await after.close();
     }
+  });
+
+  it("keeps the file beside the question that waits through a server restart", async () => {
+    const place = await homePlace();
+    const writer = new MockProvider([call("write", { path: "plan.md", content: "private draft" })]);
+    const before = await served(place, writer, "ask");
+    const waiting = await closing(before, async () => {
+      await before.send("POST", "/creatures", { name: "Pip" });
+      const { conversation } = await before.send<{ conversation: string }>("GET", "/creatures/pip");
+      await before.host.prompt(conversation, "Write the plan.");
+      return vi.waitFor(
+        async () => {
+          const [ask] = await before.host.asks();
+          const question = {
+            session: conversation,
+            state: "needs-you",
+            needs: { kind: "ask", callId: ask?.callId, tool: "write" },
+            line: { by: "engine", text: "asks to write plan.md" },
+          };
+          const row = (await before.feed()).items.find((item) => item.session === conversation);
+          expect(row).toMatchObject(question);
+          return question;
+        },
+        { timeout: waitLimitMs },
+      );
+    });
+
+    const after = await served(place, new MockProvider([]), "ask");
+    await closing(after, async () => {
+      expect(await after.host.asks()).toMatchObject([
+        { callId: waiting.needs.callId, carried: true },
+      ]);
+      const row = (await after.feed()).items.find((item) => item.session === waiting.session);
+      expect(row).toMatchObject(waiting);
+    });
   });
 
   it("brings back no project item the home folded away after the home restarts and reads that project's feed from the start, unless its state changed there", async () => {
@@ -209,13 +244,13 @@ async function homePlace(): Promise<Place> {
   return { cwd, sessionDir: await tempDir(), userRoot: await tempDir() };
 }
 
-async function served(place: Place, provider: Provider) {
+async function served(place: Place, provider: Provider, permission: "allow" | "ask" = "allow") {
   const log = new EventLog({ capacity: 10_000 });
   const host = await servedHost({
     ...place,
     projectTrusted: true,
     provider,
-    permissions: () => "allow",
+    permissions: () => permission,
     checkpoints: "off",
     log,
   });
