@@ -53,7 +53,12 @@ describe("BedrockProvider", () => {
       eventFrame("messageStop", { stopReason: "tool_use" }),
       eventFrame("metadata", { usage: { inputTokens: 7, outputTokens: 9, totalTokens: 16 } }),
     ];
-    const deltas = await collect(provider(async () => frameResponse(frames)).stream(emptyRequest));
+    const deltas = await collect(
+      provider(async () => frameResponse(frames)).stream({
+        ...emptyRequest,
+        newChatCallId: () => "generated",
+      }),
+    );
 
     expect(deltas).toEqual([
       { type: "text", text: "Hel" },

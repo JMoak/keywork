@@ -98,7 +98,8 @@ describe("a creature whose turn ended after its workshop was refused a host", ()
       await vi.waitFor(async () => expect(await host.asks()).toHaveLength(1));
 
       expect(askedAfterTheAnswer).toEqual([]);
-      expect((await host.asks()).map(({ callId }) => callId)).toEqual(["first"]);
+      expect(await host.answerAsk("request-1", "granted")).toBe("already-settled");
+      expect((await host.asks()).map(({ callId }) => callId)).toEqual(["request-2"]);
     } finally {
       await close();
     }
@@ -157,6 +158,7 @@ async function refusedOnce(provider: Provider, permissions: PermissionResolver =
 }
 
 function fetcher(heard: Message[][]): Provider {
+  let requests = 0;
   const fetch = (callId: string) =>
     toolCallTurn({
       type: "tool-call",
@@ -172,7 +174,7 @@ function fetcher(heard: Message[][]): Provider {
       const last = request.messages.at(-1);
       const said = JSON.stringify(last);
       if (last?.role === "user") {
-        yield* said.includes(allowedLine) ? fetch("again") : fetch("first");
+        yield* said.includes(allowedLine) ? fetch("again") : fetch(`request-${++requests}`);
         return;
       }
       yield* said.includes('"callId":"again"')

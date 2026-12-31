@@ -4,12 +4,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createTailnet,
+  type FetchLike,
   InferenceRegistry,
   keeperNotifications,
   type Message,
   memoryHeldSource,
   memorySettingsSource,
   messageText,
+  OpenAiCompatibleProvider,
   type Provider,
   type ProviderRegistration,
   textTurn,
@@ -19,8 +21,10 @@ import {
 import {
   type AskKeeping,
   AskQueue,
+  createKeyworkServer,
   EventLog,
   type KeptAsk,
+  keyworkClient,
   type PendingAsk,
   type SessionHost,
 } from "@keywork/server";
@@ -29,6 +33,8 @@ import { describe, expect, it, vi } from "vitest";
 import { pingFailure } from "../../engine/src/mesh/transport/ping.ts";
 import { parseStatus } from "../../engine/src/mesh/transport/status.ts";
 import { recordedText } from "../../engine/src/mesh/transport/testing/recorded.ts";
+import { listedChat } from "../../engine/src/models/adapters/listed.ts";
+import { sseResponse } from "../../engine/src/providers/stream-fixtures.ts";
 import { workspaceStateDir } from "./node/paths.ts";
 import { type ServedHostOptions, servedHost } from "./serve.ts";
 import { keptAsksFileIn } from "./serve-carried-asks.ts";
@@ -424,6 +430,72 @@ describe("a question that waits through a stop", () => {
 });
 
 describe("a question whose turn the keeper stops", () => {
+  it.each(["missing", "reused"] as const)(
+    "keeps simultaneous questions separate across a restart when the model's call ID is %s",
+    async (ids) => {
+      const chat = writingChat(ids);
+      const { host, log, cwd, reopen } = await waitingOnThePlan(chat.provider);
+      const ticket = { token: "test", url: "http://keywork.test" };
+      const serve = (host: SessionHost) =>
+        createKeyworkServer({ ...ticket, host, log, version: "test" });
+      let server = serve(host);
+      const connect = () =>
+        keyworkClient(ticket, {
+          fetch: (input, init) => server.fetch(new Request(input, init)),
+        });
+      const first = connect();
+      const second = connect();
+      try {
+        const { id } = await first.createSession();
+        const other = await second.createSession();
+        await Promise.all([first.prompt(id, "old.md"), second.prompt(other.id, "other.md")]);
+        await vi.waitFor(
+          () => expect(log.since(0).filter((e) => e.type === "gate.ask")).toHaveLength(2),
+          underLoad,
+        );
+        const waiting = await first.asks();
+        expect(await second.asks()).toEqual(waiting);
+        const old = waiting.find((ask) => ask.sessionId === id)?.callId ?? "";
+        const carried = waiting.find((ask) => ask.sessionId === other.id)?.callId ?? "";
+        for (const callId of [old, carried]) expect(callId).toMatch(/^[a-zA-Z0-9]{9}$/);
+        expect(old).not.toBe(carried);
+
+        expect(await first.abort(id)).toBe("aborted");
+        await vi.waitFor(
+          () => expect(payloadsIn(log, id, "turn.interrupted")).toHaveLength(1),
+          underLoad,
+        );
+        expect(await second.answerAsk(old, "granted")).toBe("already-settled");
+        await server.close();
+        server = serve(await reopen());
+        expect(await first.asks()).toMatchObject([{ callId: carried, carried: true }]);
+
+        await first.prompt(id, "new.md");
+        await vi.waitFor(async () => expect(await second.asks()).toHaveLength(2), underLoad);
+        const next = (await first.asks()).find((ask) => ask.sessionId === id)?.callId ?? "";
+        expect(next).not.toBe(old);
+        expect(await second.answerAsk(old, "granted")).toBe("missing");
+        expect(await first.answerAsk(next, "granted")).toBe("settled");
+        expect(await second.answerAsk(next, "denied")).toBe("already-settled");
+        await vi.waitFor(
+          () => expect(payloadsIn(log, id, "turn.completed")).toHaveLength(1),
+          underLoad,
+        );
+
+        expect(chat.lastRequest().slice(-2)).toMatchObject([
+          { role: "assistant", tool_calls: [{ id: next }] },
+          { role: "tool", tool_call_id: next },
+        ]);
+        expect(await second.asks()).toMatchObject([{ callId: carried }]);
+        expect(await second.answerAsk(carried, "denied")).toBe("settled");
+        expect(await readFile(join(cwd, "new.md"), "utf8")).toBe("the plan\n");
+        for (const path of ["old.md", "other.md"]) expect(existsSync(join(cwd, path))).toBe(false);
+      } finally {
+        await server.close();
+      }
+    },
+  );
+
   it("ends the turn at once, closes the question as not now, and an Allow that comes later writes nothing", async () => {
     const { host, log, cwd } = await waitingOnThePlan();
     try {
@@ -479,23 +551,48 @@ describe("a question whose turn the keeper stops", () => {
   });
 });
 
-async function waitingOnThePlan() {
+function writingChat(ids: "missing" | "reused") {
+  let messages: { role: string; content?: string }[] = [];
+  const fetchFn: FetchLike = async (_, init) => {
+    messages = JSON.parse(String(init?.body)).messages;
+    const last = messages.at(-1);
+    const path = last?.content;
+    const writing = last?.role === "user" && path?.endsWith(".md");
+    const call = {
+      index: 0,
+      id: ids === "missing" ? undefined : "call-1",
+      function: { name: "write", arguments: JSON.stringify({ path, content: "the plan\n" }) },
+    };
+    const delta = writing ? { tool_calls: [call] } : { content: "Ready." };
+    const finish_reason = writing ? "tool_calls" : "stop";
+    return sseResponse([JSON.stringify({ choices: [{ delta, finish_reason }] }), "[DONE]"]);
+  };
+  const options = { name: "mock", model: "scripted", fetchFn };
+  const provider =
+    ids === "missing"
+      ? listedChat({ ...options, root: "http://model.test" })
+      : new OpenAiCompatibleProvider({ ...options, baseUrl: "http://model.test/v1" });
+  return { provider, lastRequest: () => messages };
+}
+
+async function waitingOnThePlan(provider: Provider = planWriter) {
   const cwd = await tempDir();
   await mkdir(join(cwd, ".keywork", "memory"), { recursive: true });
   await writeFile(join(cwd, ".keywork", "workspace.json"), JSON.stringify({ name: "stopped" }));
   const log = new EventLog();
-  const host = await servedHost({
+  const options: ServedHostOptions = {
     cwd,
     sessionDir: await tempDir(),
     userRoot: await tempDir(),
     projectTrusted: true,
-    provider: planWriter,
+    provider,
     tailnet: recordedTailnet(),
     permissions: () => "ask",
     checkpoints: "off",
     log,
-  });
-  return { host, log, cwd };
+  };
+  const reopen = () => servedHost(options);
+  return { host: await reopen(), log, cwd, reopen };
 }
 
 async function askedForAHandle() {
