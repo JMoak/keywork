@@ -10,6 +10,7 @@ describe("toUnixEol", () => {
 
 describe("countOccurrences", () => {
   it("counts non-overlapping matches", () => {
+    expect(countOccurrences("abc", "")).toBe(0);
     expect(countOccurrences("aaaa", "aa")).toBe(2);
     expect(countOccurrences("abcabc", "abc")).toBe(2);
     expect(countOccurrences("abc", "z")).toBe(0);

@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import {
   type Frontmatter,
   type FrontmatterMap,
@@ -7,6 +7,7 @@ import {
   serializeDocument,
 } from "../memory/frontmatter.ts";
 import { writeFileAtomic } from "../memory/vault-files.ts";
+import { readUtf8 } from "../text-edit.ts";
 
 export const authoredByKey = "authored_by";
 export const metadataKey = "metadata";
@@ -46,7 +47,8 @@ export function authorOf(frontmatter: Frontmatter): string | undefined {
 }
 
 export async function claimAgentAuthored(file: string): Promise<AgentAuthoredSkill> {
-  const raw = await readFile(file, "utf8");
+  const raw = await readUtf8(file);
+  if (raw === undefined) throw new Error(`Cannot edit ${file} as UTF-8 without data loss`);
   const { frontmatter, body } = parseDocument(raw, file);
   const author = authorOf(frontmatter);
   if (author === undefined) throw new ProtectedSkillError(file);

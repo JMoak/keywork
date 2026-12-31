@@ -3,6 +3,7 @@ export function toUnixEol(text: string): string {
 }
 
 export function countOccurrences(content: string, search: string): number {
+  if (search === "") return 0;
   let count = 0;
   for (
     let at = content.indexOf(search);
