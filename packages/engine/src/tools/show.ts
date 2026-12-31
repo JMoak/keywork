@@ -862,6 +862,7 @@ function sentenceOf(
   const { lasting, first, signalSaid, timeAsked, placeNamed, caller, away } = said;
   const saidAlready = outside?.arrived.startsWith(replacedInPlace) === true;
   const arrived = away === undefined ? placedAs[setting.rung] : awaySetOutWords(away, 1);
+  const beside = outside === undefined && away === undefined;
   return [
     outside?.arrived ?? arrived,
     ...(placeNamed ? [`It rises from ${placeSaid(setting.place, caller)}.`] : []),
@@ -874,6 +875,9 @@ function sentenceOf(
     ...themedWords({ setting, replaced }, said),
     ...(first ? squareWords(setting) : []),
     `To set out what grows from it, name ${setting.id} as from.`,
+    ...(beside && setting.size !== undefined
+      ? [`Recorded rung ${setting.rung} and opening size ${setting.size} beside the conversation.`]
+      : []),
     ...(outside?.others === undefined ? [] : [outside.others]),
   ].join(" ");
 }
