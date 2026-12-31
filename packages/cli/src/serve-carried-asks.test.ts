@@ -33,6 +33,7 @@ import { workspaceStateDir } from "./node/paths.ts";
 import { type ServedHostOptions, servedHost } from "./serve.ts";
 import { keptAsksFileIn } from "./serve-carried-asks.ts";
 import { followNotifications } from "./serve-notifications.ts";
+import { exportToolDecisions } from "./sessions/decisions.ts";
 
 const tempDir = scratchDirs("keywork-carried-asks-");
 
@@ -44,9 +45,10 @@ describe("a question that waits through a stop", () => {
     await mkdir(join(cwd, ".keywork", "memory"), { recursive: true });
     await writeFile(join(cwd, ".keywork", "workspace.json"), JSON.stringify({ name: "carried" }));
     const log = new EventLog();
+    const sessionDir = await tempDir();
     const options: ServedHostOptions = {
       cwd,
-      sessionDir: await tempDir(),
+      sessionDir,
       userRoot: await tempDir(),
       projectTrusted: true,
       provider: planWriter,
@@ -60,6 +62,7 @@ describe("a question that waits through a stop", () => {
     await before.prompt(id, "Write the plan.", "queue");
     await vi.waitFor(async () => expect(await before.asks()).toHaveLength(1));
     await before.close?.();
+    expect((await exportToolDecisions(sessionDir, { secrets: [] })).records).toEqual([]);
 
     const after = await servedHost(options);
     try {
@@ -81,9 +84,23 @@ describe("a question that waits through a stop", () => {
       expect(granted).toContainEqual(
         expect.objectContaining({ callId: "w2", verdict: "granted", gate: "user", scope: "once" }),
       );
+      await after.answerAsk("w3", "denied", "once", { reason: "not-now" });
+      await vi.waitFor(() => expect(payloadsIn(log, id, "turn.completed")).toHaveLength(1));
     } finally {
       await after.close?.();
     }
+    const { records } = await exportToolDecisions(sessionDir, { secrets: [] });
+    expect(records).toMatchObject([
+      {
+        callId: "w1",
+        ask: { change: { creates: true } },
+        answer: { by: "person", verdict: "granted" },
+      },
+      { callId: "w2", answer: { by: "grant", scope: "once" }, result: { isError: false } },
+      { callId: "w3", answer: { by: "person", reason: "not-now" } },
+    ]);
+    expect(records[0]).not.toHaveProperty("result");
+    expect(records[1]).not.toHaveProperty("ask");
   });
 
   it("still waits after a stop that winds the work down first, the way the server stops", async () => {

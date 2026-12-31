@@ -93,6 +93,14 @@ sandbox's unconfined consent are not agent calls and are skipped).
 a `once` answer or an answer without scope by `gate: "user"` is a person's; a `user` decision
 with `session` or `workspace` scope is `unknown`, since it may be an answer or a covered call.
 
+When an ask [waits through a stop](../events.md#gateask), the export omits the temporary
+headless refusal. The original call keeps the person's eventual answer and its timing.
+That call did not run, so it has no `result`. A single matching retry in the answer's turn
+keeps its own call ID and result with `by: "grant"`. Its tool and full arguments must match
+and it must have no ask of its own. Ambiguous retries get `by: "unknown"`. The live events
+and export schema stay the same. Regenerate older exports from the original sessions before
+replaying them and review any labels already imported separately.
+
 ## Tasks
 
 | Task | What | Points | State |
