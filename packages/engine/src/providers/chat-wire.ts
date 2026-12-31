@@ -59,7 +59,7 @@ function assistantWire(message: Message): object {
   const calls = toolCalls(message);
   return {
     role: "assistant",
-    ...(text !== "" && { content: text }),
+    ...((text !== "" || calls.length === 0) && { content: text }),
     ...(calls.length > 0 && { tool_calls: calls.map(wireToolCall) }),
   };
 }
