@@ -170,6 +170,7 @@ export class ModelInventory {
       refresh: request.refresh,
     });
     const recognized = result.status === "recognized" ? result : undefined;
+    const unavailable = result.status === "unreachable" ? result : undefined;
     const adapter = recognized === undefined ? undefined : adapterFor(recognized.fingerprint.kind);
     const report: ModelProbeReport = {
       root,
@@ -177,11 +178,11 @@ export class ModelInventory {
       fingerprint: recognized?.fingerprint ?? null,
       health:
         adapter === undefined
-          ? null
+          ? (unavailable?.health ?? null)
           : await adapter.health(this.probeOf(root, request.headers), request.model),
       records: result.status === "unreachable" ? [] : result.records,
       listedOnly: result.status === "unrecognized" ? result.listedOnly : [],
-      detail: result.status === "unreachable" ? result.detail : null,
+      detail: unavailable?.detail ?? null,
     };
     this.learnedBy(request, report);
     return report;
@@ -267,16 +268,17 @@ export class ModelInventory {
       health,
       models,
     });
-    const checkedAt = this.now().toISOString();
     if (result.status === "unreachable") {
-      const health = healthReading("down", result.detail, checkedAt);
-      return row(health, null, this.advertisedRows(server, health));
+      const fingerprint = this.options.cache.fingerprintOf(server.root) ?? null;
+      const models =
+        result.health.state === "down" ? this.advertisedRows(server, result.health) : [];
+      return row(result.health, fingerprint, models);
     }
     const adapter =
       result.status === "recognized" ? adapterFor(result.fingerprint.kind) : undefined;
     if (result.status === "unrecognized" || adapter === undefined || result.inventory === null) {
       const fingerprint = result.status === "recognized" ? result.fingerprint : null;
-      const health = healthReading("up", knownByItsList(fingerprint), checkedAt);
+      const health = healthReading("up", knownByItsList(fingerprint), this.now().toISOString());
       const listed = {
         installed:
           result.status === "unrecognized"

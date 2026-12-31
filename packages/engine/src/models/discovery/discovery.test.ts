@@ -78,12 +78,22 @@ describe("discovery by port probing", () => {
     ]);
   });
 
-  it("advertises local servers in the shape of E3a's manifest", async () => {
+  it("advertises complete local inventories even when other ports are busy", async () => {
     const ollama = await started(new FixtureServer(loadFixture("ollama-0.40.14")));
+    const partial = await started(
+      new FixtureServer(loadFixture("ollama-0.40.14")).route("GET /api/tags", { status: 503 }),
+    );
+    const busy = await started(
+      new FixtureServer(loadFixture("llama-server-b12122")).route("GET /props", { status: 429 }),
+    );
     const adverts = await advertiseLocalServers({
       http: probeHttp(),
       now,
-      ports: [{ port: ollama.port, kinds: ["ollama"] }],
+      ports: [
+        { port: ollama.port, kinds: ["ollama"] },
+        { port: partial.port, kinds: ["ollama"] },
+        { port: busy.port, kinds: ["llama-server"] },
+      ],
     });
     expect(adverts).toEqual([
       {
@@ -137,6 +147,66 @@ describe("discovery from manifests", () => {
 });
 
 describe("ModelInventory", () => {
+  it("keeps learned tool calls across a busy fingerprint read and retires them on a real replacement", async () => {
+    const server = await started(
+      new FixtureServer(loadFixture("llama-server-b12122")).route("GET /models", { status: 404 }),
+    );
+    const { cache, inventory, root, listed } = connectedTo(server);
+    const model = "qwen3.8-27b";
+    await inventory.probe({ endpoint: root, model, behaviour: true });
+    const learned = cache.learning();
+    expect(cache.record(root, model)?.tools).toMatchObject({ known: true, value: true });
+
+    server.route("GET /props", { once: true, status: 429 });
+    expect(await listed()).toMatchObject({
+      fingerprint: "llama-server@b12122",
+      health: { state: "saturated", resident: null },
+      models: [],
+    });
+    expect(cache.learning()).toEqual(learned);
+    expect(await listed()).toMatchObject({
+      fingerprint: "llama-server@b12122",
+      health: { state: "up" },
+      models: expect.arrayContaining([
+        expect.objectContaining({ id: model, classes: expect.arrayContaining(["strong"]) }),
+      ]),
+    });
+
+    server.route("GET /props", { status: 404 });
+    expect(await listed()).toMatchObject({ kind: "openai-compatible", health: { state: "up" } });
+    expect(cache.record(root, model)?.tools.known).toBe(false);
+    expect(cache.learning().learned).toEqual({});
+    expect(server.requestsTo("POST /v1/chat/completions")).toHaveLength(1);
+  });
+
+  it("distinguishes an unavailable model list from an empty one without retrying or calling a model", async () => {
+    const server = await started(
+      new FixtureServer().route(
+        "GET /v1/models",
+        { once: true, body: { data: [{ id: "small" }] } },
+        { once: true, status: 429, body: { data: [{ id: "misleading" }] } },
+        { once: true, status: 503 },
+        { once: true, status: 502 },
+        { body: { data: [] } },
+      ),
+    );
+    const { inventory, root, listed } = connectedTo(server);
+    expect(await listed()).toMatchObject({ models: [{ id: "small" }] });
+    expect(await listed()).toMatchObject({ health: { state: "saturated" }, models: [] });
+    expect(
+      await inventory.probe({ endpoint: root, model: "small", behaviour: true }),
+    ).toMatchObject({
+      status: "unreachable",
+      health: { state: "saturated", detail: expect.stringContaining("503") },
+      records: [],
+      listedOnly: [],
+    });
+    expect(await listed()).toMatchObject({ health: { state: "down" }, models: [] });
+    expect(await listed()).toMatchObject({ health: { state: "up" }, models: [] });
+    expect(server.requestsTo("GET /v1/models")).toHaveLength(5);
+    expect(server.requestsTo("POST /v1/chat/completions")).toEqual([]);
+  });
+
   it("lists loaded, installed, eligible classes, license and cost per node", async () => {
     const ollama = await started(new FixtureServer(loadFixture("ollama-0.40.14")));
     const inventory = new ModelInventory({
@@ -347,3 +417,16 @@ describe("ModelInventory", () => {
     expect(server?.models.find((model) => model.id === "qwen3.8:27b")?.health.state).toBe("down");
   });
 });
+
+function connectedTo(server: FixtureServer) {
+  const root = `http://127.0.0.1:${server.port}`;
+  const cache = new CapabilityCache(now);
+  const inventory = new ModelInventory({
+    cache,
+    now,
+    nodes: async () => [],
+    connections: async () => [{ name: "local", root, node: "self", auth: "none" }],
+  });
+  const listed = async () => (await inventory.list()).nodes[0]?.servers[0];
+  return { root, inventory, cache, listed };
+}

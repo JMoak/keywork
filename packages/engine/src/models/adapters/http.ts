@@ -34,6 +34,16 @@ export class EndpointUnreachableError extends Error {
   }
 }
 
+export class DiscoveryReadError extends Error {
+  readonly state: "saturated" | "down";
+
+  constructor(route: string, status: number) {
+    super(`${route} answered HTTP ${status} during model discovery`);
+    this.name = "DiscoveryReadError";
+    this.state = status === 429 || status === 503 ? "saturated" : "down";
+  }
+}
+
 export function probeHttp(options: ProbeHttpOptions = {}): ProbeHttp {
   const fetchFn = options.fetchFn ?? fetch;
   const timeoutMs = options.timeoutMs ?? defaultProbeTimeoutMs;
@@ -68,6 +78,22 @@ export function sharingReplies(http: ProbeHttp): ProbeHttp {
       return asked;
     },
     post: (url, body, waitMs) => http.post(url, body, waitMs),
+  };
+}
+
+export function discoveryReads(root: string, http: ProbeHttp): ProbeHttp {
+  const shared = sharingReplies(http);
+  return {
+    ...shared,
+    get: async (url) => {
+      const reply = await shared.get(url);
+      const { status } = reply;
+      if (status === 408 || status === 425 || status === 429 || (status >= 500 && status !== 501)) {
+        const route = url.slice(root.length).split("?")[0] ?? "/";
+        throw new DiscoveryReadError(route, status);
+      }
+      return reply;
+    },
   };
 }
 

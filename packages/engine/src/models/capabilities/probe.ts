@@ -1,13 +1,14 @@
 import { probeToolCalls, withToolCallProbe } from "../adapters/behaviour.ts";
 import {
+  DiscoveryReadError,
+  discoveryReads,
   EndpointUnreachableError,
-  joinUrl,
   type ProbeHttp,
-  sharingReplies,
 } from "../adapters/http.ts";
 import { type ListedModel, listedModels, listedRecord } from "../adapters/listed.ts";
 import { serverAdapters } from "../adapters/registry.ts";
 import type { ServerAdapter, ServerInventory, ServerProbe } from "../adapters/types.ts";
+import { type HealthReading, healthReading } from "../health/types.ts";
 import type { CapabilityCache } from "./cache.ts";
 import { mayHoldAConversation } from "./eligibility.ts";
 import { type IdentifiedServer, identifyServer } from "./fingerprint.ts";
@@ -26,7 +27,7 @@ export interface CapabilityProbeOptions {
 }
 
 export type ServerProbeResult =
-  | { status: "unreachable"; root: string; detail: string }
+  | { status: "unreachable"; root: string; detail: string; health: HealthReading }
   | {
       status: "unrecognized";
       root: string;
@@ -46,23 +47,23 @@ export async function probeServer(
   options: CapabilityProbeOptions,
 ): Promise<ServerProbeResult> {
   const probe: ServerProbe = {
-    http: sharingReplies(options.http),
+    http: discoveryReads(root, options.http),
     root,
     now: options.now ?? (() => new Date()),
   };
   try {
     const identified = await identifiedServer(probe, options);
-    if (identified !== undefined) options.cache.remember(root, identified.fingerprint);
     if (identified?.adapter !== undefined) {
       return await describeServer(probe, identified.adapter, identified.fingerprint, options);
     }
     const listed = await listedModels(probe);
+    const records = await listedRecords(probe, listed, identified?.fingerprint, options);
     if (identified === undefined) {
       return {
         status: "unrecognized",
         root,
         listedOnly: listed.map(({ id }) => id),
-        records: await listedRecords(probe, listed, listedFingerprint, options),
+        records,
       };
     }
     return {
@@ -70,14 +71,15 @@ export async function probeServer(
       root,
       fingerprint: identified.fingerprint,
       inventory: null,
-      records: await listedRecords(probe, listed, identified.fingerprint, options),
+      records,
     };
   } catch (cause) {
-    if (cause instanceof EndpointUnreachableError) {
-      options.cache.forgetRecognition(root);
-      return { status: "unreachable", root, detail: cause.message };
-    }
-    throw cause;
+    if (!(cause instanceof EndpointUnreachableError || cause instanceof DiscoveryReadError))
+      throw cause;
+    options.cache.forgetRecognition(root);
+    const state = cause instanceof DiscoveryReadError ? cause.state : "down";
+    const health = healthReading(state, cause.message, probe.now().toISOString());
+    return { status: "unreachable", root, detail: cause.message, health };
   }
 }
 
@@ -87,9 +89,9 @@ async function identifiedServer(
 ): Promise<IdentifiedServer | undefined> {
   const adapters = options.adapters ?? serverAdapters;
   const remembered = options.cache.recognized(probe.root);
-  if (remembered === "listed-only") return askedForItsListAlone(probe, undefined);
+  if (remembered === "listed-only") return undefined;
   if (remembered !== undefined && !adapters.some(({ deltas }) => deltas.kind === remembered.kind))
-    return askedForItsListAlone(probe, { fingerprint: remembered, adapter: undefined });
+    return { fingerprint: remembered, adapter: undefined };
   const identified = await identifyServer(probe, {
     adapters,
     preferred: [
@@ -101,14 +103,6 @@ async function identifiedServer(
   return identified;
 }
 
-async function askedForItsListAlone(
-  probe: ServerProbe,
-  identified: IdentifiedServer | undefined,
-): Promise<IdentifiedServer | undefined> {
-  await probe.http.get(joinUrl(probe.root, "/v1/models"));
-  return identified;
-}
-
 async function describeServer(
   probe: ServerProbe,
   adapter: ServerAdapter,
@@ -116,6 +110,7 @@ async function describeServer(
   options: CapabilityProbeOptions,
 ): Promise<ServerProbeResult> {
   const inventory = await adapter.inventory(probe);
+  options.cache.remember(probe.root, fingerprint);
   const models = options.models ?? [
     ...new Set([
       ...inventory.installed.map((model) => model.id),
@@ -133,11 +128,12 @@ async function describeServer(
 async function listedRecords(
   probe: ServerProbe,
   listed: readonly ListedModel[],
-  fingerprint: ServerFingerprint,
+  identified: ServerFingerprint | undefined,
   options: CapabilityProbeOptions,
 ): Promise<CapabilityRecord[]> {
   const models = options.models ?? listed.map(({ id }) => id);
-  if (models.length === 0) return [];
+  if (models.length === 0 && identified === undefined) return [];
+  const fingerprint = identified ?? listedFingerprint;
   options.cache.remember(probe.root, fingerprint);
   const records: CapabilityRecord[] = [];
   for (const model of models) {
