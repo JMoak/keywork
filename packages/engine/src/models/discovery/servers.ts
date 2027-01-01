@@ -2,12 +2,13 @@ import { isLoopbackEndpoint } from "../../inference/references.ts";
 import type { ManifestModelServer, NodeManifest } from "../../mesh/discovery/manifest.ts";
 import { urlHost } from "../../mesh/transport/tailnet-address.ts";
 import {
+  DiscoveryReadError,
+  discoveryReads,
   EndpointUnreachableError,
   joinUrl,
   type ProbeHttp,
-  sharingReplies,
 } from "../adapters/http.ts";
-import { serverAdapters } from "../adapters/registry.ts";
+import { adapterFor } from "../adapters/registry.ts";
 import type { ServerProbe } from "../adapters/types.ts";
 import { identifyServer } from "../capabilities/fingerprint.ts";
 import { isServerKind } from "../capabilities/record.ts";
@@ -90,9 +91,11 @@ export async function scanHost(
   options: ScanOptions,
 ): Promise<DiscoveredServer[]> {
   const found = await Promise.all(
-    (options.ports ?? knownServerPorts).map((known) => scanPort(node, address, known, options)),
+    (options.ports ?? knownServerPorts).map((known) =>
+      scanPort(node, address, known, options).catch(omitUnavailable),
+    ),
   );
-  return found.flatMap((server) => (server === undefined ? [] : [server]));
+  return found.filter((server) => server !== undefined);
 }
 
 export function mergeDiscovered(
@@ -150,26 +153,28 @@ function addressOf(root: string): { host: string; port: number; loopback: boolea
 
 export async function advertiseLocalServers(options: ScanOptions): Promise<ManifestModelServer[]> {
   const servers = await scanHost("self", "127.0.0.1", options);
-  const now = options.now ?? (() => new Date());
   const adverts = await Promise.all(
-    servers.map(async (server) => {
-      const adapter = serverAdapters.find((candidate) => candidate.deltas.kind === server.kind);
-      const probe: ServerProbe = { http: options.http, root: server.root, now };
-      const inventory = adapter === undefined ? undefined : await adapter.inventory(probe);
-      return {
-        kind: server.kind,
-        port: server.port,
-        auth: server.auth,
-        installed: inventory?.installed.map((model) => model.id) ?? [],
-        loaded: inventory?.loaded.map((model) => model.id) ?? [],
-      };
-    }),
+    servers.map((server) => advertisementOf(server, options).catch(omitUnavailable)),
   );
-  return adverts;
+  return adverts.filter((advert) => advert !== undefined);
 }
 
 export function rootOf(address: string, port: number): string {
   return `http://${urlHost(address)}:${port}`;
+}
+
+async function advertisementOf(
+  server: DiscoveredServer,
+  options: ScanOptions,
+): Promise<ManifestModelServer> {
+  const inventory = await adapterFor(server.kind)?.inventory(discoveryProbe(server.root, options));
+  return {
+    kind: server.kind,
+    port: server.port,
+    auth: server.auth,
+    installed: inventory?.installed.map((model) => model.id) ?? [],
+    loaded: inventory?.loaded.map((model) => model.id) ?? [],
+  };
 }
 
 async function scanPort(
@@ -179,25 +184,29 @@ async function scanPort(
   options: ScanOptions,
 ): Promise<DiscoveredServer | undefined> {
   const root = rootOf(address, known.port);
-  const http = sharingReplies(options.http);
-  const probe: ServerProbe = { http, root, now: options.now ?? (() => new Date()) };
-  try {
-    const identified = await identifyServer(probe, { preferred: known.kinds });
-    const found = (kind: ServerKind, auth: "none" | "key"): DiscoveredServer => ({
-      node,
-      root,
-      port: known.port,
-      kind,
-      source: "probed",
-      auth,
-      advertised: null,
-    });
-    if (identified !== undefined) return found(identified.fingerprint.kind, "none");
-    const listing = await http.get(joinUrl(root, "/v1/models"));
-    if (listing.status === 401 || listing.status === 403) return found("openai-compatible", "key");
-    return listing.ok ? found("openai-compatible", "none") : undefined;
-  } catch (cause) {
-    if (cause instanceof EndpointUnreachableError) return undefined;
-    throw cause;
-  }
+  const probe = discoveryProbe(root, options);
+  const identified = await identifyServer(probe, { preferred: known.kinds });
+  const found = (kind: ServerKind, auth: "none" | "key"): DiscoveredServer => ({
+    node,
+    root,
+    port: known.port,
+    kind,
+    source: "probed",
+    auth,
+    advertised: null,
+  });
+  if (identified !== undefined) return found(identified.fingerprint.kind, "none");
+  const listing = await probe.http.get(joinUrl(root, "/v1/models"));
+  if (listing.status === 401 || listing.status === 403) return found("openai-compatible", "key");
+  return listing.ok ? found("openai-compatible", "none") : undefined;
+}
+
+function discoveryProbe(root: string, options: ScanOptions): ServerProbe {
+  return { http: discoveryReads(root, options.http), root, now: options.now ?? (() => new Date()) };
+}
+
+function omitUnavailable(cause: unknown): undefined {
+  if (cause instanceof EndpointUnreachableError || cause instanceof DiscoveryReadError)
+    return undefined;
+  throw cause;
 }

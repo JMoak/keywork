@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync } from "node:fs";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -998,9 +998,7 @@ describe("K0 and K1 under serve: checkpoints, per-session inference, and the ver
     });
 
   async function checkpointed(provider: MockProvider) {
-    const options = await hostOptions(provider);
-    options.checkpointsGitDir = join(await tempDir(), "shadow");
-    return options;
+    return { ...(await hostOptions(provider)), checkpointsGitDir: join(await tempDir(), "shadow") };
   }
 
   function fakeBinding(provider: string, model: string): InferenceBinding {
@@ -1207,6 +1205,28 @@ describe("K0 and K1 under serve: checkpoints, per-session inference, and the ver
       expect(await readFile(at("agent.ts"), "utf8")).toBe(agentFile);
       expect(await readFile(at("later.md"), "utf8")).toBe("written after the restore\n");
       expect(await keepersWork(at)).toEqual({ notes: "my notes\n", edit: "mine, edited\n" });
+      await close();
+    });
+
+    it("keeps the restore staged until redo can read its checkpoint", async () => {
+      const { options, opened, id, at, close } = await keeperBesideAgent();
+      const restored = await post(opened.call, `/sessions/${id}/restore`, { turn: 1 });
+      const { leafId } = (await restored.json()) as { leafId: string };
+      const objects = join(options.checkpointsGitDir, "objects");
+      await rename(objects, `${objects}-offline`);
+
+      const failed = await post(opened.call, `/sessions/${id}/redo`);
+      expect(failed.status).toBe(500);
+      expect(await failed.json()).toMatchObject({
+        error: expect.stringContaining("no checkpoint"),
+      });
+      expect((await findSession(options.sessionDir ?? "", id))?.leafId()).toBe(leafId);
+      expect(existsSync(at("agent.ts"))).toBe(false);
+
+      await rename(`${objects}-offline`, objects);
+      expect((await post(opened.call, `/sessions/${id}/redo`)).status).toBe(200);
+      expect(await readFile(at("agent.ts"), "utf8")).toBe(agentFile);
+      expect((await post(opened.call, `/sessions/${id}/redo`)).status).toBe(404);
       await close();
     });
 

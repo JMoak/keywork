@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import {
   type AskChoice,
   type AskRule,
@@ -135,6 +136,7 @@ export class AskQueue {
 
   guardFor(sessionId: string, options: { decide?: boolean } = {}): ToolGuard {
     return {
+      newChatCallId: () => this.newChatCallId(),
       confirm: (call, announced, signal) =>
         this.ask(sessionId, call, announced, options.decide !== false, signal),
       grantsQuietly: (call, rule) => this.grants?.grantsQuietly?.(sessionId, call, rule) === true,
@@ -162,6 +164,9 @@ export class AskQueue {
     stopped?: AbortSignal,
   ): Promise<Confirmation> {
     if (stopped?.aborted === true) return Promise.resolve(declinedAtTheStop);
+    if (this.known(call.callId)) {
+      return Promise.resolve({ approved: false, gate: "headless", asked: false });
+    }
     return new Promise((resolve) => {
       const { preview, questions, reason, choices } = announced ?? {};
       const ask: KeptAsk = {
@@ -183,7 +188,7 @@ export class AskQueue {
       this.keep();
       for (const follower of [...this.followers]) follower.asked(publicOf(ask));
       if (decide && !keepersAlone.has(ask.rule) && questions === undefined) {
-        void this.decide(publicOf(ask), announced);
+        void this.decide(waiting, announced);
       }
     });
   }
@@ -255,6 +260,18 @@ export class AskQueue {
     }
   }
 
+  private newChatCallId(): string {
+    let id: string;
+    do {
+      id = Array.from({ length: 9 }, () => alphabet[randomInt(alphabet.length)]).join("");
+    } while (this.known(id));
+    return id;
+  }
+
+  private known(callId: string): boolean {
+    return this.pending.has(callId) || this.settled.includes(callId);
+  }
+
   private declineAtAStop(waiting: Waiting, stopped: AbortSignal | undefined): void {
     if (stopped === undefined) return;
     const decline = () => this.settle(waiting.ask.callId, "denied", { denial: notNow });
@@ -262,11 +279,11 @@ export class AskQueue {
     waiting.unwatch = () => stopped.removeEventListener("abort", decline);
   }
 
-  private async decide(ask: PendingAsk, announced: PermissionAsk | undefined): Promise<void> {
+  private async decide(waiting: Waiting, announced: PermissionAsk | undefined): Promise<void> {
     if (this.decider === undefined) return;
-    const decided = await this.decider(ask, announced).catch(() => undefined);
-    const waiting = this.pending.get(ask.callId);
-    if (decided === undefined || waiting === undefined) return;
+    const { ask } = waiting;
+    const decided = await this.decider(publicOf(ask), announced).catch(() => undefined);
+    if (decided === undefined || this.pending.get(ask.callId) !== waiting) return;
     this.pending.delete(ask.callId);
     clearTimeout(waiting.timer);
     waiting.unwatch?.();
@@ -296,7 +313,9 @@ export class AskQueue {
     waiting.answered = true;
     if (allows) this.allow(ask.sessionId, allowance);
     this.started(ask, answer).then(
-      () => this.settle(ask.callId, verdict, said),
+      () => {
+        if (this.pending.get(ask.callId) === waiting) this.settle(ask.callId, verdict, said);
+      },
       () => {
         waiting.answered = false;
         if (allows) this.spendAllowance(ask.sessionId, allowance);
@@ -380,6 +399,8 @@ export class AskQueue {
 }
 
 const rememberedSettlements = 200;
+
+const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 // What an agent program asks, and what always asks, is answered by the keeper and nobody else.
 const keepersAlone: ReadonlySet<AskRule> = new Set(["always", "outside"]);

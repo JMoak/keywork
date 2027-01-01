@@ -376,6 +376,8 @@ describe("a creature that works through the keeper's agent program", () => {
     const world = await outsideWorld({ turns: [[{ say: "one" }, spent]] });
     const pip = await world.creature("Pip");
     await world.say(pip, "first");
+    // The plan refresh started by this turn also writes to the shim's log.
+    await world.agents.report();
     const before = world.shim.heard().length;
 
     expect(await world.host.compact(pip)).toMatchObject({
