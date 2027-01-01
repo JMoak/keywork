@@ -327,6 +327,88 @@ describe("tool decisions from a session journal", () => {
     expect(exported).toContain("‹redacted:assignment›");
   });
 
+  it("counts what was shown without exporting a note, caption or feed line", async () => {
+    const { store } = await newSession();
+    const text = "words from a private file";
+    await called(store, "c1", "show", {
+      what: [
+        { kind: "note", ref: text.repeat(60), title: text, mark: { text } },
+        { kind: "note", ref: text },
+        { kind: "pane", ref: text },
+        { kind: "pane", ref: "shell" },
+        { kind: "pane", ref: "screen" },
+        { kind: text },
+        { kind: "__proto__", ref: text },
+        { kind: "constructor" },
+        null,
+      ],
+      say: text,
+      why: text,
+    });
+    await journaled(
+      store,
+      decided({ tool: "show", callId: "c1", verdict: "granted", gate: "user", asked: true }),
+    );
+
+    const record = onlyRecord(store);
+    expect(JSON.stringify(record).includes(text)).toBe(false);
+    expect(record.subject).toEqual({
+      kind: "call",
+      arguments: JSON.stringify({
+        what: { note: 2, pane: 1, terminal: 1, screen: 1, unknown: 4 },
+        say: true,
+      }),
+      truncated: true,
+    });
+  });
+
+  it("withholds short conversation and file bodies even from denied or malformed calls", async () => {
+    const { store } = await newSession();
+    const text = "private contents";
+    const calls = {
+      show: { say: text },
+      arrange: {
+        panes: [text, "another pane"],
+        mark: { [text]: { text }, constructor: text, "another pane": null },
+        signal: { [text]: "critical", "another pane": null },
+        why: text,
+      },
+      withdraw: { id: ["all"], except: [text, "another pane"] },
+      message: { to: text, node: text, text },
+      delegate: { title: text, bot: text, prompt: text },
+      schedule: {
+        note: text,
+        tools: text,
+        grants: [{ action: "read", resource: text }, { action: "write", resource: text }, null],
+      },
+      skill_create: { name: text, description: text, body: text },
+      skill_rewrite: { name: text, body: text },
+      skill_patch: { oldText: text, newText: text },
+      write: { content: text },
+      edit: { path: null, oldText: text, newText: text },
+    };
+    for (const [tool, args] of Object.entries(calls)) {
+      await called(store, tool, tool, args);
+      await journaled(
+        store,
+        decided({ tool, callId: tool, verdict: "denied", gate: "user", asked: true }),
+      );
+    }
+
+    const records = toolDecisionsOf(store, { secrets: [], rootSession: store.header.id });
+    expect(records).toHaveLength(Object.keys(calls).length);
+    const facts = new Map<string, unknown>();
+    for (const record of records) {
+      expect(JSON.stringify(record).includes(text), record.tool).toBe(false);
+      expect(record.subject).toMatchObject({ kind: "call", truncated: true });
+      if (record.subject.kind === "call")
+        facts.set(record.tool, JSON.parse(record.subject.arguments));
+    }
+    expect(facts.get("arrange")).toMatchObject({ all: false, named: 2, marks: 3, signals: 2 });
+    expect(facts.get("withdraw")).toEqual({ all: true, named: 0, except: 2 });
+    expect(facts.get("schedule")).toEqual({ recurring: false, check: false, grants: 2 });
+  });
+
   it("caps a long command and says so", async () => {
     const { store } = await newSession();
     await called(store, "c1", "bash", { command: `echo ${"a b ".repeat(2_000)}` });
