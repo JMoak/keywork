@@ -78,12 +78,22 @@ describe("discovery by port probing", () => {
     ]);
   });
 
-  it("advertises local servers in the shape of E3a's manifest", async () => {
+  it("advertises complete local inventories even when other ports are busy", async () => {
     const ollama = await started(new FixtureServer(loadFixture("ollama-0.40.14")));
+    const partial = await started(
+      new FixtureServer(loadFixture("ollama-0.40.14")).route("GET /api/tags", { status: 503 }),
+    );
+    const busy = await started(
+      new FixtureServer(loadFixture("llama-server-b12122")).route("GET /props", { status: 429 }),
+    );
     const adverts = await advertiseLocalServers({
       http: probeHttp(),
       now,
-      ports: [{ port: ollama.port, kinds: ["ollama"] }],
+      ports: [
+        { port: ollama.port, kinds: ["ollama"] },
+        { port: partial.port, kinds: ["ollama"] },
+        { port: busy.port, kinds: ["llama-server"] },
+      ],
     });
     expect(adverts).toEqual([
       {
@@ -137,6 +147,117 @@ describe("discovery from manifests", () => {
 });
 
 describe("ModelInventory", () => {
+  it("does not let a late tool check replace the server now at that address", async () => {
+    const endpoint = "http://localhost:8080";
+    const model = "small";
+    const cache = new CapabilityCache(now);
+    const previous = pendingCheck("0.32.0");
+    const replacement = pendingCheck("0.33.0");
+    let server = previous;
+    let busy = false;
+    const inventory = new ModelInventory({
+      cache,
+      now,
+      nodes: async () => [],
+      http: probeHttp({
+        fetchFn: async (url, init) => {
+          if (init?.method === "POST") {
+            server.checking.resolve();
+            return server.answer.promise;
+          }
+          if (url === `${endpoint}/version`) return Response.json({ version: server.version });
+          if (url === `${endpoint}/v1/models`) {
+            return Response.json({ data: [{ id: model }] }, { status: busy ? 429 : 200 });
+          }
+          return Response.json({}, { status: 404 });
+        },
+      }),
+    });
+
+    const old = inventory.probe({ endpoint, model, behaviour: true });
+    await previous.checking.promise;
+    busy = true;
+    expect(await inventory.probe({ endpoint })).toMatchObject({ health: { state: "saturated" } });
+    busy = false;
+    server = replacement;
+    await inventory.probe({ endpoint });
+    expect(cache.toolChecks.isAsking(endpoint, model)).toBe(false);
+    const current = inventory.probe({ endpoint, model, behaviour: true });
+    await replacement.checking.promise;
+
+    previous.answer.resolve(Response.json({ choices: [{ message: { content: "No tool." } }] }));
+    expect(await old).toMatchObject({ status: "unreachable", records: [] });
+    expect(cache.fingerprintOf(endpoint)?.id).toBe("vllm@0.33.0");
+    expect(cache.toolChecks.isAsking(endpoint, model)).toBe(true);
+    expect(cache.record(endpoint, model)?.tools.known).toBe(false);
+    expect(cache.learning().learned).toEqual({});
+
+    const ping = { type: "function", function: { name: "keywork_probe_ping", arguments: "{}" } };
+    replacement.answer.resolve(Response.json({ choices: [{ message: { tool_calls: [ping] } }] }));
+    await current;
+    expect(cache.record(endpoint, model)?.tools).toMatchObject({ known: true, value: true });
+  });
+
+  it("keeps learned tool calls across a busy fingerprint read and retires them on a real replacement", async () => {
+    const server = await started(
+      new FixtureServer(loadFixture("llama-server-b12122")).route("GET /models", { status: 404 }),
+    );
+    const { cache, inventory, root, listed } = connectedTo(server);
+    const model = "qwen3.8-27b";
+    await inventory.probe({ endpoint: root, model, behaviour: true });
+    const learned = cache.learning();
+    expect(cache.record(root, model)?.tools).toMatchObject({ known: true, value: true });
+
+    server.route("GET /props", { once: true, status: 429 });
+    expect(await listed()).toMatchObject({
+      fingerprint: "llama-server@b12122",
+      health: { state: "saturated", resident: null },
+      models: [],
+    });
+    expect(cache.learning()).toEqual(learned);
+    expect(await listed()).toMatchObject({
+      fingerprint: "llama-server@b12122",
+      health: { state: "up" },
+      models: expect.arrayContaining([
+        expect.objectContaining({ id: model, classes: expect.arrayContaining(["strong"]) }),
+      ]),
+    });
+
+    server.route("GET /props", { status: 404 });
+    expect(await listed()).toMatchObject({ kind: "openai-compatible", health: { state: "up" } });
+    expect(cache.record(root, model)?.tools.known).toBe(false);
+    expect(cache.learning().learned).toEqual({});
+    expect(server.requestsTo("POST /v1/chat/completions")).toHaveLength(1);
+  });
+
+  it("distinguishes an unavailable model list from an empty one without retrying or calling a model", async () => {
+    const server = await started(
+      new FixtureServer().route(
+        "GET /v1/models",
+        { once: true, body: { data: [{ id: "small" }] } },
+        { once: true, status: 429, body: { data: [{ id: "misleading" }] } },
+        { once: true, status: 503 },
+        { once: true, status: 502 },
+        { body: { data: [] } },
+      ),
+    );
+    const { inventory, root, listed } = connectedTo(server);
+    expect(await listed()).toMatchObject({ models: [{ id: "small" }] });
+    expect(await listed()).toMatchObject({ health: { state: "saturated" }, models: [] });
+    expect(
+      await inventory.probe({ endpoint: root, model: "small", behaviour: true }),
+    ).toMatchObject({
+      status: "unreachable",
+      health: { state: "saturated", detail: expect.stringContaining("503") },
+      records: [],
+      listedOnly: [],
+    });
+    expect(await listed()).toMatchObject({ health: { state: "down" }, models: [] });
+    expect(await listed()).toMatchObject({ health: { state: "up" }, models: [] });
+    expect(server.requestsTo("GET /v1/models")).toHaveLength(5);
+    expect(server.requestsTo("POST /v1/chat/completions")).toEqual([]);
+  });
+
   it("lists loaded, installed, eligible classes, license and cost per node", async () => {
     const ollama = await started(new FixtureServer(loadFixture("ollama-0.40.14")));
     const inventory = new ModelInventory({
@@ -347,3 +468,24 @@ describe("ModelInventory", () => {
     expect(server?.models.find((model) => model.id === "qwen3.8:27b")?.health.state).toBe("down");
   });
 });
+
+function pendingCheck(version: string) {
+  return {
+    version,
+    checking: Promise.withResolvers<void>(),
+    answer: Promise.withResolvers<Response>(),
+  };
+}
+
+function connectedTo(server: FixtureServer) {
+  const root = `http://127.0.0.1:${server.port}`;
+  const cache = new CapabilityCache(now);
+  const inventory = new ModelInventory({
+    cache,
+    now,
+    nodes: async () => [],
+    connections: async () => [{ name: "local", root, node: "self", auth: "none" }],
+  });
+  const listed = async () => (await inventory.list()).nodes[0]?.servers[0];
+  return { root, inventory, cache, listed };
+}

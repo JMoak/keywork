@@ -8,13 +8,12 @@ import {
   type ProviderResponseReceipt,
   type TurnDelta,
 } from "../provider.ts";
+import { ChatStream } from "./chat-stream.ts";
 import { toChatRequest } from "./chat-wire.ts";
 import { ProviderEmptyStreamError, ProviderStreamError } from "./errors.ts";
 import { cachesAsAnthropic, withCacheBreakpoints } from "./openrouter-cache.ts";
 import { boundedOpenRouterBody, openRouterRequestSupport } from "./openrouter-limits.ts";
-import { sseJsonEvents } from "./sse.ts";
 import { type AuthHeaders, bearerHeaders, type FetchLike, postForStream } from "./transport.ts";
-import { ToolCallAssembler } from "./wire-parts.ts";
 
 export interface OpenAiCompatibleOptions {
   name: string;
@@ -83,13 +82,7 @@ export class OpenAiCompatibleProvider implements Provider {
         }
       },
     });
-    yield* assembleTurn(
-      this.name,
-      sseJsonEvents(this.name, body),
-      watch,
-      receipt,
-      request.onResponse,
-    );
+    yield* assembleTurn(this.name, body, watch, request, receipt);
   }
 }
 
@@ -113,24 +106,18 @@ interface WireDelta {
   content?: string | null;
   reasoning?: string | null;
   reasoning_content?: string | null;
-  tool_calls?: ToolCallFragment[];
-}
-
-interface ToolCallFragment {
-  index: number;
-  id?: string;
-  function?: { name?: string; arguments?: string };
 }
 
 async function* assembleTurn(
   provider: string,
-  events: AsyncIterable<unknown>,
+  body: ReadableStream<Uint8Array>,
   watch: ReplyWatch,
+  { newChatCallId, onResponse }: ProviderRequest,
   receipt?: ProviderResponseReceipt,
-  onResponse?: ProviderRequest["onResponse"],
 ): AsyncGenerator<TurnDelta> {
-  const turn = new TurnAssembly(provider, watch);
-  for await (const raw of events) {
+  const stream = new ChatStream(provider, newChatCallId);
+  const turn = new TurnAssembly(provider, watch, stream);
+  for await (const raw of stream.events(body)) {
     const event = raw as StreamEvent;
     if (receipt !== undefined) updateReceipt(receipt, event, onResponse);
     yield* turn.absorb(event);
@@ -139,17 +126,14 @@ async function* assembleTurn(
 }
 
 class TurnAssembly {
-  private readonly calls: ToolCallAssembler;
   private usage: Usage | undefined;
-  private finished = false;
   private answered = false;
 
   constructor(
     private readonly provider: string,
     private readonly watch: ReplyWatch,
-  ) {
-    this.calls = new ToolCallAssembler(provider);
-  }
+    private readonly stream: ChatStream,
+  ) {}
 
   *absorb(event: StreamEvent): Generator<TurnDelta> {
     if (event.error != null) {
@@ -160,13 +144,16 @@ class TurnAssembly {
       this.watch.usageKnown(this.usage);
     }
     const choice = event.choices?.[0];
-    if (typeof choice?.finish_reason === "string") this.finished = true;
     yield* this.absorbDelta(choice?.delta);
+    if (this.stream.collectTools(choice)) {
+      this.watch.firstToken();
+      this.answered = true;
+    }
   }
 
   *finish(receipt: ProviderResponseReceipt | undefined): Generator<TurnDelta> {
     if (this.endedEmpty()) throw new ProviderEmptyStreamError(this.provider);
-    for (const call of this.calls.completed()) yield { type: "tool-call", call };
+    for (const call of this.stream.completedTools()) yield { type: "tool-call", call };
     yield {
       type: "done",
       usage: this.watch.finished(this.usage ?? { inputTokens: 0, outputTokens: 0 }),
@@ -185,19 +172,10 @@ class TurnAssembly {
       this.answered = true;
       yield { type: "text", text: delta.content };
     }
-    for (const fragment of delta?.tool_calls ?? []) {
-      this.watch.firstToken();
-      this.answered = true;
-      this.calls.add(fragment.index, {
-        id: fragment.id,
-        name: fragment.function?.name,
-        argumentsJson: fragment.function?.arguments,
-      });
-    }
   }
 
   private endedEmpty(): boolean {
-    return !this.finished && !this.answered && this.usage === undefined;
+    return !this.stream.finished && !this.answered && this.usage === undefined;
   }
 }
 

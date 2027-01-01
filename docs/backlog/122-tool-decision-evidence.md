@@ -89,9 +89,21 @@ sandbox's unconfined consent are not agent calls and are skipped).
 | `answer` | `{ at, verdict, gate, scope?, by, afterMs?, reason?, note? }`. `by` is `person`, `headless`, `grant`, `rule`, `program` (an agent program's own settings allowed it) or `unknown`; `afterMs` is the time from the ask to the answer; `reason` is why a person denied (`unsafe`, `not-now` or `other`, contract 1.4), absent on a grant and on a denial answered without one; `note` is the person's own words on a denial (contract 1.6), with secrets scrubbed and clipped at 1000 characters. |
 | `result` | `{ isError }` for a granted call that ran. |
 
+Some older sessions reused a call ID. If a session has more than one call, ask or result
+for the same ID, the export skips that ID so an earlier answer cannot attach to a later
+command. Other calls in the session still export.
+
 `by` reads `asked` when the decision has it. An older decision is read conservatively: a denial,
 a `once` answer or an answer without scope by `gate: "user"` is a person's; a `user` decision
 with `session` or `workspace` scope is `unknown`, since it may be an answer or a covered call.
+
+When an ask [waits through a stop](../events.md#gateask), the export omits the temporary
+headless refusal. The original call keeps the person's eventual answer and its timing.
+That call did not run, so it has no `result`. A single matching retry in the answer's turn
+keeps its own call ID and result with `by: "grant"`. Its tool and full arguments must match
+and it must have no ask of its own. Ambiguous retries get `by: "unknown"`. The live events
+and export schema stay the same. Regenerate older exports from the original sessions before
+replaying them and review any labels already imported separately.
 
 ## Tasks
 
