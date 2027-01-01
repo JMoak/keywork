@@ -1545,7 +1545,13 @@ export {
   type ShellRunOptions,
   ShellSession,
 } from "./tools/shell-session.ts";
-export { type ShowSettings, type ShowTarget, showTool, showToolName } from "./tools/show.ts";
+export {
+  machinePaneIn,
+  type ShowSettings,
+  type ShowTarget,
+  showTool,
+  showToolName,
+} from "./tools/show.ts";
 export { shownTool, shownToolName } from "./tools/shown.ts";
 export {
   type TemperamentSeat,

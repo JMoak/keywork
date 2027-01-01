@@ -1,10 +1,11 @@
 import { replyWords } from "../../providers/errors.ts";
+import { parseToolArguments } from "../../providers/wire-parts.ts";
 import { known, unknownCapability } from "../capabilities/record.ts";
 import { type ToolCheckAnswer, undecidedFinding } from "../capabilities/tool-checks.ts";
 import type { CapabilityRecord } from "../capabilities/types.ts";
 import { coldFirstTokenCeilingMs, spokenDuration } from "../health/timeouts.ts";
 import { EndpointUnreachableError, type HttpReply, joinUrl } from "./http.ts";
-import { arrayAt, objectAt, stringAt } from "./json.ts";
+import { arrayAt, isRecord, objectAt, stringAt } from "./json.ts";
 import type { ServerProbe } from "./types.ts";
 
 export type ToolCallProbeOutcome = ToolCheckAnswer;
@@ -89,14 +90,45 @@ function toolCheckRequest(model: string): Record<string, unknown> {
 }
 
 function answerOf(body: unknown): ToolCallProbeOutcome {
-  const choice = arrayAt(body, "choices")[0];
+  const choice = objectAt(arrayAt(body, "choices")[0]);
+  const finish = choice.finish_reason;
+  if (objectAt(body).error != null || choice.error != null || finish === "error") {
+    return undecided("the server reported an error during the check");
+  }
+  const reportedCall = finish === "tool_calls" || finish === "function_call";
+  if (finish !== undefined && finish !== "stop" && !reportedCall) {
+    return undecided(interruption(finish));
+  }
   const message = objectAt(choice, "message");
-  if (arrayAt(message, "tool_calls").length > 0) return { kind: "tool_calls" };
-  const finish = stringAt(choice, "finish_reason");
+  const calls = message.tool_calls ?? [];
+  if (!Array.isArray(calls)) return undecided("it sent tool calls in an unreadable format");
+  if (calls.length > 0) {
+    return calls.every(isProbeCall)
+      ? { kind: "tool_calls" }
+      : undecided("it did not return a complete call to the test tool");
+  }
+  if (reportedCall || message.function_call != null) {
+    return undecided("it reported a tool call without sending it in tool_calls");
+  }
   const words = stringAt(message, "content")?.trim() ?? "";
-  if (finish === "length") return undecided("it was still thinking when the check ran out of room");
   if (words !== "") return { kind: "content", text: words };
   return undecided("it answered with neither words nor a tool call");
+}
+
+function interruption(finish: unknown): string {
+  if (finish === "length") return "the check reached its output limit";
+  if (finish === "cancelled" || finish === "canceled") return "the check was cancelled";
+  if (finish === "content_filter") return "the server filtered the answer";
+  return "the server did not confirm that the answer finished";
+}
+
+function isProbeCall(call: unknown): boolean {
+  if (!isRecord(call) || (call.type !== undefined && call.type !== "function")) return false;
+  if (call.id != null && typeof call.id !== "string") return false;
+  const fn = objectAt(call, "function");
+  if (fn.name !== toolCallProbeName) return false;
+  const args = fn.arguments;
+  return args === undefined || (typeof args === "string" && isRecord(parseToolArguments(args)));
 }
 
 function refusalOf(reply: HttpReply): ToolCallProbeOutcome {

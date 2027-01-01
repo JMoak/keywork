@@ -10,6 +10,7 @@ export {
   arrangementShapes,
   arrangementsPerMinute,
   type GestureName,
+  meansEverything,
   outsideAtOnce,
   type PaneGesture,
   placementWaitMs,

@@ -74,6 +74,7 @@ export type Confirmation =
     };
 
 export interface ToolGuard {
+  newChatCallId?: () => string;
   confirm?(call: ToolCallPart, ask?: PermissionAsk, signal?: AbortSignal): Promise<Confirmation>;
   grantsQuietly?(call: ToolCallPart, rule: AskRule): boolean;
   answeredBefore?(call: ToolCallPart): boolean;
@@ -831,6 +832,7 @@ export class Agent {
       systemPrompt: this.systemPrompt,
       messages: this.notes.layInto(await this.asTheModelIsSent()),
       tools,
+      newChatCallId: this.guard?.newChatCallId,
       ...(this.thinkingRequested && { thinking: true }),
       ...this.marks.forRequest(tools, this.effortRequested, this.messages.length),
       cacheDiagnostics: { previousResponseId: this.previousResponseId },

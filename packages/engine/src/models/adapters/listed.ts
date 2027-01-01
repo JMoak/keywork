@@ -6,7 +6,7 @@ import type {
   Modalities,
   ServerFingerprint,
 } from "../capabilities/types.ts";
-import { EndpointUnreachableError, joinUrl } from "./http.ts";
+import { joinUrl } from "./http.ts";
 import { arrayAt, isRecord, numberAt, stringAt } from "./json.ts";
 import { localChatProvider } from "./local-chat.ts";
 import type { ChatOptions, ServerDeltas, ServerProbe } from "./types.ts";
@@ -43,16 +43,12 @@ export function listedChat(options: ChatOptions): Provider {
 }
 
 export async function listedModels(probe: ServerProbe): Promise<ListedModel[]> {
-  try {
-    const reply = await probe.http.get(joinUrl(probe.root, listingRoute));
-    return arrayAt(reply.body, "data").flatMap((entry) => {
-      const id = stringAt(entry, "id");
-      return id === undefined || id === "" ? [] : [{ id, facts: listedFactsOf(entry) }];
-    });
-  } catch (cause) {
-    if (cause instanceof EndpointUnreachableError) return [];
-    throw cause;
-  }
+  const reply = await probe.http.get(joinUrl(probe.root, listingRoute));
+  if (!reply.ok) return [];
+  return arrayAt(reply.body, "data").flatMap((entry) => {
+    const id = stringAt(entry, "id");
+    return id === undefined || id === "" ? [] : [{ id, facts: listedFactsOf(entry) }];
+  });
 }
 
 export function listedFactsOf(entry: unknown): ListedFacts {
