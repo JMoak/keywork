@@ -1,11 +1,12 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SentImage } from "../images.ts";
 import { MockProvider } from "../mock-provider.ts";
-import { findProgram, type ProgramCommand } from "../outside/program.ts";
+import type { ProgramCommand } from "../outside/program.ts";
 import type { Provider, ProviderRequest, TurnDelta } from "../provider.ts";
 import type { PersistentShell } from "../tools/shell-session.ts";
+import { fixtureLines, installFixture } from "./outside-program.ts";
 import type { FakeScript } from "./outside-script.ts";
 
 export { type ClaudeScript, installClaude } from "./outside-claude.ts";
@@ -117,39 +118,8 @@ export function installOutsideProgram(
   name: string,
   script: FakeScript,
 ): OutsideProgramShim {
-  const play = (played: FakeScript) =>
-    writeFileSync(join(dir, "script.json"), JSON.stringify(played));
-  play(script);
-  const fixture = new URL("./outside-fixture.ts", import.meta.url).href;
-  const entry = `process.argv.splice(2, 0, ${JSON.stringify(dir)});\nawait import(${JSON.stringify(fixture)});\n`;
-  writeFileSync(join(dir, `${name}.mjs`), entry);
-  if (process.platform === "win32") writeFileSync(join(dir, `${name}.cmd`), packageShim(name));
-  else writeFileSync(join(dir, name), posixShim(join(dir, `${name}.mjs`)), { mode: 0o755 });
-  const searchPath = [dir, dirname(process.execPath)].join(delimiter);
-  const command = findProgram(name, { PATH: searchPath });
-  if (command === undefined) throw new Error(`${name} could not be installed in ${dir}`);
   return {
-    searchPath,
-    command,
-    play,
-    heard: () => linesIn(join(dir, "heard.jsonl")).map((line) => JSON.parse(line) as HeardLine),
-    pids: () => linesIn(join(dir, "pids")).map(Number),
+    ...installFixture(dir, name, "outside-fixture.ts", script),
+    heard: () => fixtureLines<HeardLine>(join(dir, "heard.jsonl")),
   };
-}
-
-function packageShim(name: string): string {
-  return ["@ECHO off", "SETLOCAL", "SET dp0=%~dp0", `"node"  "%dp0%\\${name}.mjs" %*`, ""].join(
-    "\r\n",
-  );
-}
-
-function posixShim(entry: string): string {
-  return `#!/bin/sh\nexec '${process.execPath}' '${entry}' "$@"\n`;
-}
-
-function linesIn(file: string): string[] {
-  if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8")
-    .split("\n")
-    .filter((line) => line !== "");
 }
