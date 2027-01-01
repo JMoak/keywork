@@ -408,6 +408,11 @@ Fires when a turn ends early: the user interrupts it, the abort route is called,
 prompt arrives and the turn makes way for it. The partial assistant message is kept in history
 and any tool calls it made without results are settled as errors.
 
+When a turn stops during thinking, the next Chat Completions request keeps that
+assistant turn between the two prompts. With no reply text or tool call, it sends
+`content: ""` so the server receives a complete message. The displayed thinking
+stays out of the request. A tool call alone still needs no text.
+
 | Field | Type | Meaning |
 |---|---|---|
 | `message` | `Message` | The partial assistant message. |
