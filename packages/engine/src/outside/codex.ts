@@ -32,7 +32,7 @@ import {
   usageOf,
   vendorAnswers,
 } from "./codex-forms.ts";
-import { FollowedMode, modeHad, modesOf, openedIn } from "./codex-modes.ts";
+import { type AskCodex, FollowedMode, modeHad, modesOf, openedIn } from "./codex-modes.ts";
 import {
   type LinkLooking,
   type LinkOpening,
@@ -64,7 +64,7 @@ export const codexDialect: OutsideDialect = {
 async function look(looking: LinkLooking): Promise<OutsideSighting> {
   const { peer, program, version } = await connected(looking, silentHandlers);
   try {
-    const ask = (method: string, params: Fields) => peer.request(method, params, looking.answerMs);
+    const ask: AskCodex = (method, params) => peer.request(method, params, looking.answerMs);
     const [account, models, modes] = await Promise.all([
       ask("account/read", { refreshToken: false }).then(fieldsOf),
       everyModel(ask),
@@ -270,7 +270,7 @@ class CodexLink implements OutsideLink {
     );
   }
 
-  private ask(method: string, params: Fields): Promise<unknown> {
+  private ask(method: string, params: Fields | null): Promise<unknown> {
     return this.peer.request(method, params, this.opening.answerMs);
   }
 

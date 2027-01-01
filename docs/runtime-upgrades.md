@@ -237,6 +237,12 @@ installed and signed in to. That adds three things to saved state, all decided o
 - The reference itself, in `model_change` entries, in a creature's file, and in `keywork.json`
   when the keeper picks it as the starting model. The engine never writes it there on its own.
 
+**Which Codex modes appear.** During discovery, Keywork reads the keeper's settings
+and asks Codex which approval policies and sandboxes it permits. The app-server request
+`configRequirements/read` takes no arguments. Keywork sends `null` for its parameters
+so a strict reader can return those limits. If the program does not support that
+request, the choices remain suggestions. Codex enforces its own requirements.
+
 **An older engine over newer state.** It keeps both entries without reading them, though a session
 tree may list them as entries of an unknown kind. It knows no provider named `codex`: a
 creature's conversation says so when it is asked to work, any other conversation falls back

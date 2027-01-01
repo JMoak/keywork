@@ -1,7 +1,7 @@
 import { type Fields, fieldsOf, listIn, textIn } from "./fields.ts";
 import type { OutsideMode } from "./types.ts";
 
-export type AskCodex = (method: string, params: Fields) => Promise<unknown>;
+export type AskCodex = (method: string, params: Fields | null) => Promise<unknown>;
 
 /** The keeper's own settings first, then the presets Codex offers that nothing here forbids. */
 export async function modesOf(ask: AskCodex): Promise<OutsideMode[]> {
@@ -143,7 +143,7 @@ async function settingsRead(ask: AskCodex, cwd?: string): Promise<Fields> {
 }
 
 async function requirementsRead(ask: AskCodex): Promise<Fields> {
-  const answer = await ask("configRequirements/read", {}).catch(() => undefined);
+  const answer = await ask("configRequirements/read", null).catch(() => undefined);
   return fieldsOf(fieldsOf(answer).requirements);
 }
 
