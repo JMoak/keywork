@@ -252,3 +252,8 @@ forgotten message, a compaction, a fork, or a turn by another model, the older c
 never resumed, because it heard something this one no longer says. Deleting its entry has the
 same effect. A mode the program no longer offers fails the turn in a sentence that names it, until
 another is chosen. The program's own files are never opened, changed or removed.
+
+**Checking an upgrade.** A plan-covered turn can start a background refresh of the
+program's account and model list. That refresh can outlive the turn. In
+`serve-outside.test.ts`, wait for the agent report before counting requests. With
+that baseline, compacting or flushing the conversation must add zero requests.
