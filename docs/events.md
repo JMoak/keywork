@@ -2251,6 +2251,10 @@ puts the files back from `redo` even after a server restart. The terminal writes
 so either host can redo what the other staged. Since contract 1.7; an earlier `restore` entry
 with moved files and no `redo` is not offered again.
 
+If `POST /redo` cannot read the staged checkpoint, the transcript stays rewound and the log
+keeps the same `restore` entry active. Make the checkpoint available again and retry before
+sending another prompt. The retry also works after a restart.
+
 A restore under `keywork serve` is scoped to the session's own files. `POST /undo` and `POST
 /restore` (its default `scope: "session"`) put back only the paths this session's turns changed
 from the restored turn on, as their `turn_facts` record them, and leave every other path as it

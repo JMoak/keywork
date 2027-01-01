@@ -2192,10 +2192,6 @@ interface BoundAgent {
   detach: () => void;
 }
 
-interface StagedUndo {
-  cancel(): Promise<void>;
-}
-
 interface StagedFiles {
   note: string;
   restoredTo: string | undefined;
@@ -2230,7 +2226,7 @@ class LiveSession {
   private persisted: number;
   private settled: Promise<void> = Promise.resolve();
   private grantsJournaled: Promise<void> = Promise.resolve();
-  private staged: StagedUndo | undefined;
+  private staged: JournaledRestore | undefined;
   private turnPrompt: MessageEntry | undefined;
   private progress: TurnProgress | undefined;
   private completedFacts: JournaledTurnFacts | undefined;
@@ -2255,7 +2251,9 @@ class LiveSession {
     this.bound = this.bind(runtime.forge(this.storedProvider(), store.messages()));
     this.adoptStoredSettings();
     this.persisted = this.agent.history().length;
-    this.staged = this.reopenedRestore();
+    const restore = unsettledRestoreOf(store);
+    if (restore?.redoFiles === undefined || runtime.checkpoints !== undefined)
+      this.staged = restore;
     runtime.turn.keepWith((tree, wrote) => this.keepWhereItStands(tree, wrote));
   }
 
@@ -2551,7 +2549,7 @@ class LiveSession {
     const staged = this.staged;
     if (staged !== undefined) {
       this.staged = undefined;
-      await staged.cancel();
+      await this.redoRestore(staged);
     } else if (!(await this.redoFilesOnly())) {
       return "nothing";
     }
@@ -3314,7 +3312,7 @@ class LiveSession {
       throw cause;
     });
     await this.swap(this.runtime.forge(this.agent.provider, rewound.history));
-    this.staged = this.stagedRestore(restore, files.restore);
+    this.staged = restore;
     return { files, leafId: restore.id };
   }
 
@@ -3336,26 +3334,17 @@ class LiveSession {
     };
   }
 
-  private reopenedRestore(): StagedUndo | undefined {
-    const restore = unsettledRestoreOf(this.store);
-    if (restore === undefined) return undefined;
-    const { redoFiles } = restore;
-    if (redoFiles === undefined) return this.stagedRestore(restore, untouchedFiles.restore);
-    if (this.runtime.checkpoints === undefined) return undefined;
-    return this.stagedRestore(restore, () => this.putFilesAt(redoFiles, restore.redoPaths));
-  }
-
-  private stagedRestore(
-    restore: JournaledRestore,
-    putFilesBack: () => Promise<unknown>,
-  ): StagedUndo {
-    return {
-      cancel: async () => {
-        await undoRestore(this.store, restore);
-        await putFilesBack();
-        await this.swap(this.runtime.forge(this.agent.provider, this.store.messages()));
-      },
-    };
+  private async redoRestore(restore: JournaledRestore): Promise<void> {
+    const { redoFiles, redoPaths } = restore;
+    if (redoFiles !== undefined) {
+      await this.runtime.checkpoints?.restoreTo(redoFiles, redoPaths).catch((cause: unknown) => {
+        if (unsettledRestoreOf(this.store)?.id === restore.id) this.staged = restore;
+        throw cause;
+      });
+    }
+    await undoRestore(this.store, restore);
+    if (redoFiles !== undefined) await this.runtime.changes.announce(this.id);
+    await this.swap(this.runtime.forge(this.agent.provider, this.store.messages()));
   }
 
   private async putFilesAt(
