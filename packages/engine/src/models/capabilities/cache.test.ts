@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { probeHttp } from "../adapters/http.ts";
+import { ollamaAdapter } from "../adapters/ollama/index.ts";
 import { CapabilityCache } from "./cache.ts";
 import { eligibleClasses, missingFor } from "./eligibility.ts";
+import { probeServer } from "./probe.ts";
 import { blankRecord, known, withMeasuredDecode } from "./record.ts";
 import type { CapabilityRecord, ServerFingerprint } from "./types.ts";
 
@@ -24,6 +27,52 @@ function record(overrides: Partial<CapabilityRecord> = {}): CapabilityRecord {
 const route = { source: "native-route", route: "/api/show" } as const;
 
 describe("CapabilityCache", () => {
+  it("does not start a tool check from a description that outlived its server", async () => {
+    const cache = new CapabilityCache(now);
+    const next = { ...fingerprint, id: "ollama@0.40.15", version: "0.40.15" };
+    let requests = 0;
+    const result = await probeServer(root, {
+      cache,
+      models: [record().model],
+      behaviour: true,
+      adapters: [
+        {
+          ...ollamaAdapter,
+          fingerprint: async () => fingerprint,
+          inventory: async () => ({ installed: [], loaded: [] }),
+          describe: async () => {
+            cache.remember(root, next);
+            return record();
+          },
+        },
+      ],
+      http: probeHttp({
+        fetchFn: async () => {
+          requests++;
+          return Response.json({}, { status: 429 });
+        },
+      }),
+    });
+
+    expect(requests).toBe(0);
+    expect(result.status).toBe("unreachable");
+    expect(cache.fingerprintOf(root)).toEqual(next);
+  });
+
+  it("rejects a settled tool answer saved after discovery replaced its server", () => {
+    const cache = new CapabilityCache(now);
+    const answer = record({
+      tools: known(true, { source: "behaviour-probe", probe: "tool_calls" }),
+    });
+    const next = { ...fingerprint, id: "ollama@0.40.15", version: "0.40.15" };
+    cache.remember(root, fingerprint);
+    cache.remember(root, next);
+
+    expect(() => cache.store(answer)).toThrow("the server changed");
+    expect(cache.fingerprintOf(root)).toEqual(next);
+    expect(cache.learning().learned).toEqual({});
+  });
+
   it("round-trips through a snapshot with negative capabilities intact", () => {
     const cache = new CapabilityCache(now);
     cache.store(record());

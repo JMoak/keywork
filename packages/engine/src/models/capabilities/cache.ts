@@ -1,6 +1,6 @@
 import type { FieldMemory } from "../adapters/types.ts";
 import { withMeasuredDecode, withRejectedField } from "./record.ts";
-import { ToolCallChecks } from "./tool-checks.ts";
+import { RetiredToolCheckError, ToolCallChecks, toolCheckStanding } from "./tool-checks.ts";
 import type {
   CapabilityRecord,
   Probed,
@@ -86,6 +86,14 @@ export class CapabilityCache {
   }
 
   store(record: CapabilityRecord): void {
+    const current = this.servers.get(record.endpoint);
+    if (
+      current !== undefined &&
+      current.id !== record.server.id &&
+      (isAsked(record.tools) || toolCheckStanding(record.tools) !== undefined)
+    ) {
+      throw new RetiredToolCheckError();
+    }
     this.remember(record.endpoint, record.server);
     const key = keyOf(record.server.id, record.endpoint, record.model);
     this.records.set(key, record);
@@ -187,6 +195,7 @@ export class CapabilityCache {
   }
 
   private forgetStale(root: string): void {
+    this.toolChecks.forget(root);
     const current = this.servers.get(root)?.id;
     for (const [key, record] of this.records) {
       if (record.endpoint === root && record.server.id !== current) this.records.delete(key);

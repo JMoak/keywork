@@ -6,6 +6,7 @@ import {
   type Message,
   recordJournalEvent,
   SessionStore,
+  waitingThroughTheStop,
 } from "@keywork/engine";
 import { scratchDirs } from "@keywork/shared/testing";
 import { describe, expect, it } from "vitest";
@@ -41,10 +42,15 @@ async function called(store: SessionStore, callId: string, name: string, args: u
   await store.append(message);
 }
 
-async function finished(store: SessionStore, callId: string, isError: boolean) {
+async function finished(
+  store: SessionStore,
+  callId: string,
+  isError: boolean,
+  output = isError ? "failed" : "ok",
+) {
   await store.append({
     role: "tool",
-    parts: [{ type: "tool-result", callId, output: isError ? "failed" : "ok", isError }],
+    parts: [{ type: "tool-result", callId, output, isError }],
   });
 }
 
@@ -77,6 +83,30 @@ function onlyRecord(store: SessionStore, home = "/nowhere"): ToolDecisionRecord 
 }
 
 describe("tool decisions from a session journal", () => {
+  it("keeps a person's answer off a later command with the same call ID", async () => {
+    const { store } = await newSession();
+    for (const [callId, command, verdict] of [
+      ["call_0", "notes list", "granted"],
+      ["distinct", "notes show", "granted"],
+      ["call_0", "notes archive", "denied"],
+    ] as const) {
+      await called(store, callId, "bash", { command });
+      await journaled(
+        store,
+        askFor(callId),
+        decided({ tool: "bash", callId, verdict, gate: "user", asked: true }),
+      );
+      await finished(store, callId, verdict === "denied");
+    }
+
+    expect(onlyRecord(store)).toMatchObject({
+      callId: "distinct",
+      subject: { command: "notes show" },
+      answer: { by: "person", verdict: "granted" },
+      result: { isError: false },
+    });
+  });
+
   it("exports an answered ask with the facts keywork computed about the command", async () => {
     const { store } = await newSession();
     await called(store, "c1", "bash", { command: "git status && rm -rf build" });
@@ -136,6 +166,86 @@ describe("tool decisions from a session journal", () => {
 
     expect(record.answer.by).toBe("grant");
     expect(record.ask).toBeUndefined();
+  });
+
+  it("keeps a carried denial and an ordinary headless refusal distinct", async () => {
+    const { store } = await newSession();
+    for (const callId of ["refused", "waiting"]) {
+      await called(store, callId, "write", { path: "a", content: "one" });
+      await journaled(
+        store,
+        askFor(callId, "write"),
+        decided({ tool: "write", callId, verdict: "denied", gate: "headless", asked: true }),
+      );
+      await finished(store, callId, true, callId === "waiting" ? waitingThroughTheStop : "refused");
+    }
+    const answer = {
+      tool: "write",
+      callId: "waiting",
+      verdict: "denied",
+      reason: "not-now",
+    } as const;
+    await journaled(store, decided({ ...answer, gate: "user", asked: true }));
+    await store.appendCreatureReport("declined", { kind: "answer", ...answer }, "frame");
+
+    const records = toolDecisionsOf(store, { secrets: [], rootSession: "r" });
+    expect(records).toMatchObject([
+      { callId: "refused", answer: { by: "headless" } },
+      { callId: "waiting", answer: { by: "person", reason: "not-now" } },
+    ]);
+  });
+
+  it("exports a carried approval before its answer frame without reporting a failed write", async () => {
+    const { store } = await newSession();
+    const call = { tool: "write", callId: "pending", asked: true };
+    await called(store, call.callId, call.tool, { path: "a", content: "one" });
+    await journaled(
+      store,
+      askFor(call.callId, call.tool),
+      decided({ ...call, gate: "headless", verdict: "denied" }),
+    );
+    await finished(store, call.callId, true, waitingThroughTheStop);
+    await journaled(store, decided({ ...call, gate: "user", verdict: "granted", scope: "once" }));
+
+    const row = onlyRecord(store);
+    expect(row.answer).toMatchObject({ by: "person", verdict: "granted" });
+    expect(row).not.toHaveProperty("result");
+  });
+
+  it("declines to infer a covered write from its path or choose between competing retries", async () => {
+    const { store } = await newSession();
+    const grant = (callId: string) =>
+      decided({
+        callId,
+        tool: "write",
+        gate: "user",
+        verdict: "granted",
+        asked: true,
+        scope: "once",
+      });
+    await called(store, "first", "write", { path: "a", content: "one" });
+    await journaled(store, askFor("first", "write"));
+    await finished(store, "first", true, waitingThroughTheStop);
+    await journaled(store, grant("first"));
+    await store.appendCreatureReport(
+      "continue",
+      { kind: "answer", tool: "write", callId: "first", verdict: "granted" },
+      "frame",
+    );
+    await store.append({ role: "user", parts: [{ type: "text", text: "continue" }] });
+    const sources = () =>
+      toolDecisionsOf(store, { secrets: [], rootSession: "r" }).map((row) => row.answer.by);
+    await called(store, "changed", "write", { path: "a", content: "two" });
+    await journaled(store, grant("changed"));
+    expect(sources()).toEqual(["person", "unknown"]);
+
+    await called(store, "retry", "write", { content: "one", path: "a" });
+    await journaled(store, grant("retry"));
+    expect(sources()).toEqual(["person", "unknown", "grant"]);
+
+    await called(store, "competing", "write", { path: "a", content: "one" });
+    await journaled(store, grant("competing"));
+    expect(sources()).toEqual(["person", "unknown", "unknown", "unknown"]);
   });
 
   it("never credits the keeper with what the agent program's own settings allowed", async () => {
@@ -215,6 +325,88 @@ describe("tool decisions from a session journal", () => {
     }
     expect(exported).toContain("tests");
     expect(exported).toContain("‹redacted:assignment›");
+  });
+
+  it("counts what was shown without exporting a note, caption or feed line", async () => {
+    const { store } = await newSession();
+    const text = "words from a private file";
+    await called(store, "c1", "show", {
+      what: [
+        { kind: "note", ref: text.repeat(60), title: text, mark: { text } },
+        { kind: "note", ref: text },
+        { kind: "pane", ref: text },
+        { kind: "pane", ref: "shell" },
+        { kind: "pane", ref: "screen" },
+        { kind: text },
+        { kind: "__proto__", ref: text },
+        { kind: "constructor" },
+        null,
+      ],
+      say: text,
+      why: text,
+    });
+    await journaled(
+      store,
+      decided({ tool: "show", callId: "c1", verdict: "granted", gate: "user", asked: true }),
+    );
+
+    const record = onlyRecord(store);
+    expect(JSON.stringify(record).includes(text)).toBe(false);
+    expect(record.subject).toEqual({
+      kind: "call",
+      arguments: JSON.stringify({
+        what: { note: 2, pane: 1, terminal: 1, screen: 1, unknown: 4 },
+        say: true,
+      }),
+      truncated: true,
+    });
+  });
+
+  it("withholds short conversation and file bodies even from denied or malformed calls", async () => {
+    const { store } = await newSession();
+    const text = "private contents";
+    const calls = {
+      show: { say: text },
+      arrange: {
+        panes: [text, "another pane"],
+        mark: { [text]: { text }, constructor: text, "another pane": null },
+        signal: { [text]: "critical", "another pane": null },
+        why: text,
+      },
+      withdraw: { id: ["all"], except: [text, "another pane"] },
+      message: { to: text, node: text, text },
+      delegate: { title: text, bot: text, prompt: text },
+      schedule: {
+        note: text,
+        tools: text,
+        grants: [{ action: "read", resource: text }, { action: "write", resource: text }, null],
+      },
+      skill_create: { name: text, description: text, body: text },
+      skill_rewrite: { name: text, body: text },
+      skill_patch: { oldText: text, newText: text },
+      write: { content: text },
+      edit: { path: null, oldText: text, newText: text },
+    };
+    for (const [tool, args] of Object.entries(calls)) {
+      await called(store, tool, tool, args);
+      await journaled(
+        store,
+        decided({ tool, callId: tool, verdict: "denied", gate: "user", asked: true }),
+      );
+    }
+
+    const records = toolDecisionsOf(store, { secrets: [], rootSession: store.header.id });
+    expect(records).toHaveLength(Object.keys(calls).length);
+    const facts = new Map<string, unknown>();
+    for (const record of records) {
+      expect(JSON.stringify(record).includes(text), record.tool).toBe(false);
+      expect(record.subject).toMatchObject({ kind: "call", truncated: true });
+      if (record.subject.kind === "call")
+        facts.set(record.tool, JSON.parse(record.subject.arguments));
+    }
+    expect(facts.get("arrange")).toMatchObject({ all: false, named: 2, marks: 3, signals: 2 });
+    expect(facts.get("withdraw")).toEqual({ all: true, named: 0, except: 2 });
+    expect(facts.get("schedule")).toEqual({ recurring: false, check: false, grants: 2 });
   });
 
   it("caps a long command and says so", async () => {
