@@ -5,11 +5,10 @@ import {
   type ProviderRequest,
   type TurnDelta,
 } from "../../provider.ts";
+import { ChatStream } from "../../providers/chat-stream.ts";
 import { toChatRequest } from "../../providers/chat-wire.ts";
 import { ProviderHttpError } from "../../providers/errors.ts";
-import { sseJsonEvents } from "../../providers/sse.ts";
 import { bearerHeaders, postForStream } from "../../providers/transport.ts";
-import { ToolCallAssembler } from "../../providers/wire-parts.ts";
 import {
   type TimedAsk,
   type TimeoutPolicy,
@@ -94,19 +93,24 @@ class LocalChatProvider implements Provider {
     assertRequestControls(this, request);
     const started = this.now();
     const plan = chatPlan(request, this.options, this.deltas);
+    const stream = new ChatStream(this.name, request.newChatCallId);
     const events = withinTimeLimits(
-      (signal) => this.served(plan, signal),
+      (signal) => this.served(plan, signal, stream),
       this.limits,
       request.signal,
       this.asked,
     );
-    yield* this.assemble(events, plan, started);
+    yield* this.assemble(events, plan, started, stream, request.onUsage);
   }
 
-  private async *served(plan: ChatPlan, signal: AbortSignal): AsyncGenerator<unknown> {
+  private async *served(
+    plan: ChatPlan,
+    signal: AbortSignal,
+    stream: ChatStream,
+  ): AsyncGenerator<unknown> {
     const body = await this.opened(plan, signal);
     try {
-      yield* sseJsonEvents(this.name, body);
+      yield* stream.events(body);
     } catch (cause) {
       throw !signal.aborted && isConnectionFault(cause)
         ? new ReplyCutError(this.asked, cause)
@@ -148,18 +152,19 @@ class LocalChatProvider implements Provider {
     events: AsyncIterable<unknown>,
     plan: ChatPlan,
     started: number,
+    stream: ChatStream,
+    onUsage: ProviderRequest["onUsage"],
   ): AsyncGenerator<TurnDelta> {
-    const calls = new ToolCallAssembler(this.name);
     const turn: TurnTrace = {
       usage: undefined,
       timings: undefined,
       servedModel: null,
-      finished: false,
     };
     let firstAt: number | undefined;
     for await (const event of events) {
       traceEvent(this.asked, turn, event);
-      const delta = objectAt(arrayAt(event, "choices")[0], "delta");
+      const choice = arrayAt(event, "choices")[0];
+      const delta = objectAt(choice, "delta");
       const thinking = reasoningText(delta, this.deltas.reasoningDeltaFields);
       if (thinking !== undefined) {
         firstAt ??= this.now();
@@ -170,12 +175,9 @@ class LocalChatProvider implements Provider {
         firstAt ??= this.now();
         yield { type: "text", text: content };
       }
-      for (const fragment of arrayAt(delta, "tool_calls")) {
-        firstAt ??= this.now();
-        addFragment(calls, fragment);
-      }
+      if (stream.collectTools(choice)) firstAt ??= this.now();
     }
-    if (firstAt === undefined && !turn.finished && turn.usage === undefined) {
+    if (firstAt === undefined && !stream.finished && turn.usage === undefined) {
       throw new EmptyReplyError(this.asked);
     }
     const finished = this.now();
@@ -193,10 +195,12 @@ class LocalChatProvider implements Provider {
     );
     const measurement = { usage, servedModel: turn.servedModel };
     this.options.onUsage?.(measurement);
-    const completed = calls.completed();
+    const measured = measuredUsage(measurement);
+    if (usage !== null) onUsage?.(measured);
+    const completed = stream.completedTools();
     if (plan.enforce !== undefined) assertToolChoiceMet(plan.enforce, completed);
     for (const call of completed) yield { type: "tool-call", call };
-    yield { type: "done", usage: measuredUsage(measurement) };
+    yield { type: "done", usage: measured };
   }
 }
 
@@ -204,7 +208,6 @@ interface TurnTrace {
   usage: unknown;
   timings: unknown;
   servedModel: string | null;
-  finished: boolean;
 }
 
 function traceEvent(asked: TimedAsk, turn: TurnTrace, event: unknown): void {
@@ -213,7 +216,6 @@ function traceEvent(asked: TimedAsk, turn: TurnTrace, event: unknown): void {
   if (isRecord(event.usage)) turn.usage = event.usage;
   if (isRecord(event.timings)) turn.timings = event.timings;
   turn.servedModel = stringAt(event, "model") ?? turn.servedModel;
-  turn.finished ||= stringAt(arrayAt(event, "choices")[0], "finish_reason") !== undefined;
 }
 
 function isConnectionFault(cause: unknown): boolean {
@@ -230,15 +232,6 @@ function reasoningText(
   return fields
     .map((field) => stringAt(delta, field))
     .find((text): text is string => text !== undefined && text !== "");
-}
-
-function addFragment(calls: ToolCallAssembler, fragment: unknown): void {
-  const index = isRecord(fragment) && typeof fragment.index === "number" ? fragment.index : 0;
-  calls.add(index, {
-    id: stringAt(fragment, "id"),
-    name: stringAt(fragment, "function", "name"),
-    argumentsJson: stringAt(fragment, "function", "arguments"),
-  });
 }
 
 interface ToolChoicePlan {

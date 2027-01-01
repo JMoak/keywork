@@ -380,6 +380,18 @@ Fires once per streamed provider delta.
 Replay re-emits the `text`, `visible-thinking` and `tool-call` parts of each stored
 assistant message and never a `done`.
 
+The local and general OpenAI-compatible Chat Completions adapters check a reply's entire
+tool batch before emitting its first `tool-call`. A successful finish (`tool_calls`, `stop`
+or `function_call`) is sufficient. A server that omits the finish reason can close with
+`[DONE]`. A bare disconnect, an output limit (`length`), a filter, an error on the choice
+or a damaged tool request fails the batch, even when an earlier call has complete arguments.
+If a call declares a type, it must be `function`. A usage report alone cannot finish a tool batch.
+
+In that case the turn reports `engine.error`. No call from that reply reaches the gate or
+the session history. Text already shown and reported token counts survive, and the next
+prompt can continue without an unmatched tool result. Tools from earlier replies in the
+same turn may already have run.
+
 ### turn.completed
 
 Fires when an assistant message ends with no tool calls to run.
@@ -395,6 +407,11 @@ Fires when an assistant message ends with no tool calls to run.
 Fires when a turn ends early: the user interrupts it, the abort route is called, or a steered
 prompt arrives and the turn makes way for it. The partial assistant message is kept in history
 and any tool calls it made without results are settled as errors.
+
+When a turn stops during thinking, the next Chat Completions request keeps that
+assistant turn between the two prompts. With no reply text or tool call, it sends
+`content: ""` so the server receives a complete message. The displayed thinking
+stays out of the request. A tool call alone still needs no text.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -550,6 +567,17 @@ and never replayed. The session journal keeps each ask as a `permission_ask` ent
 linesAfter }` from the preview; the arguments already ride the assistant message, and the
 preview's text is never journaled ([`backlog/122`](backlog/122-tool-decision-evidence.md)). It keeps
 the ask's `questions`, `reason` and `choices` too.
+
+Treat `callId` as opaque. Local and OpenAI-compatible Chat Completions servers can omit
+tool IDs or reuse them, even across simultaneous sessions. For these stateless adapters
+`keywork serve` gives each new call a fresh nine-character alphanumeric ID before
+`turn.delta`. That one ID follows the call through the journal, gate, tool result and
+any restart. When sending history back to the model, the assistant's `tool_calls[].id`
+and the result's `tool_call_id` both carry this ID. Existing history keeps its IDs.
+Direct adapter users, OpenAI Responses, Bedrock, Anthropic and outside programs keep
+their original ID handling. If a caller supplies an ID that is already waiting or
+was answered recently, the queue refuses the new request and preserves the first
+question's status.
 
 Since contract 1.41 an unanswered ask outlives the engine stopping. The server keeps each one in
 its workspace state until it is answered or lapses; a server that stops, or dies, ends the turn

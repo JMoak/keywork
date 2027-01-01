@@ -587,9 +587,9 @@ describe("asks", () => {
         answerAsk: async (...answer) => queue.answer(...answer),
       },
     });
-    const answer = (body: unknown) =>
+    const answer = (callId: string, body: unknown) =>
       server.fetch(
-        new Request(`${origin}/asks/q1`, {
+        new Request(`${origin}/asks/${callId}`, {
           method: "POST",
           headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
           body: JSON.stringify(body),
@@ -608,33 +608,36 @@ describe("asks", () => {
       },
     );
 
-    expect((await answer({ verdict: "granted", answers: { days: "Sundays" } })).status).toBe(400);
-    const refused = await answer({ verdict: "granted", answers: { days: ["Mondays"] } });
+    expect((await answer("q1", { verdict: "granted", answers: { days: "Sundays" } })).status).toBe(
+      400,
+    );
+    const refused = await answer("q1", { verdict: "granted", answers: { days: ["Mondays"] } });
     expect(refused.status).toBe(400);
     expect(await refused.json()).toEqual({
       question: "days",
       error: '"Mondays" is not one of the choices for "Which days?": Sundays',
     });
     const answers = { days: ["Sundays"] };
-    expect((await answer({ verdict: "granted", answers })).status).toBe(200);
+    expect((await answer("q1", { verdict: "granted", answers })).status).toBe(200);
     expect(await given).toMatchObject({ approved: true, answers });
 
     const picked = queue.ask(
       "s1",
-      { type: "tool-call", callId: "q1", name: "bash", arguments: {} },
+      { type: "tool-call", callId: "q2", name: "bash", arguments: {} },
       {
         tool: "bash",
-        callId: "q1",
+        callId: "q2",
         arguments: {},
         rule: "outside",
         rules: [],
         choices: [{ id: "always", label: "Allow from now on", verdict: "granted" }],
       },
     );
-    const mistaken = await answer({ verdict: "denied", choice: "always" });
+    expect((await answer("q1", { verdict: "granted", answers })).status).toBe(409);
+    const mistaken = await answer("q2", { verdict: "denied", choice: "always" });
     expect(mistaken.status).toBe(400);
     expect(await mistaken.json()).toMatchObject({ error: expect.stringContaining("`choices`") });
-    expect((await answer({ verdict: "granted", choice: "always" })).status).toBe(200);
+    expect((await answer("q2", { verdict: "granted", choice: "always" })).status).toBe(200);
     expect(await picked).toMatchObject({ approved: true, choice: "always" });
     await server.close();
   });

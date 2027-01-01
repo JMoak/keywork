@@ -69,6 +69,7 @@ export function delegateTool(seams: DelegationSeams): Tool {
 export function childGuardOf(parent: ToolGuard): ToolGuard {
   const { confirm, grantsQuietly, beforeMutation } = parent;
   return {
+    ...(parent.newChatCallId !== undefined && { newChatCallId: parent.newChatCallId }),
     ...(confirm !== undefined && {
       confirm: (call: ToolCallPart, ask?: PermissionAsk, signal?: AbortSignal) =>
         confirm.call(parent, call, ask, signal),

@@ -9,6 +9,12 @@ export type ToolCheckAnswer =
 
 export const toolCheckRestMs = 60_000;
 
+export class RetiredToolCheckError extends Error {
+  constructor() {
+    super("the server changed before the capability check finished");
+  }
+}
+
 export class ToolCallChecks {
   private readonly asking = new Map<string, Promise<ToolCheckAnswer>>();
   private readonly undecided = new Map<string, { why: string; askAgainAt: number }>();
@@ -23,11 +29,22 @@ export class ToolCallChecks {
     const key = keyOf(root, model);
     const running = this.asking.get(key);
     if (running !== undefined) return running;
-    const asked = check()
-      .then((answer) => this.settle(key, answer))
-      .finally(() => this.asking.delete(key));
+    const asked: Promise<ToolCheckAnswer> = check()
+      .then((answer) => {
+        if (this.asking.get(key) !== asked) throw new RetiredToolCheckError();
+        return this.settle(key, answer);
+      })
+      .finally(() => {
+        if (this.asking.get(key) === asked) this.asking.delete(key);
+      });
     this.asking.set(key, asked);
     return asked;
+  }
+
+  forget(root: string): void {
+    const prefix = keyOf(root, "");
+    for (const key of this.asking.keys()) if (key.startsWith(prefix)) this.asking.delete(key);
+    for (const key of this.undecided.keys()) if (key.startsWith(prefix)) this.undecided.delete(key);
   }
 
   isAsking(root: string, model: string): boolean {

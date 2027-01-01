@@ -484,12 +484,18 @@ async function refreshMetadata(
   { cache, headers, toolsKnown }: MetadataRefresh,
 ): Promise<void> {
   const before = cache?.recordsFor(endpoint) ?? [];
-  await models.probe({ endpoint, refresh: true, ...(headers !== undefined && { headers }) });
-  if (cache === undefined) return;
+  const report = await models.probe({
+    endpoint,
+    refresh: true,
+    ...(headers !== undefined && { headers }),
+  });
+  if (cache === undefined || statusOf(report) === "unreachable") return;
+  const present = new Set(modelIdsIn(report));
   keepLearnedInUse(cache, endpoint, before);
   const unasked = registrations.flatMap((registration) =>
     registration.models
       .map((spec) => spec.id)
+      .filter((model) => present.has(model))
       .filter((model) => cache.record(endpoint, model)?.tools.known === false)
       .filter((model) => !cache.toolChecks.isAsking(endpoint, model))
       .filter((model) => toolsKnown?.(registration, model) !== true),

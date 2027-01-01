@@ -81,6 +81,7 @@ export interface ProviderRequest {
   maxOutputTokens?: number;
   retry?: "never";
   openRouterRouting?: OpenRouterRouting;
+  newChatCallId?: (() => string) | undefined;
   onResponse?: ((receipt: ProviderResponseReceipt) => void) | undefined;
   onUsage?: ((usage: Usage) => void) | undefined;
   signal?: AbortSignal;

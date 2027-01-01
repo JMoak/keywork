@@ -35,6 +35,38 @@ const tempDir = scratchDirs("keywork-serve-models-");
 afterEach(() => vi.unstubAllGlobals());
 
 describe("model refresh", () => {
+  it("only schedules tool checks for models in a successful current inventory", async () => {
+    const root = "http://localhost:1234";
+    const cache = new CapabilityCache();
+    const model = recordedProvider("local", "small");
+    const post = vi.fn(async () => reply({}));
+    const available = reply({ data: [{ id: "small" }] });
+    let listing = available;
+    const inventory = new ModelInventory({
+      cache,
+      nodes: async () => [],
+      http: {
+        get: async (url) =>
+          url.endsWith("/v1/models") ? listing : { ...reply({}), status: 404, ok: false },
+        post,
+      },
+    });
+    await inventory.probe({ endpoint: root });
+    const models = configuredPort(inventory, {
+      registrations: () => [registration(model, root)],
+      capabilities: cache,
+    });
+
+    listing = { ...reply({}), status: 429, ok: false };
+    await models.list({});
+    listing = reply({ data: [] });
+    await models.list({});
+    expect(post).not.toHaveBeenCalled();
+    listing = available;
+    await models.list({});
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   it("serializes an explicit tool check after an overlapping metadata refresh of the same endpoint", async () => {
     const metadata = Promise.withResolvers<void>();
     const checking = vi.fn();
