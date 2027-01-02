@@ -102,6 +102,12 @@ Example (`completed`):
 
 ## Previewing history before a program switch
 
+A program still working on an earlier turn can take new words directly only
+when the program, requested model and remembered session still match. If any
+of them differ, the new turn fails without steering or stopping the earlier
+work. Check the conversation before trying again. The failed turn remains in
+the log and can be part of the history a later request carries.
+
 Run `keywork sessions handoff <id>` with an ID or a unique prefix from
 `keywork sessions list`. It shows the history section this copy of Keywork would
 give a fresh agent program from the saved branch. A successful resume sends no

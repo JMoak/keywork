@@ -117,7 +117,7 @@ class OutsideConversation {
   private readonly backstage = new Stage();
   private readonly sentOff = new Set<string>();
   private readonly times: OutsideTimes;
-  private link: OutsideLink | undefined;
+  private connected: { link: OutsideLink; program: string; model: string | undefined } | undefined;
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private wentOnUnheard = false;
   private stopping = false;
@@ -130,6 +130,17 @@ class OutsideConversation {
 
   constructor(private readonly options: ConversationsOptions) {
     this.times = { ...usualTimes, ...options.times };
+  }
+
+  private get link(): OutsideLink | undefined {
+    return this.connected?.link;
+  }
+
+  private rememberedBy(seat: OutsideSeat, session: string | undefined): OutsideLink | undefined {
+    const active = this.connected;
+    return active?.program === seat.dialect.id && active.link.session === session
+      ? active.link
+      : undefined;
   }
 
   get quiet(): boolean {
@@ -150,26 +161,25 @@ class OutsideConversation {
 
   async take(turn: DelegatedTurn, seat: OutsideSeat): Promise<DelegatedOutcome> {
     this.engaged = true;
-    this.seat = seat;
     this.stopTimers();
     await this.endAside();
-    this.latest = turn;
     const scribe = new TurnScribe(turn, this.voiceIn(seat));
     const stop = () => void this.stop(scribe, seat);
-    turn.signal.addEventListener("abort", stop, { once: true });
     turn.makeWayWith(() => scribe.makeWay());
     try {
-      await this.deliver(turn, seat, scribe);
+      await this.deliver(turn, seat, scribe, stop);
       return await this.withLimitEnd(await scribe.outcome, seat);
     } catch (cause) {
       return await this.undelivered(turn, seat, cause);
     } finally {
       turn.signal.removeEventListener("abort", stop);
       this.stage.detach(scribe);
-      this.stretch = {
-        turns: this.stretch.turns + 1,
-        didSomething: this.stretch.didSomething || scribe.didSomething,
-      };
+      if (this.latest === turn) {
+        this.stretch = {
+          turns: this.stretch.turns + 1,
+          didSomething: this.stretch.didSomething || scribe.didSomething,
+        };
+      }
       this.engaged = false;
       this.restLater();
     }
@@ -178,7 +188,7 @@ class OutsideConversation {
   async askAside(text: string): Promise<string> {
     const seat = this.seat;
     const stretch = this.stretch;
-    const engaged = this.engaged || this.helpersOut() > 0;
+    const engaged = this.engaged || this.link?.working() === true || this.helpersOut() > 0;
     if (seat === undefined || engaged || !worthLearningFrom(stretch)) return "";
     await this.endAside();
     const ending = new AbortController();
@@ -207,7 +217,7 @@ class OutsideConversation {
   private async letGo(): Promise<void> {
     this.stopTimers();
     const link = this.link;
-    this.link = undefined;
+    this.connected = undefined;
     this.backstage.ended({ outcome: "interrupted" });
     const closing = link?.close();
     this.leaving = Promise.allSettled([this.leaving, closing]);
@@ -238,7 +248,7 @@ class OutsideConversation {
     try {
       this.stage.forgetEnding();
       this.stage.attach(scribe);
-      await link.say({ text, images: [] }, await seat.settings());
+      await this.say(link, { text, images: [] }, await seat.settings());
       const { message, interrupted, failure } = await scribe.outcome;
       if (interrupted || signal.aborted) return undefined;
       if (failure !== undefined) throw failure;
@@ -255,42 +265,79 @@ class OutsideConversation {
   ): Promise<OutsideLink | undefined> {
     const session = seat.remembered();
     if (session === undefined) return undefined;
-    if (this.link?.session === session) return this.link;
+    const held = this.rememberedBy(seat, session);
+    if (held !== undefined) return held;
     await this.letGo();
     return this.resumed(turn, seat, session);
   }
 
-  private async deliver(turn: DelegatedTurn, seat: OutsideSeat, scribe: TurnScribe): Promise<void> {
+  private async deliver(
+    turn: DelegatedTurn,
+    seat: OutsideSeat,
+    scribe: TurnScribe,
+    stop: () => void,
+  ): Promise<void> {
     turn.signal.throwIfAborted();
     const checkpoint = turn.checkpoint().catch(() => undefined);
-    if (turn.origin?.kind === "program") {
-      await checkpoint;
-      return this.listen(scribe);
+    const origin = turn.origin?.kind === "program" ? turn.origin : undefined;
+    if (origin && origin.agent !== seat.dialect.id) {
+      throw new Error("This update came from a different program.");
     }
-    const words = await wordsOf(turn, seat);
-    if (await this.steered(words, scribe, checkpoint)) return;
+
+    // Reading notes can consume them. Check existing work first, then recheck
+    // after reading in case the program began or finished a turn on its own.
+    const ready = () => Promise.all([seat.settings(), checkpoint]).then(([settings]) => settings);
+    let selected: TurnSettings | undefined;
+    if (this.link?.working()) {
+      selected = await ready();
+      this.workingFor(seat, selected);
+    }
+    turn.signal.throwIfAborted();
+    const words = origin ? undefined : await wordsOf(turn, seat);
+    if (origin) await checkpoint;
+    if (!selected && this.link?.working()) selected = await ready();
+    turn.signal.throwIfAborted();
+
+    // Until the destination agrees, callbacks and cancellation still belong
+    // to the previous turn.
+    const working = selected && this.workingFor(seat, selected);
+    this.seat = seat;
+    this.latest = turn;
+    turn.signal.addEventListener("abort", stop, { once: true });
+    if (words === undefined) return this.listen(scribe);
+    if (working !== undefined) {
+      if (await working.steer(words)) {
+        this.hear(scribe);
+        return;
+      }
+      await this.halt(working);
+      turn.signal.throwIfAborted();
+    }
     const [{ link, retelling }] = await Promise.all([this.linkFor(turn, seat), checkpoint]);
     const settings = await seat.settings();
     turn.signal.throwIfAborted();
     this.stage.forgetEnding();
     this.hear(scribe);
-    await link.say({ ...words, text: inSections([retelling, words.text]) }, settings);
+    await this.say(link, { ...words, text: inSections([retelling, words.text]) }, settings);
   }
 
-  private async steered(
-    words: OutsideWords,
-    scribe: TurnScribe,
-    checkpoint: Promise<void>,
-  ): Promise<boolean> {
-    const link = this.link;
-    if (link?.working() !== true) return false;
-    await checkpoint;
-    if (await link.steer(words)) {
-      this.hear(scribe);
-      return true;
+  private async say(link: OutsideLink, words: OutsideWords, settings: TurnSettings): Promise<void> {
+    await link.say(words, settings);
+    if (this.connected?.link === link) this.connected.model = settings.model;
+  }
+
+  private workingFor(seat: OutsideSeat, settings: TurnSettings): OutsideLink | undefined {
+    const active = this.connected;
+    if (!active?.link.working()) return undefined;
+    if (
+      this.rememberedBy(seat, seat.remembered()) !== active.link ||
+      active.model !== settings.model
+    ) {
+      throw new Error(
+        "The previous conversation is still working. These words were not sent to the program.",
+      );
     }
-    await this.halt(link);
-    return false;
+    return active.link;
   }
 
   private async listen(scribe: TurnScribe): Promise<void> {
@@ -315,7 +362,8 @@ class OutsideConversation {
 
   private async linkFor(turn: DelegatedTurn, seat: OutsideSeat): Promise<OpenedLink> {
     const session = seat.remembered();
-    if (this.link !== undefined && this.link.session === session) return { link: this.link };
+    const held = this.rememberedBy(seat, session);
+    if (held !== undefined) return { link: held };
     await this.letGo();
     const resumed = session === undefined ? undefined : await this.resumed(turn, seat, session);
     if (resumed !== undefined) return { link: resumed };
@@ -351,13 +399,15 @@ class OutsideConversation {
     this.openBackstage(seat);
     let link: OutsideLink | undefined;
     let gone: Error | undefined;
+    const instructions = await seat.instructions();
+    const settings = await seat.settings();
     link = await dialect.open({
       command,
       cwd: seat.place.scope.cwd,
       place: seat.place,
-      instructions: await seat.instructions(),
+      instructions,
       tools: seat.tools(),
-      settings: await seat.settings(),
+      settings,
       resume,
       signal: turn.signal,
       answerMs: this.times.answerWithinMs,
@@ -376,7 +426,7 @@ class OutsideConversation {
       },
     });
     if (gone !== undefined) throw gone;
-    this.link = link;
+    this.connected = { link, program: dialect.id, model: settings.model };
     return link;
   }
 
@@ -407,7 +457,7 @@ class OutsideConversation {
 
   private linkEnded(link: OutsideLink, seat: OutsideSeat, reason: Error): void {
     if (this.link !== link) return;
-    this.link = undefined;
+    this.connected = undefined;
     this.backstage.ended({ outcome: "interrupted" });
     const error = new Error(
       `${reason.message} · ${seat.dialect.label} ended in the middle of its work; what it had done so far is kept, and your next message picks up where it was`,
@@ -444,7 +494,7 @@ class OutsideConversation {
   ): Promise<DelegatedOutcome> {
     if (cause instanceof PeerSilentError) {
       const link = this.link;
-      this.link = undefined;
+      this.connected = undefined;
       await link?.kill().catch(() => undefined);
     }
     const interrupted = turn.signal.aborted;
