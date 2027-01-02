@@ -43,6 +43,39 @@ describe("the feed", () => {
     expect(changes.map(({ change }) => change)).toEqual(["added", "changed", "changed", "changed"]);
   });
 
+  it("pairs the line with the oldest waiting call and keeps the error underneath it", async () => {
+    const { feed, changes, clock } = await opened();
+    const second = {
+      ...askWaiting,
+      key: "ledger:q2",
+      needs: { kind: "ask" as const, callId: "c2", tool: "write" },
+      line: "asks to write plan.md",
+    };
+    const started = feed.touch("t", () =>
+      thread({
+        running: true,
+        waiting: [askWaiting, second],
+        line: { by: "engine", text: second.line },
+      }),
+    );
+    expect(changes.at(-1)?.item).toMatchObject({
+      needs: askWaiting.needs,
+      line: { text: askWaiting.line },
+    });
+
+    clock.pass(1_000);
+    const error = { by: "engine" as const, text: "The disk is full." };
+    feed.touch("t", (work) => work && { ...work, running: false, outcome: "stopped", line: error });
+    const next = feed.touch("t", (work) => work && { ...work, waiting: [second] });
+    expect(next).toMatchObject({
+      needs: second.needs,
+      line: { text: second.line, at: clock.iso(), since: started?.line?.since },
+    });
+    expect((await feed.putAway(next?.id ?? ""))?.line).toMatchObject(error);
+    const answered = feed.touch("t", (work) => work && { ...work, waiting: [] });
+    expect(answered).toMatchObject({ state: "stopped", needs: null, line: error });
+  });
+
   it("brings a put-away item back when its state changes, and keeps a line the creature gave in the turn", async () => {
     const { feed } = await opened();
     const added = feed.touch("t", () => thread({ running: true }));

@@ -18,6 +18,7 @@ import {
   type FeedWork,
   feedLineLength,
   type SaidLine,
+  type Waiting,
 } from "./types.ts";
 
 export const feedKeepsPutAway = 200;
@@ -507,6 +508,7 @@ function oldestSettledFirst(left: KeptItem, right: KeptItem): number {
 function wireOf(item: KeptItem): FeedItem {
   const { work, state } = item;
   const quieted = item.quietedAt !== null;
+  const waiting = state === "needs-you" ? work.waiting[0] : undefined;
   return {
     id: item.id,
     seq: item.seq,
@@ -514,8 +516,8 @@ function wireOf(item: KeptItem): FeedItem {
     about: work.about,
     title: work.title,
     state,
-    line: item.line,
-    needs: state === "needs-you" ? (work.waiting[0]?.needs ?? null) : null,
+    line: lineOf(item, waiting),
+    needs: waiting?.needs ?? null,
     tier: quieted ? "log" : tierOf(work, state),
     held: quieted ? false : item.held,
     stale: item.stale,
@@ -534,6 +536,18 @@ function wireOf(item: KeptItem): FeedItem {
     quietedAt: item.quietedAt,
     putAwayAt: item.putAwayAt,
     aged: item.aged,
+  };
+}
+
+function lineOf(item: KeptItem, waiting: Waiting | undefined): FeedLine | null {
+  const { line, stateAt } = item;
+  if (waiting?.needs.kind !== "ask" || item.putAwayAt !== null || item.work.project !== null)
+    return line;
+  return {
+    text: oneLineOf(waiting.line),
+    by: "engine",
+    at: line?.at ?? stateAt,
+    since: line?.since ?? stateAt,
   };
 }
 
