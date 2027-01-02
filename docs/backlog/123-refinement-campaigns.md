@@ -81,6 +81,10 @@ streams accommodate bounded history replay and clean up on cancellation or slow-
 Known export refusals remain distinct from unexpected partial outcomes, including corrupt stored
 manifests. Desktop and CLI mutations preserve uncertain 5xx outcomes without automatic retry.
 
+The two long campaign stream tests run 140 model selections each against an in-memory SQLite
+database. They check ordered replay through the snapshot, cancellation and slow-reader cleanup.
+The other HTTP tests and the engine's reopen and recovery tests keep file-backed databases.
+
 Validation: 188 runtime/domain/API/CLI tests in 13 files and 81 shared desktop/client tests in
 nine files passed. TypeScript, architecture guardrails, contract checks, and targeted formatting
 passed in both repositories. New failure-path regressions were exercised before and after fixes.

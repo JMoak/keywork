@@ -131,6 +131,13 @@ clock, so every timestamp is deterministic under test.
     values and saved keys. Jev's odds never move the Gardener past policy: a pair
     relation acts alone only at 0.95 with TypeSafe's confidence at 0.90 and only inside
     the blast radius, and is a card below that.
+
+    Point-of-action search has 150 ms to find candidates. If it runs out of time, the
+    tool proceeds without a `memory.decided` event. The composed sessions in
+    `cli/src/memory-decider.test.ts` load the fixture note before that clock starts so
+    search still ranks the note and the tests can check the recorded decision.
+    `engine/src/memory/point-of-action.test.ts` tests the deadline separately.
+
 12. **Forget by source is a dry run, then an explicit apply** (milestone two, 2026-11-06).
     A source is `session:<id>`, `creature:<slug>`, `web:<origin>`, `workshop:<id>`,
     `craft:<slug>` or `craft:<slug>/<note>` (`sources.ts`). `planSourceForget` touches

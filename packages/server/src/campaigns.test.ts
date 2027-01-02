@@ -134,7 +134,7 @@ describe("campaign HTTP and SSE integration", () => {
   });
 
   it("replays a long history through its snapshot and releases the stream on cancellation", async () => {
-    const world = await harness();
+    const world = await harness({ database: "memory" });
     let current = await world.service.create(createRequest());
     for (let index = 0; index < 140; index += 1)
       current = await world.service.command(current.campaign.id, {
@@ -145,7 +145,9 @@ describe("campaign HTTP and SSE integration", () => {
     const reader = sseReader(await world.call(`/campaigns/${current.campaign.id}/events`));
     cleanups.push(() => reader.close());
     const replay = await throughSnapshot(reader);
-    expect(replay.events).toHaveLength(142);
+    expect(replay.events.map(({ sequence }) => sequence)).toEqual(
+      Array.from({ length: 142 }, (_, index) => index + 1),
+    );
     expect(replay.snapshot).toEqual(current);
     expect(vi.getTimerCount()).toBe(1);
     await reader.close();
@@ -153,7 +155,7 @@ describe("campaign HTTP and SSE integration", () => {
   });
 
   it("cleans up a slow campaign stream when its bounded queue closes", async () => {
-    const world = await harness();
+    const world = await harness({ database: "memory" });
     let current = await world.service.create(createRequest());
     const subscribed = world.service.subscribe.bind(world.service);
     const released = vi.fn();
@@ -359,16 +361,20 @@ describe("campaign HTTP and SSE integration", () => {
 const token = "campaign-test-token-123456";
 
 interface HarnessOptions {
+  database?: "file" | "memory";
   trusted?: boolean;
   preflight?: () => Promise<{ maximumCostMicros: number; maximumDurationMs: number }>;
 }
 
 async function harness({
+  database = "file",
   trusted = true,
   preflight = async () => ({ maximumCostMicros: 100, maximumDurationMs: 1 }),
 }: HarnessOptions = {}) {
   const root = await mkdtemp(join(tmpdir(), "keywork-campaign-http-"));
-  const store = await CampaignStore.open(join(root, "campaigns.db"));
+  const store = await CampaignStore.open(
+    database === "memory" ? ":memory:" : join(root, "campaigns.db"),
+  );
   let executions = 0;
   const service = new CampaignService({
     store,
