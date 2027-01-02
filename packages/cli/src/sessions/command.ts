@@ -1,8 +1,11 @@
 import { join, resolve } from "node:path";
 import {
+  cutTurnAlong,
   describeBinding,
   describeContextEdit,
   messageText,
+  outsideHistoryOf,
+  retellingOf,
   type SessionEntry,
   SessionStore,
   SessionTrash,
@@ -17,6 +20,7 @@ import {
 import { exitCodes } from "../dispatch.ts";
 import { knownSecrets } from "../memory-decider.ts";
 import { excerpt } from "../text.ts";
+import { keyworkVersion } from "../version.ts";
 import { exportToolDecisions, writeToolDecisions } from "./decisions.ts";
 import { exportSession } from "./export.ts";
 import {
@@ -50,6 +54,7 @@ export interface SessionsCommandIo extends CommandIo {
 export const sessionsSubcommands = [
   "list",
   "tree",
+  "handoff",
   "fork",
   "export",
   "decisions",
@@ -71,6 +76,8 @@ export async function sessionsCommand(
       return printList(dir, resolved, io.json === true, io.confirm);
     case "tree":
       return printTree(dir, rest[0], resolved);
+    case "handoff":
+      return printHandoff(dir, rest, io, resolved);
     case "fork":
       return forkSession(dir, rest[0], rest[1], resolved);
     case "export":
@@ -299,6 +306,62 @@ function describeEntry(entry: SessionEntry): string {
     case "custom_message":
       return `${entry.customType}: ${excerpt(entry.content, 48)}`;
   }
+}
+
+async function printHandoff(
+  dir: string,
+  args: readonly string[],
+  options: SessionsCommandIo,
+  io: ResolvedCommandIo,
+): Promise<number> {
+  const [prefix] = args;
+  if (!prefix?.trim() || args.length !== 1 || options.tree || options.out !== undefined) {
+    io.printError("usage: keywork sessions handoff <id> [--json]");
+    return exitCodes.usage;
+  }
+  const { stores } = await scanSessions(dir);
+  const [store, another] = stores.filter(
+    ({ header }) => typeof header.id === "string" && header.id.startsWith(prefix),
+  );
+  if (store === undefined || another !== undefined) {
+    io.printError(
+      store === undefined
+        ? "no listed session matches that id"
+        : "several sessions match · use a longer id",
+    );
+    return exitCodes.failed;
+  }
+  if (store.droppedLines > 0) {
+    io.printError("some entries in this session could not be read · check the saved log");
+    return exitCodes.failed;
+  }
+  if (cutTurnAlong(store.activePath()) !== undefined) {
+    io.printError("the last saved turn is unfinished · let it finish or reopen the session first");
+    return exitCodes.failed;
+  }
+  io.print(visibleControls(handoffText(store, options.json === true)));
+  return exitCodes.completed;
+}
+
+function handoffText(store: SessionStore, json: boolean): string {
+  const sessionId = store.header.id;
+  const leafId = store.leafId();
+  const retelling = retellingOf(outsideHistoryOf(store)) ?? null;
+  if (json)
+    return JSON.stringify({ sessionId, leafId, version: keyworkVersion, retelling }, null, 2);
+  return [
+    `Saved history for a fresh program · keywork ${keyworkVersion}`,
+    `Session ${sessionId} · saved leaf ${leafId ?? "none"}`,
+    "A resumed conversation gets no retelling.",
+    "",
+    retelling ?? "No earlier history to send.",
+  ].join("\n");
+}
+
+function visibleControls(text: string): string {
+  return text.replace(/[\p{Cc}\p{Bidi_Control}]/gu, (character) =>
+    character === "\n" ? character : `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 }
 
 async function forkSession(

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { textMessage } from "@keywork/engine";
+import { recordTurnProgress, textMessage } from "@keywork/engine";
 import { scratchDirs } from "@keywork/shared/testing";
 import { describe, expect, it } from "vitest";
 import { sessionsCommand } from "./command.ts";
@@ -150,6 +150,80 @@ describe("keywork sessions tree", () => {
   });
 });
 
+describe("keywork sessions handoff", () => {
+  it("shows only the saved path and quotes terminal controls without changing the JSON value", async () => {
+    const { dir, id } = await seededDir();
+    const { store } = await openOrResumeSession(dir, ".", { resumeId: id });
+    const prompt = await store.append(textMessage("user", "private"));
+    const words = "New 🌲 \u001b[31mred\u009b0m";
+    await store.appendContextEdit(prompt.id, words);
+    const before = await readFile(store.file);
+    const args = ["handoff", id.slice(0, 8)];
+    const plain = consoleOf();
+    const json = consoleOf();
+
+    expect(await sessionsCommand(args, dir, plain.io)).toBe(0);
+    expect(await sessionsCommand(args, dir, { ...json.io, json: true })).toBe(0);
+
+    expect(plain.out.join("\n")).toContain("fresh program");
+    expect(plain.out.join("\n")).toContain("New 🌲 \\u001b[31mred\\u009b0m");
+    const printed = [...plain.out, ...json.out].join("\n");
+    expect(printed).not.toMatch(/first branch|private/);
+    expect(printed).not.toContain("\u001b");
+    expect(printed).not.toContain("\u009b");
+    expect(JSON.parse(json.out.join("\n"))).toMatchObject({
+      sessionId: id,
+      leafId: store.leafId(),
+      retelling: expect.stringContaining(
+        `- Keeper: start\n- You: second branch\n- Keeper: ${words}`,
+      ),
+    });
+    expect(await readFile(store.file)).toEqual(before);
+
+    const latest = await store.appendContextEdit(prompt.id, "revised");
+    const next = consoleOf();
+    expect(await sessionsCommand(args, dir, { ...next.io, json: true })).toBe(0);
+    expect(JSON.parse(next.out.join("\n"))).toMatchObject({
+      leafId: latest.id,
+      retelling: expect.stringMatching(/- Keeper: revised$/),
+    });
+  });
+
+  it("requires one unambiguous id before printing history", async () => {
+    const { dir, id } = await seededDir();
+    const prefix = id.slice(0, 8);
+    const other = {
+      type: "session",
+      id: `${prefix}-other`,
+      cwd: ".",
+      timestamp: new Date().toISOString(),
+    };
+    await writeFile(join(dir, "other.jsonl"), JSON.stringify(other));
+    const { out, io } = consoleOf();
+    expect(await sessionsCommand(["handoff"], dir, io)).toBe(2);
+    expect(await sessionsCommand(["handoff", id, "extra"], dir, io)).toBe(2);
+    expect(await sessionsCommand(["handoff", id], dir, { ...io, out: "preview.txt" })).toBe(2);
+    expect(await sessionsCommand(["handoff", "unknown"], dir, io)).toBe(1);
+    expect(await sessionsCommand(["handoff", prefix], dir, io)).toBe(1);
+    expect(out).toEqual([]);
+  });
+
+  it("refuses an unfinished turn and a partially read log", async () => {
+    const dir = await tempDir();
+    const { store } = await openOrResumeSession(dir, ".");
+    const prompt = await store.append(textMessage("user", "work"));
+    const args = ["handoff", store.header.id];
+    const { io, out } = consoleOf();
+    await appendFile(store.file, "{");
+    expect(await sessionsCommand(args, dir, io)).toBe(1);
+    const { store: pending } = await openOrResumeSession(dir, ".");
+    const asked = await pending.append(prompt.message);
+    await recordTurnProgress(pending, { prompt: asked.id });
+    expect(await sessionsCommand(["handoff", pending.header.id], dir, io)).toBe(1);
+    expect(out).toEqual([]);
+  });
+});
+
 describe("keywork sessions fork", () => {
   it("forks a session at a label into an independently continuable session", async () => {
     const { dir, id } = await seededDir();
@@ -184,7 +258,7 @@ describe("keywork sessions usage", () => {
 
     expect(await sessionsCommand(["bogus"], await tempDir(), io)).toBe(2);
     expect(err).toEqual([
-      'keywork sessions: unknown subcommand "bogus" (expected list, tree, fork, export, decisions, remove, restore, trash, purge)',
+      'keywork sessions: unknown subcommand "bogus" (expected list, tree, handoff, fork, export, decisions, remove, restore, trash, purge)',
     ]);
     expect(out).toEqual([]);
   });

@@ -122,24 +122,31 @@ export class StateLayoutError extends Error {
   }
 }
 
-export function ensureStateLayout(
+export function readStateLayout(
   stateHome: string = keyworkHome(),
-  migrations: readonly StateMigration[] = stateLayoutMigrations,
   version: number = stateLayoutVersion,
-): number {
-  const marker = stateLayoutMarker(stateHome);
-  const recorded = marker.read()?.version;
+): number | undefined {
+  const recorded = stateLayoutMarker(stateHome).read()?.version;
   if (recorded !== undefined && recorded > version) {
     throw new StateLayoutError(
       `state layout at ${stateHome} is version ${recorded}, newer than this keywork understands (${version}); update keywork before opening it`,
     );
   }
+  return recorded;
+}
+
+export function ensureStateLayout(
+  stateHome: string = keyworkHome(),
+  migrations: readonly StateMigration[] = stateLayoutMigrations,
+  version: number = stateLayoutVersion,
+): number {
+  const recorded = readStateLayout(stateHome, version);
   if (recorded !== undefined && recorded < version) {
     for (const migration of pendingMigrations(migrations, recorded, version)) {
       migration.migrate(stateHome);
     }
   }
-  if (recorded !== version) marker.write({ version });
+  if (recorded !== version) stateLayoutMarker(stateHome).write({ version });
   return version;
 }
 

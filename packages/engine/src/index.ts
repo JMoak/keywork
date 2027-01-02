@@ -984,7 +984,7 @@ export { outsideDialects } from "./outside/dialects.ts";
 export { type ChosenMode, outsideModeOf, recordOutsideMode } from "./outside/mode.ts";
 export { outsideAgentLabel } from "./outside/names.ts";
 export { findProgram, type ProgramCommand } from "./outside/program.ts";
-export { inSections } from "./outside/prompt.ts";
+export { inSections, retellingOf } from "./outside/prompt.ts";
 export {
   AskedAsideProvider,
   isOutsideProvider,

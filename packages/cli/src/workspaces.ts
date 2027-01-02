@@ -63,7 +63,7 @@ export function unknownWorkspaceProblem(
   return `no workspace named "${requested}" here · keywork workspace list shows what exists`;
 }
 
-const defaultWorkspaceWord = "default";
+export const defaultWorkspaceWord = "default";
 
 export async function workspaceCommand(
   args: readonly string[],

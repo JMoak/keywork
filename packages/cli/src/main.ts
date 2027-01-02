@@ -40,6 +40,7 @@ import {
   ensureStateLayout,
   outsideReadingsDir,
   prepareManagedHome,
+  readStateLayout,
 } from "./paths.ts";
 import { isPresetName, permissionsResolver, presetResolver, userPresetSwitch } from "./presets.ts";
 import { conclude, exitCodeOf, runHeadless } from "./run.ts";
@@ -50,6 +51,7 @@ import { terminalConfirm } from "./terminal-input.ts";
 import { versionLine } from "./version.ts";
 import { WorkspaceInUseError, withWorkspaceWriter } from "./workspace-ownership.ts";
 import {
+  defaultWorkspaceWord,
   fileWorkspaceRecall,
   selectWorkspace,
   unknownWorkspaceProblem,
@@ -98,6 +100,9 @@ export async function main(argv: readonly string[], seams: MainSeams = {}): Prom
       "--home requires serve and selects its own workspace and session directory",
       io,
     );
+  }
+  if (decision.command === "sessions" && invocation.positionals[0] === "handoff") {
+    return previewHandoff(io, invocation);
   }
   const requestedWorkspace = invocation.values.workspace;
   const workspaceProblem = strictWorkspaceCommands.has(decision.command)
@@ -555,8 +560,29 @@ async function untilInterrupted(run: (signal: AbortSignal) => Promise<number>): 
   }
 }
 
+async function previewHandoff(io: MainIo, invocation: ParsedInvocation): Promise<number> {
+  const { cwd } = io;
+  const { workspace, "session-dir": dir } = invocation.values;
+  readStateLayout();
+  if (dir !== undefined) {
+    if (workspace !== undefined) {
+      io.printError("keywork sessions handoff takes either --workspace or --session-dir");
+      return exitCodes.usage;
+    }
+    return runSessions({ io, cwd, workspaceSlug: undefined }, invocation);
+  }
+  const requested = workspace ?? fileWorkspaceRecall().recall(cwd);
+  const problem = unknownWorkspaceProblem(cwd, requested);
+  if (problem !== undefined) {
+    io.printError(problem);
+    return exitCodes.usage;
+  }
+  const workspaceSlug = requested === defaultWorkspaceWord ? undefined : requested;
+  return runSessions({ io, cwd, workspaceSlug }, invocation);
+}
+
 async function runSessions(
-  context: CommandContext,
+  context: Pick<CommandContext, "io" | "cwd" | "workspaceSlug">,
   { values, positionals }: ParsedInvocation,
 ): Promise<number> {
   const { sessionsCommand } = await import("./sessions/command.ts");
@@ -833,7 +859,7 @@ async function runDoctor(context: CommandContext): Promise<number> {
   );
 }
 
-function commandIo(context: CommandContext): CommandIo {
+function commandIo(context: Pick<CommandContext, "io">): CommandIo {
   return { print: context.io.print, printError: context.io.printError };
 }
 
