@@ -156,6 +156,38 @@ describe("a creature that works through the keeper's agent program", () => {
     expect(counted.at(-1)).toMatchObject({ outputTokens: 30, billed: "plan" });
   });
 
+  it("tells the next program about a refused write and a failed command without sharing their contents", async () => {
+    const world = await outsideWorld(
+      {
+        turns: [
+          [
+            { files: [{ path: "notes.md", kind: "add", diff: "private draft\n" }] },
+            { command: "bun test", asks: false, exitCode: 2, prints: "private log" },
+            { command: "echo private argument", asks: false },
+            { say: "I checked." },
+            spent,
+          ],
+        ],
+      },
+      { claude: { turns: [[{ say: "Understood." }]] } },
+    );
+    const pip = await world.creature("Pip");
+    const turn = world.say(pip, "prepare a note and check it");
+    const ask = await world.asked();
+    await world.host.answerAsk(ask.callId, "denied");
+    await turn;
+
+    await world.host.setModel(pip, "claude/default");
+    await world.say(pip, "what happened?");
+
+    const said = world.claude?.heard().flatMap(({ message }) => message?.content ?? []);
+    const text = said?.find((part) => part.type === "text")?.text;
+    expect(text).toContain("error or refusal: write notes.md");
+    expect(text).toContain("exit 2: bash bun test");
+    expect(text).toContain("(reported success: bash)");
+    expect(text).not.toMatch(/private draft|private log|private argument/);
+  });
+
   it("hands the keeper's pictures to whichever program the conversation works through", async () => {
     const world = await outsideWorld(
       { turns: [[{ say: "A window." }, spent]] },

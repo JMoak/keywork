@@ -374,7 +374,12 @@ describe("a turn through the keeper's agent program", () => {
   it("says a question was not answered when it was let through without an answer", async () => {
     const options = [{ label: "Rose", description: "warm" }];
     const seat = seated([
-      [{ questions: [{ id: "colour", question: "Which?", options }] }, { say: "Hm." }, spent],
+      [
+        { questions: [{ id: "colour", question: "Which?", options }] },
+        { until: "steered" },
+        { say: "Hm." },
+        spent,
+      ],
     ]);
     seat.answer = async () => ({ approved: true, gate: "user" });
 
@@ -384,7 +389,7 @@ describe("a turn through the keeper's agent program", () => {
     expect(shape(seat.agent.history())).toContainEqual(
       expect.stringMatching(/^tool: not answered/),
     );
-    expect(JSON.stringify(seat.shim.heard())).toContain("nothing was decided");
+    expect(seat.steered()).toEqual([expect.stringContaining("nothing was decided")]);
   });
 
   it("never asks for a secret, and passes on a wish for more room or another host", async () => {
@@ -413,6 +418,28 @@ describe("a turn through the keeper's agent program", () => {
     expect(seat.shim.heard()).toContainEqual(
       expect.objectContaining({ error: expect.objectContaining({ code: -32_601 }) }),
     );
+  });
+
+  it("keeps a helper's refusal out of the main turn", async () => {
+    const seat = seated([
+      [
+        { helper: { name: "scout", command: "gather leaves" } },
+        { command: "gather stones" },
+        { until: "steered" },
+        { say: "I left them." },
+        spent,
+      ],
+    ]);
+    seat.answer = async () => ({
+      approved: false,
+      gate: "user",
+      note: seat.asks.length === 1 ? "Leave the leaves" : "Leave the stones",
+    });
+
+    await seat.agent.send("gather");
+
+    expect(seat.answers()).toEqual([{ decision: "decline" }, { decision: "decline" }]);
+    expect(seat.steered()).toEqual(["Leave the stones"]);
   });
 
   it("lights the lantern for a helper, asks before it acts and counts what it used", async () => {
@@ -633,6 +660,34 @@ describe("the life of the program", () => {
     ]);
     await expect(seat.agent.send("one")).rejects.toThrow("You have hit your limit.");
     await expect(seat.agent.send("two")).rejects.toThrow("run `codex login` in a terminal");
+  });
+
+  it("never carries an unanswered question's explanation into the next turn", async () => {
+    const options = [{ label: "Rose", description: "warm" }];
+    const ask = { questions: [{ id: "colour", question: "Which?", options }] };
+    const seat = seated([
+      [ask, { say: "Hm." }, spent],
+      [ask, { say: "Rose it is." }, spent],
+    ]);
+    vi.useFakeTimers({ toFake: ["setImmediate", "clearImmediate"] });
+    try {
+      seat.answer = async () => ({ approved: true, gate: "user" });
+      await seat.agent.send("choose");
+
+      seat.answer = async () => {
+        vi.runAllTimers();
+        return { approved: true, gate: "user", answers: { colour: ["Rose"] } };
+      };
+      await seat.agent.send("choose again");
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(seat.answers()).toEqual([
+      { answers: {} },
+      { answers: { colour: { answers: ["Rose"] } } },
+    ]);
+    expect(seat.steered()).toEqual([]);
   });
 
   it("puts a steering message into the work under way, without stopping it", async () => {

@@ -201,6 +201,19 @@ when its own conversation is gone are words only, and a program whose conversati
 not sent the earlier pictures again. A log that an earlier engine wrote with a picture inline, as
 `{ type: "image", mediaType, data }`, still reads and works, and is left as it is.
 
+When Keywork starts a fresh conversation in an agent program, including after a switch or a
+failed lookup of its old conversation, it may send a short retelling before the new words.
+Resuming an existing program conversation sends no retelling. The retelling follows the active
+branch and its context edits. Compaction and branch summaries are marked as summaries. The
+verbatim skill appendix and recorded memory flush exchanges are left out.
+
+Tool steps carry outcomes and tool names. A short plain filename for a read, write or edit,
+or a simple build, test or check command, can follow the name. Other arguments and tool
+output stay out of the step. If a batch is too long to fit, the retelling counts outcomes
+and gives whole steps with problems first. Older history can fall out altogether. This is
+not a redaction of the conversation. Filenames and ordinary words can be sensitive, and a
+summary can still mention something later removed from its source.
+
 The files follow the conversation. A branch (`POST /sessions/{id}/fork`) gets its own copy of the
 pictures on its path. Forgetting or rewriting a message (`POST /sessions/{id}/forget`) takes its
 pictures out of the log for good, and removes each one's file unless another message of the session
@@ -660,6 +673,10 @@ not asking again in this session, the program keeps and the engine does not. Wit
 verdict alone is the program's plain allow or decline. `rules` is empty. One request of the program is
 one ask, also when it covers several files: `arguments.changes` then lists them all and `preview` shows
 them together. Carried through a stop it has no `choices`, since the program that offered them is gone.
+
+Codex gets the decision or the empty answer first. A note explaining a refusal or an unanswered
+question can follow as a steer only while the turn that asked is still running. A helper's note
+never steers the main thread, and a late note never steers the next turn.
 
 ### gate.permission
 
@@ -1278,7 +1295,7 @@ grants, widens and implies nothing, and a question is answered where it was aske
 | `item.about` | `object` | `{ kind: "conversation", turn }` (`turn` the prompt's entry id), `{ kind: "thread" }`, `{ kind: "chore", routineId, runId }` (`runId` null for a chore held with no run), `{ kind: "upkeep", questionId, promise }`, `{ kind: "memory" }` or `{ kind: "honour", honour: { holder, kind, tier, with } }`. |
 | `item.title` | `string` | Plain words for the work: the thread's or chore's title, the opening words of what was asked, the question's sentence, the honour. |
 | `item.state` | `"working" \| "needs-you" \| "delivered" \| "replied" \| "stopped" \| "earned"` | `needs-you` while a question of the work waits; `working` while a turn runs; then how its last turn ended: a delivery, words only, or an interruption or error. An item put away is history, whatever its state. A thread in a bound project takes its state from that project's runtime's own item for it. |
-| `item.line` | `{ text, by, at, since } \| null` | One line of at most 140 characters: the creature's own (`by: "creature"`, from `show`'s `say`) or the engine's plain words for the change (`by: "engine"`: the delivery's line, the reply's first sentence, what is asked, the error). The creature's own line says where the work stands while a turn runs; when the turn ends the line becomes the engine's for that end (delivered: the delivery's line; replied: the reply's first sentence; stopped: the error), so an ended item never reads as still under way. A thread in a bound project takes its line from that project's runtime, which does the same. A line that replaces another within two minutes keeps the earlier `since`, so a console plays a line's arrival only when `at` equals `since`. |
+| `item.line` | `{ text, by, at, since } \| null` | One line of at most 140 characters. While the turn runs, the creature can give its own line (`by: "creature"`, from `show`'s `say`). When the turn ends, the engine gives the delivery's line, the reply's first sentence or the error (`by: "engine"`). While an ask waits on the active feed, the engine shows the summary for the call in `item.needs`, even across a restart. Each answer reveals the next waiting call. The latest line for the work is still there when no ask remains or the item goes into history. A thread in a bound project takes its line from that project's runtime. A line that replaces another within two minutes keeps the earlier `since`, so a console plays a line's arrival only when `at` equals `since`. |
 | `item.needs` | `object \| null` | With `needs-you` only, the oldest thing waiting: `{ kind: "ask", callId, tool }` (answered with `POST /asks/{callId}`, on the project's server when `project` is set), `{ kind: "grants", routineId }`, `{ kind: "run", routineId, runId }`, `{ kind: "invalid", routineId }`, `{ kind: "question", questionId, choices }` (`POST /creatures/{slug}/questions/{id}`) or `{ kind: "review", pending }`. |
 | `item.tier` | `"interrupt" \| "digest" \| "log"` | By the rules `notifications.notice` uses, extended: `needs-you` takes its notice's tier, a chore run's end its run row's `notify.tier`, and otherwise `delivered` and `stopped` are `digest` and `working`, `replied` and `earned` are `log`. A quieted item reads `log`. |
 | `item.held` | `boolean` | True when its state last changed while quiet hours or do not disturb held, for a tier other than `log`; every held item turns false when quiet ends. Never true for a quieted item. |
@@ -1939,6 +1956,11 @@ absence as the console's own choice. What became of a setting is also told to th
 out, once, at the start of its next model request (the keeper's and the clock's settlements only,
 never its own withdrawals or replacements and never anything the keeper opened); that note is
 engine-internal and adds nothing to this stream.
+
+When `show` sets out a single pane beside the conversation with an opening size, its answer confirms
+the recorded rung, opening size and id. This includes values kept from an earlier showing. The app
+decides how much to show. No separate `arrange` call is needed to request that size. A window outside,
+a pane held for the keeper's return and a refused request keep their own replies.
 
 A setting may stand outside the console window, in a pane of its own (since contract 1.33). `where`
 is `beside`, today's behaviour and what its absence means, or `outside`. Outside, the console gives a

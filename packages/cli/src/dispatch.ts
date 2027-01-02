@@ -7,6 +7,7 @@ Usage:
               [--preset careful|standard|open]
               [--session-dir <dir>]                         one-shot headless run
   keywork sessions [list|tree|fork] [id] [ref]              inspect and fork session trees
+  keywork sessions handoff <id> [--json]                    preview saved history for a fresh program
   keywork sessions export [id] [--tree] [--out <path>]      write a session to one HTML file
   keywork sessions decisions [--out <path>]                 tool-call decisions as JSON Lines
   keywork sessions remove <id> [--yes]                      move a session to the trash

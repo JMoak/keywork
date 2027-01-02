@@ -32,7 +32,7 @@ import {
   usageOf,
   vendorAnswers,
 } from "./codex-forms.ts";
-import { FollowedMode, modeHad, modesOf, openedIn } from "./codex-modes.ts";
+import { type AskCodex, FollowedMode, modeHad, modesOf, openedIn } from "./codex-modes.ts";
 import {
   type LinkLooking,
   type LinkOpening,
@@ -64,7 +64,7 @@ export const codexDialect: OutsideDialect = {
 async function look(looking: LinkLooking): Promise<OutsideSighting> {
   const { peer, program, version } = await connected(looking, silentHandlers);
   try {
-    const ask = (method: string, params: Fields) => peer.request(method, params, looking.answerMs);
+    const ask: AskCodex = (method, params) => peer.request(method, params, looking.answerMs);
     const [account, models, modes] = await Promise.all([
       ask("account/read", { refreshToken: false }).then(fieldsOf),
       everyModel(ask),
@@ -164,8 +164,9 @@ class CodexLink implements OutsideLink {
   }
 
   async steer(words: OutsideWords): Promise<boolean> {
-    const expectedTurnId = await this.active?.id;
-    if (expectedTurnId === undefined) return false;
+    const active = this.active;
+    const expectedTurnId = await active?.id;
+    if (expectedTurnId === undefined || this.active !== active) return false;
     try {
       await this.ask("turn/steer", {
         threadId: this.thread,
@@ -270,7 +271,7 @@ class CodexLink implements OutsideLink {
     );
   }
 
-  private ask(method: string, params: Fields): Promise<unknown> {
+  private ask(method: string, params: Fields | null): Promise<unknown> {
     return this.peer.request(method, params, this.opening.answerMs);
   }
 
@@ -330,18 +331,20 @@ class CodexLink implements OutsideLink {
     answers: readonly CodexAnswer[],
     asking: (request: OutsideRequest) => Promise<Permit>,
   ): Promise<Fields> {
+    const tellAfterwards = this.feedbackFor(params);
     const permit = await asking(requestOf(params, answers));
-    if (!permit.allowed) this.tellAfterwards(permit.told);
+    if (!permit.allowed) tellAfterwards(permit.told);
     return { decision: decisionFor(permit, answers) };
   }
 
   private async accessAsked(params: Fields): Promise<Fields> {
+    const tellAfterwards = this.feedbackFor(params);
     const wanted = fieldsOf(params.permissions);
     const id = `${textIn(params, "itemId") ?? "turn"}.access`;
     const answers = accessAnswers();
     const permit = await this.permitApart(id, "access", wanted, requestOf(params, answers));
     if (!permit.allowed) {
-      this.tellAfterwards(permit.told);
+      tellAfterwards(permit.told);
       return { permissions: {}, scope: "turn" };
     }
     const granted = Object.entries(wanted).filter(([, each]) => each !== null);
@@ -350,15 +353,16 @@ class CodexLink implements OutsideLink {
   }
 
   private async questionAsked(params: Fields): Promise<Fields> {
+    const tellAfterwards = this.feedbackFor(params);
     const asked = listIn(params, "questions").map(fieldsOf);
     if (asked.some(({ isSecret }) => isSecret === true)) {
-      this.tellAfterwards(neverSecrets);
+      tellAfterwards(neverSecrets);
       return { answers: {} };
     }
     const id = `${textIn(params, "itemId") ?? "turn"}.question`;
     const permit = await this.opening.stage.question(id, asked.map(questionOf));
     if (permit.allowed) return { answers: vendorAnswers(permit.answers) };
-    this.tellAfterwards(permit.told);
+    tellAfterwards(permit.told);
     return { answers: {} };
   }
 
@@ -381,10 +385,11 @@ class CodexLink implements OutsideLink {
       );
       return serverAnswer(false);
     }
+    const tellAfterwards = this.feedbackFor(params);
     const permit = await this.permitApart(`${server}.${crypto.randomUUID()}`, `${server}__asks`, {
       message,
     });
-    if (!permit.allowed) this.tellAfterwards(permit.told);
+    if (!permit.allowed) tellAfterwards(permit.told);
     return serverAnswer(permit.allowed);
   }
 
@@ -409,9 +414,15 @@ class CodexLink implements OutsideLink {
     return permit;
   }
 
-  private tellAfterwards(told: string): void {
-    if (told === "") return;
-    setImmediate(() => void this.steer({ text: told, images: [] }).catch(() => undefined));
+  private feedbackFor(params: Fields): (text: string) => void {
+    const active = this.active;
+    return (text) => {
+      if (text === "" || active === undefined) return;
+      setImmediate(() => {
+        if (this.active !== active || !this.isOurs(params)) return;
+        void this.steer({ text, images: [] }).catch(() => undefined);
+      });
+    };
   }
 
   private itemStarted(item: Fields, params: Fields): void {

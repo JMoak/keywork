@@ -72,6 +72,14 @@ function hear(message: Json): void {
     send({ id: message.id, error: { code: -32_600, message: refusal } });
     return;
   }
+  if (
+    message.method === "configRequirements/read" &&
+    message.params !== undefined &&
+    message.params !== null
+  ) {
+    send({ id: message.id, error: { code: -32_602, message: "expected no parameters" } });
+    return;
+  }
   handle(message.method, message.id, (message.params ?? {}) as Json);
 }
 

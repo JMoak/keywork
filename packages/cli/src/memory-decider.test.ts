@@ -15,7 +15,7 @@ import {
 } from "@keywork/engine";
 import type { KeyworkConfig } from "@keywork/shared";
 import { scratchDirs } from "@keywork/shared/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { composeAgents, composeWorkspace } from "./compose.ts";
 import type { ObservationMap } from "./inference/observations.ts";
 import { openInferenceState } from "./inference-state.ts";
@@ -78,13 +78,18 @@ async function writeOnceUnder(memoryDecider?: MemoryDeciderSetup): Promise<Sessi
     guard: { confirm: async () => true },
     sessionId: store.header.id,
   });
+  const memory = composition.memory();
+  if (memory === undefined) throw new Error("expected a workspace memory");
+  const loadedNotes = await memory.store.listNotes();
+  vi.spyOn(memory.store, "listNotes").mockResolvedValueOnce(loadedNotes);
+
   const tap = tapJournal(agent.bus, store);
   const decided: MemoryDecision[] = [];
   agent.bus.on("memory.decided", ({ decision }) => decided.push(decision));
   await agent.send("write the note");
   await tap.flush();
   tap.stop();
-  await composition.memory()?.store.recordAudit("settle");
+  await memory.store.recordAudit("settle");
   return { decided, notices, store };
 }
 

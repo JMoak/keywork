@@ -100,6 +100,29 @@ Example (`completed`):
 {"type":"run.finished","outcome":"completed","exitCode":0,"message":"all done","usage":{"inputTokens":12,"outputTokens":3}}
 ```
 
+## Previewing history before a program switch
+
+A program still working on an earlier turn can take new words directly only
+when the program, requested model and remembered session still match. If any
+of them differ, the new turn fails without steering or stopping the earlier
+work. Check the conversation before trying again. The failed turn remains in
+the log and can be part of the history a later request carries.
+
+Run `keywork sessions handoff <id>` with an ID or a unique prefix from
+`keywork sessions list`. It shows the history section this copy of Keywork would
+give a fresh agent program from the saved branch. A successful resume sends no
+retelling. Instructions, notes and the next prompt travel separately.
+
+The command reads local session files without opening a program or changing the
+session. Use `--workspace <slug>` or `--session-dir <dir>` to select the saved
+sessions. An unfinished turn or a damaged log can prevent a preview. A live branch
+or another engine version may differ. Run the command again after a change.
+
+`--json` returns `{ sessionId, leafId, version, retelling }`. The decoded
+`retelling` is the exact history text, or `null` when there is none. Terminal
+output shows control characters as escapes. Treat either form as private since
+filenames, messages and summaries can carry sensitive information.
+
 ## Prompts from outside, through `keywork serve`
 
 `keywork run` takes its one prompt from argv and nothing changes there. A tool that wants to

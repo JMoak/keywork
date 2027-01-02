@@ -1,16 +1,29 @@
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MockProvider, type Provider, textTurn } from "@keywork/engine";
+import {
+  MockProvider,
+  outsideHistoryOf,
+  type Provider,
+  retellingOf,
+  SessionStore,
+  textMessage,
+  textTurn,
+} from "@keywork/engine";
 import { installClaude } from "@keywork/engine/testing";
 import { contractVersion } from "@keywork/server";
-import { TrustStore, writeNamedWorkspaceDeclaration } from "@keywork/shared";
+import {
+  TrustStore,
+  writeNamedWorkspaceDeclaration,
+  writeWorkspaceDeclaration,
+} from "@keywork/shared";
 import { scratchDirs } from "@keywork/shared/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { cliVersion } from "./index.ts";
 import { composeInference } from "./inference/runtime.ts";
 import { type MainSeams, main, runUntilSwitch } from "./main.ts";
 import { defaultSessionDir } from "./paths.ts";
+import { fileWorkspaceRecall } from "./workspaces.ts";
 
 const tempDir = scratchDirs("keywork-main-");
 const savedHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
@@ -190,6 +203,52 @@ describe("main(argv) composes inference only for the commands that need it", () 
 });
 
 describe("main(argv) threads global flags to the subcommands", () => {
+  it("sessions handoff reads an empty history without preparing a home or model", async () => {
+    const root = await tempDir();
+    const dir = await tempDir();
+    const store = await SessionStore.create(join(dir, "only.jsonl"), dir);
+    await store.appendModelChange("codex", "default");
+    vi.stubEnv("HOME", root);
+    vi.stubEnv("USERPROFILE", root);
+    try {
+      const { code, out, err } = await invoke(
+        ["sessions", "handoff", store.header.id, "--session-dir", dir, "--json"],
+        {
+          composeInference: () => {
+            throw new Error("reached inference");
+          },
+        },
+      );
+      expect(await readdir(root)).toEqual([]);
+      expect(await readdir(dir)).toEqual(["only.jsonl"]);
+      expect(err).toEqual([]);
+      expect(code).toBe(0);
+      expect(JSON.parse(out.join("\n"))).toMatchObject({
+        sessionId: store.header.id,
+        retelling: null,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("sessions handoff never falls back to another workspace", async () => {
+    const cwd = await tempDir();
+    writeWorkspaceDeclaration(cwd, { name: "Preview" });
+    const file = join(defaultSessionDir(cwd), "saved.jsonl");
+    const store = await SessionStore.create(file, cwd);
+    await store.append(textMessage("user", "for the default workspace"));
+    fileWorkspaceRecall().remember(cwd, "gone");
+    const args = ["sessions", "handoff", store.header.id, "--json"];
+
+    const missing = await invoke(args, { cwd });
+    expect(missing.code).toBe(2);
+    expect(missing.out).toEqual([]);
+    const chosen = await invoke([...args, "--workspace", "default"], { cwd });
+    expect(chosen.code).toBe(0);
+    expect(JSON.parse(chosen.out.join("\n")).retelling).toBe(retellingOf(outsideHistoryOf(store)));
+  });
+
   it("sessions list --json prints JSON", async () => {
     const { code, out } = await invoke(["sessions", "list", "--json"]);
     expect(code).toBe(0);
