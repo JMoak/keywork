@@ -1,5 +1,5 @@
 import type { DelegatedOutcome, DelegatedTurn, TurnDelegate } from "../agent.ts";
-import { type Message, messageText } from "../messages.ts";
+import { messageText } from "../messages.ts";
 import type { Tool } from "../tools.ts";
 import { asideTurn } from "./aside.ts";
 import { betweenTurns } from "./backstage.ts";
@@ -15,6 +15,7 @@ import { PeerSilentError } from "./lines.ts";
 import type { ProgramCommand } from "./program.ts";
 import { inSections, retellingOf } from "./prompt.ts";
 import { nothingSpent, type ScribeVoice, TurnScribe } from "./scribe.ts";
+import type { EarlierMessage } from "./session.ts";
 import { Stage } from "./stage.ts";
 import type { OutsidePlace } from "./tools.ts";
 import type { PlanReading } from "./types.ts";
@@ -27,7 +28,7 @@ export interface OutsideSeat {
   settings(): Promise<TurnSettings>;
   instructions(): Promise<string>;
   notes(): Promise<string | undefined>;
-  earlier(): readonly Message[];
+  earlier(): readonly EarlierMessage[];
   tools(): readonly Tool[];
   remembered(): string | undefined;
   remember(session: string): Promise<void>;
@@ -521,7 +522,10 @@ interface OpenedLink {
   readonly retelling?: string | undefined;
 }
 
-function before({ userText }: DelegatedTurn, history: readonly Message[]): readonly Message[] {
+function before(
+  { userText }: DelegatedTurn,
+  history: readonly EarlierMessage[],
+): readonly EarlierMessage[] {
   const last = history.at(-1);
   const isThisTurn = last?.role === "user" && messageText(last) === userText;
   return isThisTurn ? history.slice(0, -1) : history;

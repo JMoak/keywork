@@ -90,6 +90,11 @@ export function serializeConversation(messages: readonly Message[]): string {
   return messages.flatMap(serializeMessage).join("\n");
 }
 
+export function summaryWithoutSkills({ summary }: CompactionEntry): string {
+  const start = summary.indexOf(pinnedMarker);
+  return start === -1 ? summary : summary.slice(0, start);
+}
+
 const summaryInstruction = `Summarize the conversation below for a coding agent that will continue the work. Use exactly this structure:
 
 ## Goal
@@ -157,7 +162,7 @@ function isCutPoint(entry: SessionEntry): boolean {
 }
 
 const skillActivationTools = new Set(["skill", "skill_view"]);
-const pinnedHeading = "Skill instructions loaded earlier in this session, kept verbatim:";
+const pinnedMarker = "\n\nSkill instructions loaded earlier in this session, kept verbatim:\n\n";
 const pinnedBlock =
   /<skill_content name="([^"]*)">\n([\s\S]*?)\n<\/skill_content>(?=\n\n<skill_content |$)/g;
 
@@ -195,14 +200,13 @@ function withPinnedSkills(summary: string, pinned: readonly PinnedSkill[]): stri
   const blocks = pinned.map(
     (skill) => `<skill_content name="${skill.name}">\n${skill.content}\n</skill_content>`,
   );
-  return `${summary}\n\n${pinnedHeading}\n\n${blocks.join("\n\n")}`;
+  return `${summary}${pinnedMarker}${blocks.join("\n\n")}`;
 }
 
 function unpinned(summary: string): { summary: string; pinnedSkills: PinnedSkill[] } {
-  const marker = `\n\n${pinnedHeading}\n\n`;
-  const start = summary.indexOf(marker);
+  const start = summary.indexOf(pinnedMarker);
   if (start === -1) return { summary, pinnedSkills: [] };
-  const pinnedSkills = [...summary.slice(start + marker.length).matchAll(pinnedBlock)].map(
+  const pinnedSkills = [...summary.slice(start + pinnedMarker.length).matchAll(pinnedBlock)].map(
     (match) => ({ name: match[1] ?? "", content: match[2] ?? "" }),
   );
   return { summary: summary.slice(0, start), pinnedSkills };

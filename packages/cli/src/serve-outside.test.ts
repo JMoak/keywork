@@ -163,6 +163,7 @@ describe("a creature that works through the keeper's agent program", () => {
           [
             { files: [{ path: "notes.md", kind: "add", diff: "private draft\n" }] },
             { command: "bun test", asks: false, exitCode: 2, prints: "private log" },
+            { command: "echo private argument", asks: false },
             { say: "I checked." },
             spent,
           ],
@@ -183,7 +184,8 @@ describe("a creature that works through the keeper's agent program", () => {
     const text = said?.find((part) => part.type === "text")?.text;
     expect(text).toContain("error or refusal: write notes.md");
     expect(text).toContain("exit 2: bash bun test");
-    expect(text).not.toMatch(/private draft|private log/);
+    expect(text).toContain("(reported success: bash)");
+    expect(text).not.toMatch(/private draft|private log|private argument/);
   });
 
   it("hands the keeper's pictures to whichever program the conversation works through", async () => {

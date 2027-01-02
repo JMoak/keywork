@@ -251,13 +251,21 @@ Nothing is lost, and choosing another model puts it right.
 
 **A newer engine over older state.** There is nothing to migrate. No old entry changes meaning.
 
-**Handoffs (2026-12-31).** A new program receives a short text summary on the next send.
+**Handoffs (2027-01-02).** A new program receives a short text summary on the next send.
 It includes the newest lines that fit in 8,000 characters, with up to 800 characters of
 content per line. The engine matches calls to results in the tool messages immediately
 following them. It distinguishes reported success from a nonzero command exit, an error
-or refusal, and a missing or ambiguous result. Subjects can include paths or commands.
-The summary omits result bodies and image bytes. Check the workspace before retrying,
-especially after a stop. The session format, permissions and protocol stay the same.
+or refusal, and a missing or ambiguous result. A large batch has an outcome count
+and whole problem reports where space allows. A plain filename or a short build or
+test command can appear. Tool output, other arguments and image bytes stay out of
+the tool reports.
+
+The retelling follows the active branch and its edits. It leaves out verbatim skill
+appendices and memory exchanges recognized by session replay, including older
+recordings. A generated summary has its own label. It may still mention earlier work,
+even after the original words were removed. Treat conversation text and filenames as
+potentially sensitive. Check the workspace before retrying, especially after a stop.
+The session format, permissions and protocol stay the same.
 
 **Recovery.** A missing program or sign-in needs the keeper's attention. When the program
 is available but has lost its conversation, the engine starts a new one with the same kind

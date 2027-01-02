@@ -201,6 +201,19 @@ when its own conversation is gone are words only, and a program whose conversati
 not sent the earlier pictures again. A log that an earlier engine wrote with a picture inline, as
 `{ type: "image", mediaType, data }`, still reads and works, and is left as it is.
 
+When Keywork starts a fresh conversation in an agent program, including after a switch or a
+failed lookup of its old conversation, it may send a short retelling before the new words.
+Resuming an existing program conversation sends no retelling. The retelling follows the active
+branch and its context edits. Compaction and branch summaries are marked as summaries. The
+verbatim skill appendix and recorded memory flush exchanges are left out.
+
+Tool steps carry outcomes and tool names. A short plain filename for a read, write or edit,
+or a simple build, test or check command, can follow the name. Other arguments and tool
+output stay out of the step. If a batch is too long to fit, the retelling counts outcomes
+and gives whole steps with problems first. Older history can fall out altogether. This is
+not a redaction of the conversation. Filenames and ordinary words can be sensitive, and a
+summary can still mention something later removed from its source.
+
 The files follow the conversation. A branch (`POST /sessions/{id}/fork`) gets its own copy of the
 pictures on its path. Forgetting or rewriting a message (`POST /sessions/{id}/forget`) takes its
 pictures out of the log for good, and removes each one's file unless another message of the session

@@ -996,7 +996,7 @@ export {
   outsideRegistration,
 } from "./outside/provider.ts";
 export { OutsideReporter } from "./outside/report.ts";
-export { outsideSessionOf, recordOutsideSession } from "./outside/session.ts";
+export { outsideHistoryOf, outsideSessionOf, recordOutsideSession } from "./outside/session.ts";
 export { type ReadingShelf, readingShelf } from "./outside/shelf.ts";
 export type { OutsidePlace } from "./outside/tools.ts";
 export { OutsideConversations, type OutsideSeat, type OutsideTimes } from "./outside/turns.ts";
