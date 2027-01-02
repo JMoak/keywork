@@ -171,26 +171,37 @@ describe("the show tool", () => {
     expect(tool.parameters).toMatchObject({ properties: { what: {}, say: { maxLength: 140 } } });
   });
 
-  it("keeps what a second showing of the same thing leaves out", async () => {
+  it("confirms the recorded rung and opening size, including what a replacement keeps", async () => {
     const { tool, proposed } = seated();
-    await tool.execute({
+    const first = await tool.execute({
       what: { kind: "note", ref: "Lunch at noon.", title: "Lunch" },
       why: "So you can plan around it.",
       rung: "unfold",
+      size: "large",
       until: "rests",
       mark: "draft",
     });
 
-    await tool.execute({ what: { kind: "note", ref: "Lunch at one.", title: "Lunch" } });
+    const revised = await tool.execute({
+      what: { kind: "note", ref: "Lunch at one.", title: "Lunch" },
+    });
 
     expect(proposed.at(-1)).toMatchObject({
       what: { ref: "Lunch at one." },
       why: "So you can plan around it.",
       rung: "unfold",
+      size: "working",
       until: "rests",
       mark: "draft",
       replaces: proposed[0]?.id,
     });
+    for (const [at, answer] of [first, revised].entries()) {
+      expect(answer).toContain("the app decides whether it unfolds or stays a small pane");
+      expect(answer).toContain(
+        "Recorded rung unfold and opening size working beside the conversation.",
+      );
+      expect(answer).toContain(growsFrom(proposed[at]));
+    }
   });
 
   it("takes a time from now, and says the mark the keeper reads", async () => {
@@ -415,7 +426,12 @@ describe("the show tool outside", () => {
       seat: "columns 4 to 8, rows 0 to 6",
     });
     await tool.execute({ what: { kind: "note", ref: "n" }, seat: { x: 0, y: 6, w: 12, h: 6 } });
-    await tool.execute({ what: { kind: "url", ref: "u" }, where: "its own window", size: "small" });
+    const outside = await tool.execute({
+      what: { kind: "url", ref: "u" },
+      where: "its own window",
+      size: "small",
+    });
+    expect(outside).not.toContain("Recorded rung");
 
     expect(
       proposed.map(({ where, seat, weight, mood, size }) => ({ where, seat, weight, mood, size })),

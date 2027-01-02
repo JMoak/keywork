@@ -1940,6 +1940,11 @@ out, once, at the start of its next model request (the keeper's and the clock's 
 never its own withdrawals or replacements and never anything the keeper opened); that note is
 engine-internal and adds nothing to this stream.
 
+When `show` sets out a single pane beside the conversation with an opening size, its answer confirms
+the recorded rung, opening size and id. This includes values kept from an earlier showing. The app
+decides how much to show. No separate `arrange` call is needed to request that size. A window outside,
+a pane held for the keeper's return and a refused request keep their own replies.
+
 A setting may stand outside the console window, in a pane of its own (since contract 1.33). `where`
 is `beside`, today's behaviour and what its absence means, or `outside`. Outside, the console gives a
 session's panes a stage: the free area beside the console when there is one, otherwise the far side
