@@ -661,6 +661,10 @@ verdict alone is the program's plain allow or decline. `rules` is empty. One req
 one ask, also when it covers several files: `arguments.changes` then lists them all and `preview` shows
 them together. Carried through a stop it has no `choices`, since the program that offered them is gone.
 
+Codex gets the decision or the empty answer first. A note explaining a refusal or an unanswered
+question can follow as a steer only while the turn that asked is still running. A helper's note
+never steers the main thread, and a late note never steers the next turn.
+
 ### gate.permission
 
 Fires when the trust gate decides on a tool call.
